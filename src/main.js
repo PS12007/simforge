@@ -1382,8 +1382,11 @@ async function setDrone() {
   if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
   drone.resize();
 }
-$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); $('#d-swarm-ui').hidden = b.dataset.t !== 'swarm'; if (drone) drone.setTask(b.dataset.t); });
+$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); for (const id of ['#d-swarm-ui', '#d-swarm-ui2', '#d-swarm-ui3']) $(id).hidden = b.dataset.t !== 'swarm'; if (drone) drone.setTask(b.dataset.t); });
 $$('#d-form button').forEach(b => b.onclick = () => { $$('#d-form button').forEach(x => x.classList.toggle('on', x === b)); if (drone && drone.swarm) { drone.setFormation(b.dataset.f); drone.formT = 0; drone.formIdx = Math.max(0, ['ring', 'helix', 'sphere', 'wave', 'wall'].indexOf(b.dataset.f)); } });
+$$('#d-n button').forEach(b => b.onclick = () => { $$('#d-n button').forEach(x => x.classList.toggle('on', x === b)); if (drone) { drone.opts.swarmN = +b.dataset.n; if (drone.opts.task === 'swarm') { drone.initSwarm(); drone.setFormation('ring'); } } });
+const spell = () => { if (!drone || !drone.swarm) return; const t = $('#d-text').value.trim().toUpperCase().slice(0, 6); if (!t) return; $('#d-cycle').checked = false; drone.opts.cycle = false; if (!drone.setText(t)) toast('Nothing to draw'); };
+$('#d-spell').onclick = spell; $('#d-text').onkeydown = e => { if (e.key === 'Enter') spell(); };
 $('#d-cycle').onchange = () => { if (drone) drone.opts.cycle = $('#d-cycle').checked; };
 $('#d-assign').onchange = () => { if (drone) { drone.opts.assign = $('#d-assign').checked ? 'smart' : 'index'; drone.minSep = Infinity; } };
 $('#d-speed').oninput = () => { $('#d-speed-v').textContent = (+$('#d-speed').value).toFixed(2); if (drone) { drone.opts.speed = +$('#d-speed').value; drone.reset(); } };
@@ -1394,7 +1397,7 @@ function droneTele() {
   const s = drone.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   if (s.swarm) {
     const w = s.swarm; $$('#d-form button').forEach(x => x.classList.toggle('on', x.dataset.f === w.formation));
-    $('#d-tele').innerHTML = [cell('Drones', w.n), cell('Formation', w.formation), cell('Transitions', w.transitions),
+    $('#d-tele').innerHTML = [cell('Drones', w.n), cell('Formation', w.formation === 'text' ? `“${w.text}”` : w.formation), cell('Slot spacing', w.gap != null ? (w.gap * 100).toFixed(0) : '—', ' cm'), cell('Transitions', w.transitions),
       cell('Closest pair now', (w.minSepNow * 100).toFixed(0), ' cm', w.minSepNow > 0.3 ? 'good' : 'bad'), cell('Closest ever', Number.isFinite(w.minSep) ? (w.minSep * 100).toFixed(0) : '—', ' cm', w.minSep > 0.3 ? 'good' : 'bad'),
       cell('Mean slot error', (s.err * 100).toFixed(1), ' cm'), cell('Planned travel', w.planLen.toFixed(1), ' m'), cell('In index order', w.naiveLen.toFixed(1), ' m'), cell('Wind', s.wind.toFixed(1), ' m/s')].join('');
   } else

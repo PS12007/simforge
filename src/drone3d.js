@@ -21,7 +21,7 @@ function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
 
 export class Drone3D {
   constructor(host) {
-    this.host = host; this.opts = { cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
+    this.host = host; this.opts = { swarmN: 12, cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -166,11 +166,13 @@ export class Drone3D {
     const out = [];
     for (let i = 0; i < n; i++) {
       const f = i / n, a = f * 2 * Math.PI;
-      if (name === 'ring') out.push(V(1.3 * Math.cos(a), 1.3, 1.3 * Math.sin(a)));
-      else if (name === 'helix') out.push(V(0.9 * Math.cos(a * 2), 0.55 + 1.5 * f, 0.9 * Math.sin(a * 2)));
-      else if (name === 'sphere') { const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), th = i * 2.39996; out.push(V(1.05 * r * Math.cos(th), 1.4 + 1.05 * y, 1.05 * r * Math.sin(th))); }
-      else if (name === 'wall') { const c = i % 4, rr = (i / 4) | 0; out.push(V(-1.05 + c * 0.7, 0.7 + rr * 0.6, 0)); }
-      else { const c = i % 4, rr = (i / 4) | 0, x = -1.05 + c * 0.7, z = -0.7 + rr * 0.7; out.push(V(x, 1.2 + 0.3 * Math.sin(1.6 * t + x * 1.8 + z * 1.2), z)); }
+      const k = Math.sqrt(n / 12), cols = n > 12 ? 6 : 4;
+      if (name === 'text' && this.textPts) out.push(this.textPts[i % this.textPts.length].clone());
+      else if (name === 'ring') { const R = 1.3 * Math.min(n / 12, 1.8); out.push(V(R * Math.cos(a), 1.3, R * Math.sin(a))); }
+      else if (name === 'helix') out.push(V(0.9 * k * Math.cos(a * 2), 0.55 + 1.5 * f * Math.min(k, 1.25), 0.9 * k * Math.sin(a * 2)));
+      else if (name === 'sphere') { const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), th = i * 2.39996, R = 1.05 * k; out.push(V(R * r * Math.cos(th), 0.45 + R + R * y, R * r * Math.sin(th))); }
+      else if (name === 'wall') { const c = i % cols, rr = (i / cols) | 0; out.push(V((c - (cols - 1) / 2) * 0.7, 0.6 + rr * 0.55, 0)); }
+      else { const c = i % cols, rr = (i / cols) | 0, x = (c - (cols - 1) / 2) * 0.7, z = (rr - (n / cols - 1) / 2) * 0.7; out.push(V(x, 1.2 + 0.3 * Math.sin(1.6 * t + x * 1.8 + z * 1.2), z)); }
     }
     return out;
   }
@@ -184,20 +186,51 @@ export class Drone3D {
       for (let i = 0; i < n; i++) for (let k = i + 1; k < n; k++) if (d(i, A[k]) + d(k, A[i]) < d(i, A[i]) + d(k, A[k]) - 1e-9) { [A[i], A[k]] = [A[k], A[i]]; better = true; } }
     return A;
   }
+  setText(str, n = this.swarm.length) {
+    const W = 240, H = 100, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+    let size = 92; c.font = `300 ${size}px "Hanken Grotesk", sans-serif`;
+    while (c.measureText(str).width > W - 10 && size > 20) { size -= 4; c.font = `300 ${size}px "Hanken Grotesk", sans-serif`; }
+    c.fillStyle = '#000'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(str, W / 2, H / 2 + 4);
+    const D = c.getImageData(0, 0, W, H).data, ink = [];
+    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (D[(y * W + x) * 4 + 3] > 128) ink.push([x, y]);
+    if (!ink.length) return false;
+    let x0 = W, x1 = 0, y0 = H, y1 = 0; for (const [x, y] of ink) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const pick = [ink[0]], dmin = ink.map(([x, y]) => Math.hypot(x - ink[0][0], y - ink[0][1]));
+    while (pick.length < n) { let b = 0; for (let i = 1; i < ink.length; i++) if (dmin[i] > dmin[b]) b = i; pick.push(ink[b]); for (let i = 0; i < ink.length; i++) dmin[i] = Math.min(dmin[i], Math.hypot(ink[i][0] - ink[b][0], ink[i][1] - ink[b][1])); }
+    const k = Math.sqrt(n / 12), sc = Math.min(3.4 * k / Math.max(1, x1 - x0), 1.9 * Math.min(k, 1.15) / Math.max(1, y1 - y0)), cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    this.inkMask = { W, H, a: Uint8Array.from({ length: W * H }, (_, i) => D[i * 4 + 3] > 100 ? 1 : 0) }; this.textPix = pick;
+    this.textPts = pick.map(([x, y]) => V((x - cx) * sc, 0.45 + (y1 - y0) * sc / 2 - (y - cy) * sc, 0)); this.text = str;
+    // a real drone spans ~36 cm prop tip to prop tip: if the letters pack slots closer than 42 cm, draw the word bigger
+    let md = Infinity; const T = this.textPts; for (let i = 0; i < T.length; i++) for (let j = i + 1; j < T.length; j++) md = Math.min(md, T[i].distanceTo(T[j]));
+    if (md < 0.42) { const f = 0.42 / md, cy = T.reduce((a, p) => a + p.y, 0) / T.length; T.forEach(p => { p.x *= f; p.y = cy + (p.y - cy) * f; }); const lo = Math.min(...T.map(p => p.y)); if (lo < 0.35) T.forEach(p => { p.y += 0.35 - lo; }); }
+    this.setFormation('text'); return true;
+  }
   setFormation(name, assignMode = this.opts.assign ?? 'smart') {
     const S = this.swarm; this.formation = name;
     const to = this.slots(name, S.length, this.tt), from = S.map(b => b.g.clone());
     const A = assignMode === 'smart' ? this.assign(from, to) : S.map((_, i) => i);
     S.forEach((b, i) => { b.slot = A[i]; }); this.transitions++;
+    let md = Infinity; for (let i = 0; i < to.length; i++) for (let j = i + 1; j < to.length; j++) md = Math.min(md, to[i].distanceTo(to[j])); this.R0 = Math.min(0.55, 0.8 * md); this.slotGap = md;
+    // light links for text: join each slot to its neighbours along the stroke (within 1.5× the typical spacing)
+    this.links = [];
+    if (name === 'text') {
+      // only along the strokes: the segment between two slots must stay on the letter's ink (checked on the raster)
+      const nn = to.map((a, i) => Math.min(...to.map((b, j) => j === i ? Infinity : a.distanceTo(b)))), typ = nn.slice().sort((a, b) => a - b)[nn.length >> 1];
+      const K = this.inkMask, P = this.textPix, onInk = (i, j) => { const [x0, y0] = P[i], [x1, y1] = P[j], n = 24; let hit = 0; for (let k = 0; k <= n; k++) { const x = Math.round(x0 + (x1 - x0) * k / n), y = Math.round(y0 + (y1 - y0) * k / n); hit += K.a[y * K.W + x] || 0; } return hit >= n - 2; };
+      const deg = new Array(to.length).fill(0), cand = [];
+      for (let i = 0; i < to.length; i++) for (let j = i + 1; j < to.length; j++) { const d = to[i].distanceTo(to[j]); if (d < 2.2 * typ && onInk(i, j)) cand.push([d, i, j]); }
+      cand.sort((a, b) => a[0] - b[0]); for (const [, i, j] of cand) if (deg[i] < 3 && deg[j] < 3) { this.links.push([i, j]); deg[i]++; deg[j]++; }
+    }
     this.planLen = S.reduce((a, b, i) => a + from[i].distanceTo(to[b.slot]), 0);
     this.naiveLen = S.reduce((a, b, i) => a + from[i].distanceTo(to[i]), 0);
   }
-  initSwarm(n = 12) {
+  initSwarm(n = this.opts.swarmN || 12) {
     if (!this.swarmGroup) { this.swarmGroup = new THREE.Group(); this.scene.add(this.swarmGroup); }
     this.swarmGroup.clear(); const start = this.slots('wall', n);
     this.swarm = start.map((p0, i) => {
-      const m = this.drone.clone(true); m.scale.setScalar(1.6); m.traverse(o => { if (o.isMesh && o.material && o.material.emissive && o.geometry.type === 'TorusGeometry') o.material = o.material.clone(); });
+      const m = this.drone.clone(true); m.scale.setScalar(n > 12 ? 1.15 : 1.6); m.traverse(o => { if (o.isMesh && o.material && o.material.emissive && o.geometry.type === 'TorusGeometry') o.material = o.material.clone(); });
       m.visible = true; this.swarmGroup.add(m);
+      const glow = new THREE.Mesh(new THREE.SphereGeometry(0.035, 16, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: 0xffffff, emissiveIntensity: 2, toneMapped: false })); glow.position.y = -0.03; m.add(glow); m.userData.glow = glow;
       const tr = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3), 3)), new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 })); tr.frustumCulled = false; this.swarmGroup.add(tr);
       return { p: p0.clone(), v: V(), q: new THREE.Quaternion(), w: V(), f: [1, 1, 1, 1].map(() => M * G / 4), ei: V(), Fd: V(0, M * G, 0), g: p0.clone(), gv: V(), slot: i, m, tr, trail: [] };
     });
@@ -208,14 +241,17 @@ export class Drone3D {
     const rainbow = document.documentElement.dataset.theme === 'rainbow', n = this.swarm.length;
     this.swarm.forEach((b, i) => {
       const c = rainbow ? new THREE.Color().setHSL(i / n, 0.85, 0.58) : new THREE.Color().setHSL(0.53 + 0.36 * i / n, 0.85, 0.56);
-      b.m.traverse(o => { if (o.isMesh && o.geometry.type === 'TorusGeometry') { o.material.color.copy(c); o.material.emissive.copy(c); } }); b.tr.material.color.copy(c); b.col = c;
+      b.m.traverse(o => { if (o.isMesh && o.geometry.type === 'TorusGeometry') { o.material.color.copy(c); o.material.emissive.copy(c); } }); b.tr.material.color.copy(c); b.col = c; b.m.userData.glow.material = b.m.userData.glow.material.clone(); b.m.userData.glow.material.color.copy(c); b.m.userData.glow.material.emissive.copy(c);
     });
   }
   // guide points: a critically damped spring toward each slot (speed-capped), pushed apart within 0.55 m
   stepSwarm(dt) {
-    const S = this.swarm, to = this.slots(this.formation, S.length, this.t), wn = 2.2, vmax = 1.1, R0 = 0.55;
+    const S = this.swarm, to = this.slots(this.formation, S.length, this.t), wn = 2.2, vmax = 1.1, R0 = this.R0 ?? 0.55;
+    // moving slots (the wave): feed the slot's own velocity and acceleration to the guide so it does not lag
+    const moving = this.formation === 'wave', h = 0.02, tp = moving ? this.slots(this.formation, S.length, this.t + h) : to, tm = moving ? this.slots(this.formation, S.length, this.t - h) : to;
     for (const b of S) {
-      const tgt = to[b.slot], acc = tgt.clone().sub(b.g).multiplyScalar(wn * wn).addScaledVector(b.gv, -2 * wn);
+      const j = b.slot, tgt = to[j], tv = tp[j].clone().sub(tm[j]).multiplyScalar(1 / (2 * h)), ta = tp[j].clone().add(tm[j]).sub(tgt.clone().multiplyScalar(2)).multiplyScalar(1 / (h * h));
+      const acc = tgt.clone().sub(b.g).multiplyScalar(wn * wn).add(tv.sub(b.gv).multiplyScalar(2 * wn)).add(ta);
       for (const o of S) if (o !== b) { const d = b.g.clone().sub(o.g), L = d.length(); if (L < R0 && L > 1e-6) acc.addScaledVector(d, 9 * (R0 - L) / L / Math.max(L, 0.15)); }
       b.ga = acc; }
     for (const b of S) { b.gv.addScaledVector(b.ga, dt); if (b.gv.length() > vmax) b.gv.setLength(vmax); b.g.addScaledVector(b.gv, dt); }
@@ -243,12 +279,21 @@ export class Drone3D {
   }
   sync(dt) {
     const rainbow = document.documentElement.dataset.theme === 'rainbow';
-    const sw = this.opts.task === 'swarm'; this.drone.visible = !sw; if (this.swarmGroup) this.swarmGroup.visible = sw;
+    const sw = this.opts.task === 'swarm'; this.drone.visible = !sw; if (this.swarmGroup) this.swarmGroup.visible = sw; if (this.linkLines && !sw) this.linkLines.visible = false;
     if (sw && this.swarm) {
       for (const b of this.swarm) {
         b.m.position.copy(b.p); b.m.quaternion.copy(b.q);
         b.trail.push(b.p.x, b.p.y, b.p.z); if (b.trail.length > 270) b.trail.splice(0, 3);
         const A = b.tr.geometry.attributes.position; A.array.set(b.trail); A.needsUpdate = true; b.tr.geometry.setDrawRange(0, b.trail.length / 3); b.tr.visible = this.opts.trail;
+      }
+      if (!this.linkLines) { this.linkLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0 })); this.linkLines.frustumCulled = false; this.scene.add(this.linkLines); }
+      const L = this.links || [], bySlot = []; this.swarm.forEach(b => { bySlot[b.slot] = b; });
+      this.linkLines.visible = L.length > 0;
+      if (L.length) {
+        const arr = new Float32Array(L.length * 6); L.forEach(([i, j], k) => { const a = bySlot[i].p, b = bySlot[j].p; arr.set([a.x, a.y, a.z, b.x, b.y, b.z], k * 6); });
+        this.linkLines.geometry.setAttribute('position', new THREE.BufferAttribute(arr, 3));
+        const target = this.err < 0.08 ? 0.85 : 0; this.linkLines.material.opacity += (target - this.linkLines.material.opacity) * Math.min(1, dt * 3);
+        this.linkLines.material.color.set(document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((this.tt * 0.08) % 1, 0.85, 0.55) : 0x0ea5e9);
       }
       this.trail.visible = false; this.cmdArrow.visible = false; this.target.visible = false; this.refLine.visible = false;
       const c = V(0, 1.3, 0), d = c.sub(this.orbit.target).multiplyScalar(Math.min(1, dt * 1.5)); this.orbit.target.add(d); this.cam.position.add(d);
@@ -297,7 +342,7 @@ export class Drone3D {
   stats() {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
     return { err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
-      swarm: this.opts.task === 'swarm' && this.swarm ? { n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
+      swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
       sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, task: this.opts.task };
   }
 }
