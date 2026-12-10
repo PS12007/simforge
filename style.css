@@ -364,3 +364,9 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 [data-theme="blueprint"] .tour-hole { box-shadow: 0 0 0 9999px rgba(10,30,60,.78); }
 [data-theme="blueprint"] .report { box-shadow: 6px 6px 0 rgba(0,0,0,.25); }
 [data-theme="blueprint"] :is(.sw, .barw > i, .barw span, .cover-strats .sw) { filter: invert(1) hue-rotate(180deg) saturate(1.2); }
+
+.armwrap { flex: 1; min-height: 0; position: relative; background: var(--sheet); border: 1px solid var(--rule); box-shadow: 6px 6px 0 rgba(27,36,48,.07); }
+.armwrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.arm-tips { margin: 12px 0 0; padding-left: 18px; color: var(--ink2); font-size: 12.5px; line-height: 1.55; } .arm-tips li { margin-bottom: 5px; }
+[data-theme="blueprint"] #armcv { filter: invert(1) hue-rotate(180deg) saturate(1.15); mix-blend-mode: screen; background: #fbf9f3; }
+[data-theme="blueprint"] .armwrap { box-shadow: 6px 6px 0 rgba(0,0,0,.25); }

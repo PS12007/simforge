@@ -35,6 +35,7 @@
       <button data-mode="code" title="Code (5)"><span>05</span>Code</button>
       <button data-mode="loc" title="Localize (6)"><span>06</span>Localize</button>
       <button data-mode="cover" title="Coverage (7)"><span>07</span>Cover</button>
+      <button data-mode="arm" title="Arm & configuration space (8)"><span>08</span>Arm</button>
     </nav>
     <div class="world-pick">
       <label class="field"><span>Challenge</span><select id="challenge"></select></label>
@@ -78,6 +79,7 @@
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -196,6 +198,23 @@
     </section>
 
     <!-- LOCALIZE -->
+    <section data-for="arm" hidden>
+      <h2>Arm <em>configuration space</em></h2>
+      <p class="lede">A two-joint arm (1.0 m + 0.8 m). Its pose is just two angles, so <b>every pose is one point</b> in the square on the right. The coloured blobs there are all the poses where the arm would hit the matching disc. Planning the arm's motion becomes plain path-finding through that picture.</p>
+      <div class="row gap wrap">
+        <button class="btn primary" id="arm-plan">Plan &amp; move <kbd>Space</kbd></button>
+        <button class="btn" id="arm-rand">New obstacles</button>
+        <button class="btn" id="arm-swap" title="Swap start and goal">Swap ⇄</button>
+      </div>
+      <div class="telemetry" id="arm-tele"></div>
+      <ul class="arm-tips">
+        <li><b>Hover</b> over C-space to see that pose as a green (free) or red (colliding) ghost arm.</li>
+        <li><b>Click</b> anywhere in the workspace: inverse kinematics finds the elbow pose that reaches it.</li>
+        <li><b>Drag a disc</b> and watch its C-space blob warp. A small disc near the base can block a huge band of poses.</li>
+        <li>The square wraps around at its edges (θ = −π is the same as π), so the shortest path may leave on one side and come back on the other.</li>
+      </ul>
+    </section>
+
     <section data-for="cover" hidden>
       <h2>Cover <em>every inch</em></h2>
       <p class="lede">A robot vacuum has to sweep all the floor it can reach, not just get from A to B. Its 0.75 m brush paints the floor blue, darker where it passes again. Run each strategy and compare the curves.</p>

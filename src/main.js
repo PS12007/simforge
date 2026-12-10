@@ -9,6 +9,7 @@ import { dijkstraField } from './hybrid.js';
 import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
+import { ArmLab, ARM } from './arm.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -590,7 +591,7 @@ function setMode(m) {
   S.mode = m; app.dataset.mode = m;
   $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
-  const bench = m === 'bench'; $('#sheetwrap').hidden = bench; $('#report').hidden = !bench;
+  const bench = m === 'bench', armM = m === 'arm'; $('#sheetwrap').hidden = bench || armM; $('#report').hidden = !bench; $('#armwrap').hidden = !armM; if (armM) armTele();
   const can3d = m === 'drive' || m === 'slam'; $('#viewswitch').hidden = !can3d; if (!can3d && S.view === '3d') setView('2d');
   if (bench) renderReport();
   if (S.covRunning && m !== 'cover') { S.covRunning = false; setBtn('#cover-go', 'Resume', false); }
@@ -601,20 +602,20 @@ function setMode(m) {
   if (m !== 'plan' && m !== 'code') S.anim = null;
   if (m === 'plan' && S.results.length) replay(S.focus, true);
   requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
-  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning' }[m]);
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning', arm: 'Arm · 2-link manipulator in configuration space' }[m]);
 }
 $$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key.toLowerCase();
-  if ('1234567'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc', 'cover'][+k - 1]);
+  if ('12345678'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc', 'cover', 'arm'][+k - 1]);
   else if (k === 'k' && S.mode === 'loc') $('#loc-kidnap').click();
   else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
   else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'n') $('#theme').click(); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
-  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover })[S.mode](); }
+  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover, arm: () => armLab.plan() })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
 $('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed').value || 7);
@@ -859,6 +860,27 @@ function drawCoverage(c) {
 }
 renderCoverStrats();
 
+// ── Arm (configuration space) ────────────────────────────────────
+const armLab = new ArmLab($('#armcv'), { toast, change: lab => armTele(lab) });
+function armTele(lab = armLab) {
+  const s = lab.stats, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`, deg = a => (ARM.ang(a) * 180 / Math.PI).toFixed(0);
+  $('#arm-tele').innerHTML = [
+    cell('Free poses', (s.free * 100).toFixed(1), '%'),
+    cell('C-space', s.csMs != null ? s.csMs.toFixed(0) : '—', 'ms'),
+    cell('Status', s.ok == null ? 'ready' : s.ok ? 'path found' : 'blocked', '', s.ok == null ? '' : s.ok ? 'good' : 'bad'),
+    cell('Joint travel', s.ok ? (s.len * 180 / Math.PI).toFixed(0) : '—', '°'),
+    cell('A* expanded', s.exp != null ? s.exp.toLocaleString() : '—'),
+    cell('Straight line', s.ok == null ? '—' : s.straightBlocked ? 'collides' : 'clear', '', s.straightBlocked ? 'bad' : ''),
+    cell('Start θ', `${deg(lab.start[0])}°, ${deg(lab.start[1])}°`),
+    cell('Goal θ', `${deg(lab.goal[0])}°, ${deg(lab.goal[1])}°`),
+    cell('Plan', s.ms != null ? s.ms.toFixed(1) : '—', 'ms'),
+  ].join('');
+}
+$('#arm-plan').onclick = () => armLab.plan();
+$('#arm-rand').onclick = () => armLab.randomize(Math.floor(Math.random() * 1e6));
+$('#arm-swap').onclick = () => { [armLab.start, armLab.goal] = [armLab.goal, armLab.start]; armLab.cur = armLab.start.slice(); armLab.plan(); };
+armLab.plan();
+
 // ── helpers ──────────────────────────────────────────────────────
 function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <kbd>Space</kbd>`; b.classList.toggle('running', running); }
 let toastT; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
@@ -890,7 +912,7 @@ function frame(now) {
     if (S.mode === 'cover' && S.covRunning && S.cov) { const k = +$('#cover-speed').value, n = Math.ceil(k / 3); for (let i = 0; i < n && !S.cov.done; i++) S.cov.step((k / 60) / n); if (S.cov.done) coverFinished(); }
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
-    draw(); draw3d();
+    if (S.mode === 'arm') { armLab.tick(1 / 60); armLab.draw(); } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
@@ -1032,7 +1054,7 @@ if (hash.startsWith('map=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab };
 const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.autoRun = true; runPlanners(a); } });
 $('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
 window.simforge.tour = tour; window.simforge.finishRoute = finishRoute;

@@ -1,0 +1,208 @@
+// 08 Arm: a planar 2-link arm and its configuration space.
+// Every pose (θ1, θ2) is one cell of an N×N torus. Obstacles in the workspace are swept into C-space by
+// sampling points along both links; A* then plans on the torus (angles wrap around) and the arm replays it.
+import { Heap } from './planners.js';
+
+const N = 180, STEP = (2 * Math.PI) / N;          // 2° per C-space cell
+const L1 = 1.0, L2 = 0.8, THICK = 0.05, EXT = 2.15; // metres; workspace shown as [-EXT, EXT]²
+const OB_COLORS = ['#1f4e8c', '#e2552c', '#0f766e', '#b7791f', '#7c3aed'];
+const INK = '#1b2430', PAPER = '#fbf9f3';
+const wrap = i => ((i % N) + N) % N;
+const ang = i => i * STEP - Math.PI;              // cell → angle in [-π, π)
+const cell = a => wrap(Math.round((a + Math.PI) / STEP));
+
+export function fk(t1, t2) {
+  const ex = L1 * Math.cos(t1), ey = L1 * Math.sin(t1);
+  return { ex, ey, hx: ex + L2 * Math.cos(t1 + t2), hy: ey + L2 * Math.sin(t1 + t2) };
+}
+// inverse kinematics: both elbow solutions (or null if out of reach)
+export function ik(x, y) {
+  const d2 = x * x + y * y, c2 = (d2 - L1 * L1 - L2 * L2) / (2 * L1 * L2);
+  if (c2 < -1 || c2 > 1) return null;
+  return [1, -1].map(s => { const t2 = s * Math.acos(c2), t1 = Math.atan2(y, x) - Math.atan2(L2 * Math.sin(t2), L1 + L2 * Math.cos(t2)); return [t1, t2]; });
+}
+
+export class ArmLab {
+  constructor(canvas, hooks = {}) {
+    this.cv = canvas; this.hooks = hooks;
+    this.obs = [{ x: 1.2, y: 0.9, r: 0.32 }, { x: -0.9, y: 1.1, r: 0.28 }, { x: 0.2, y: -1.3, r: 0.36 }];
+    this.start = [cell(0.2), cell(0.6)]; this.goal = [cell(2.4), cell(-0.9)];
+    this.cur = this.start.slice(); this.path = null; this.anim = 0; this.hover = null; this.drag = null;
+    this.cs = new Uint8Array(N * N); // 0 free, k+1 = hit obstacle k, 255 = self/base
+    this.stats = {};
+    this.compute(); this.start = this.nearestFree(this.start); this.goal = this.nearestFree(this.goal); this.cur = this.start.slice();
+    this.bind();
+  }
+  collides(t1, t2) {
+    const { ex, ey, hx, hy } = fk(t1, t2);
+    for (let k = 0; k < this.obs.length; k++) {
+      const o = this.obs[k], rr = (o.r + THICK) ** 2;
+      for (let s = 0; s <= 12; s++) { const f = s / 12; if ((ex * f - o.x) ** 2 + (ey * f - o.y) ** 2 < rr) return k + 1; }
+      for (let s = 0; s <= 10; s++) { const f = s / 10, x = ex + (hx - ex) * f, y = ey + (hy - ey) * f; if ((x - o.x) ** 2 + (y - o.y) ** 2 < rr) return k + 1; }
+    }
+    // the forearm folding back onto the upper arm is a self-collision
+    if (Math.abs(t2) > Math.PI * 0.92) return 255;
+    return 0;
+  }
+  compute() {
+    const t0 = performance.now();
+    let free = 0;
+    for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = this.collides(ang(i), ang(j)); this.cs[j * N + i] = v; if (!v) free++; }
+    this.stats.free = free / (N * N); this.stats.csMs = performance.now() - t0;
+    this.csImg = null; this.path = null; this.anim = 0; this.cur = this.start.slice();
+    this.hooks.change && this.hooks.change(this);
+  }
+  // closest collision-free configuration (ring search on the torus)
+  nearestFree(c) {
+    if (!this.cs[c[1] * N + c[0]]) return c;
+    for (let r = 1; r < N / 2; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const x = wrap(c[0] + dx), y = wrap(c[1] + dy); if (!this.cs[y * N + x]) return [x, y];
+    }
+    return c;
+  }
+  plan() {
+    const t0 = performance.now(), cs = this.cs, s = this.start[1] * N + this.start[0], g = this.goal[1] * N + this.goal[0];
+    if (cs[s] || cs[g]) { this.path = []; this.stats.ok = false; this.stats.msg = cs[s] ? 'start pose collides' : 'goal pose collides'; this.hooks.change && this.hooks.change(this); return; }
+    const gs = new Float32Array(N * N).fill(Infinity), par = new Int32Array(N * N).fill(-1), closed = new Uint8Array(N * N), open = new Heap();
+    const gx = this.goal[0], gy = this.goal[1];
+    const h = (x, y) => { const dx = Math.min(Math.abs(x - gx), N - Math.abs(x - gx)), dy = Math.min(Math.abs(y - gy), N - Math.abs(y - gy)); return Math.max(dx, dy) + (Math.SQRT2 - 1) * Math.min(dx, dy); };
+    gs[s] = 0; open.push(h(this.start[0], this.start[1]), s); let exp = 0;
+    this.visited = closed;
+    while (open.size) {
+      const u = open.pop(); if (closed[u]) continue; closed[u] = 1; exp++; if (u === g) break;
+      const x = u % N, y = (u / N) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        if (!dx && !dy) continue; const nx = wrap(x + dx), ny = wrap(y + dy), v = ny * N + nx;
+        if (cs[v] || closed[v]) continue; if (dx && dy && (cs[y * N + nx] || cs[ny * N + x])) continue;
+        const ng = gs[u] + (dx && dy ? Math.SQRT2 : 1); if (ng < gs[v]) { gs[v] = ng; par[v] = u; open.push(ng + h(nx, ny), v); }
+      }
+    }
+    const ok = !!closed[g];
+    this.path = []; if (ok) { for (let k = g; k !== s; k = par[k]) this.path.push([k % N, (k / N) | 0]); this.path.push(this.start.slice()); this.path.reverse(); }
+    this.stats = { ...this.stats, ok, exp, ms: performance.now() - t0, len: ok ? gs[g] * STEP : 0, msg: ok ? '' : 'no collision-free motion exists' };
+    // naive straight-line interpolation in joint space, for comparison
+    let straightHits = 0; const n = 60; for (let k = 0; k <= n; k++) { const a = this.lerp(this.start, this.goal, k / n); if (this.cs[a[1] * N + a[0]]) straightHits++; }
+    this.stats.straightBlocked = straightHits > 0;
+    this.anim = 0; this.hooks.change && this.hooks.change(this);
+  }
+  // shortest-way joint interpolation (each joint takes the shorter way round)
+  lerp(a, b, f) { return [0, 1].map(k => { let d = b[k] - a[k]; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return wrap(Math.round(a[k] + d * f)); }); }
+  tick(dt) {
+    if (this.path && this.path.length && this.anim < this.path.length - 1) { this.anim = Math.min(this.path.length - 1, this.anim + dt * 40); this.cur = this.path[Math.floor(this.anim)]; }
+  }
+  // ── layout ──
+  layout() {
+    const r = this.cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
+    if (this.cv.width !== Math.round(r.width * dpr) || this.cv.height !== Math.round(r.height * dpr)) { this.cv.width = Math.round(r.width * dpr); this.cv.height = Math.round(r.height * dpr); }
+    const W = r.width, H = r.height, pad = 32, side = Math.max(120, Math.min((W - pad * 3) / 2, H - 80)), top = Math.max(40, (H - side) / 2);
+    const x0 = (W - side * 2 - pad) / 2;
+    this.L = { W, H, dpr, side, ws: { x: x0, y: top, s: side }, cs: { x: x0 + side + pad, y: top, s: side } };
+  }
+  w2s(x, y) { const { ws } = this.L; return [ws.x + (x + EXT) / (2 * EXT) * ws.s, ws.y + (EXT - y) / (2 * EXT) * ws.s]; }
+  s2w(px, py) { const { ws } = this.L; return [(px - ws.x) / ws.s * 2 * EXT - EXT, EXT - (py - ws.y) / ws.s * 2 * EXT]; }
+  c2s(i, j) { const { cs } = this.L; return [cs.x + (i + .5) / N * cs.s, cs.y + (1 - (j + .5) / N) * cs.s]; }
+  s2c(px, py) { const { cs } = this.L; return [Math.floor((px - cs.x) / cs.s * N), Math.floor((1 - (py - cs.y) / cs.s) * N)]; }
+  inWS(px, py) { const { ws } = this.L; return px >= ws.x && py >= ws.y && px < ws.x + ws.s && py < ws.y + ws.s; }
+  inCS(px, py) { const { cs } = this.L; return px >= cs.x && py >= cs.y && px < cs.x + cs.s && py < cs.y + cs.s; }
+  bind() {
+    const pos = e => { const r = this.cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; };
+    this.cv.addEventListener('pointerdown', e => {
+      const [px, py] = pos(e);
+      if (this.inWS(px, py)) {
+        const [x, y] = this.s2w(px, py), k = this.obs.findIndex(o => Math.hypot(o.x - x, o.y - y) < o.r + 0.08);
+        if (k >= 0) { this.drag = { k, dx: this.obs[k].x - x, dy: this.obs[k].y - y }; this.cv.setPointerCapture(e.pointerId); return; }
+        const sols = ik(x, y); if (!sols) return this.hooks.toast && this.hooks.toast('Out of reach: the arm is 1.8 m long');
+        const cand = sols.map(([a, b]) => [cell(a), cell(b)]).filter(c => !this.cs[c[1] * N + c[0]]);
+        if (!cand.length) return this.hooks.toast && this.hooks.toast('Both elbow poses for that point collide');
+        const which = e.shiftKey || e.button === 2 ? 'start' : 'goal';
+        // prefer the elbow solution closer (in joint space) to the current one
+        const ref = this[which], dist = c => [0, 1].reduce((a, k) => a + Math.min(Math.abs(c[k] - ref[k]), N - Math.abs(c[k] - ref[k])), 0);
+        cand.sort((a, b) => dist(a) - dist(b)); this[which] = cand[0]; if (which === 'start') this.cur = cand[0].slice();
+        this.plan();
+      } else if (this.inCS(px, py)) {
+        const c = this.s2c(px, py).map(wrap); if (this.cs[c[1] * N + c[0]]) return this.hooks.toast && this.hooks.toast('That pose collides (it is inside a C-space obstacle)');
+        if (e.shiftKey || e.button === 2) { this.start = c; this.cur = c.slice(); } else this.goal = c;
+        this.plan();
+      }
+    });
+    this.cv.addEventListener('contextmenu', e => e.preventDefault());
+    this.cv.addEventListener('pointermove', e => {
+      const [px, py] = pos(e);
+      if (this.drag) {
+        const [x, y] = this.s2w(px, py), o = this.obs[this.drag.k]; o.x = Math.max(-EXT + o.r, Math.min(EXT - o.r, x + this.drag.dx)); o.y = Math.max(-EXT + o.r, Math.min(EXT - o.r, y + this.drag.dy));
+        const now = performance.now(); if (!this.lastC || now - this.lastC > 40) { this.lastC = now; this.compute(); }
+        return;
+      }
+      this.hover = this.inCS(px, py) ? this.s2c(px, py).map(wrap) : null;
+      this.cv.style.cursor = this.inWS(px, py) && this.obs.some(o => { const [x, y] = this.s2w(px, py); return Math.hypot(o.x - x, o.y - y) < o.r + .08; }) ? 'grab' : 'crosshair';
+    });
+    this.cv.addEventListener('pointerup', () => { if (this.drag) { this.drag = null; this.compute(); this.start = this.nearestFree(this.start); this.goal = this.nearestFree(this.goal); this.cur = this.start.slice(); this.plan(); } });
+    this.cv.addEventListener('pointerleave', () => { this.hover = null; });
+  }
+  randomize(seed) {
+    let a = seed * 9301 + 49297; const r = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
+    const n = 3 + Math.floor(r() * 3); this.obs = [];
+    for (let t = 0; this.obs.length < n && t < 200; t++) {
+      const rad = 0.6 + r() * 1.3, th = r() * Math.PI * 2, o = { x: Math.cos(th) * rad, y: Math.sin(th) * rad, r: 0.18 + r() * 0.22 };
+      if (Math.hypot(o.x, o.y) < o.r + 0.25 || this.obs.some(p => Math.hypot(p.x - o.x, p.y - o.y) < p.r + o.r + 0.1)) continue; this.obs.push(o);
+    }
+    this.compute();
+    // re-pick free start/goal far apart
+    const free = []; for (let i = 0; i < N * N; i += 7) if (!this.cs[i]) free.push(i);
+    if (free.length) { const s = free[Math.floor(r() * free.length)]; let best = s, bd = -1; for (const f of free) { const d = Math.min(Math.abs(f % N - s % N), N - Math.abs(f % N - s % N)) + Math.min(Math.abs(((f / N) | 0) - ((s / N) | 0)), N - Math.abs(((f / N) | 0) - ((s / N) | 0))); if (d > bd) { bd = d; best = f; } } this.start = [s % N, (s / N) | 0]; this.goal = [best % N, (best / N) | 0]; this.cur = this.start.slice(); }
+    this.plan();
+  }
+  // ── drawing ──
+  draw() {
+    this.layout(); const c = this.cv.getContext('2d'), { W, H, dpr, ws, cs } = this.L;
+    c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
+    const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'left'; c.fillText(t, x, y); };
+    label('WORKSPACE · x, y (m) · click: goal · shift-click: start · drag the discs', ws.x, ws.y - 10);
+    label('CONFIGURATION SPACE · θ1 →, θ2 ↑ (both wrap: a torus)', cs.x, cs.y - 10);
+    // workspace grid + reach circle
+    c.save(); c.beginPath(); c.rect(ws.x, ws.y, ws.s, ws.s); c.clip();
+    c.strokeStyle = 'rgba(31,78,140,0.08)'; c.lineWidth = 1;
+    for (let v = -2; v <= 2; v += 0.25) { const [a] = this.w2s(v, 0), [, b] = this.w2s(0, v); c.beginPath(); c.moveTo(a, ws.y); c.lineTo(a, ws.y + ws.s); c.moveTo(ws.x, b); c.lineTo(ws.x + ws.s, b); c.stroke(); }
+    const [ox, oy] = this.w2s(0, 0), px = ws.s / (2 * EXT);
+    c.setLineDash([4, 4]); c.strokeStyle = 'rgba(27,36,48,0.35)'; c.beginPath(); c.arc(ox, oy, (L1 + L2) * px, 0, 7); c.stroke(); c.beginPath(); c.arc(ox, oy, (L1 - L2) * px, 0, 7); c.stroke(); c.setLineDash([]);
+    this.obs.forEach((o, k) => { const [x, y] = this.w2s(o.x, o.y); c.fillStyle = OB_COLORS[k % 5] + '33'; c.strokeStyle = OB_COLORS[k % 5]; c.lineWidth = 1.6; c.beginPath(); c.arc(x, y, o.r * px, 0, 7); c.fill(); c.stroke();
+      c.save(); c.clip(); c.strokeStyle = OB_COLORS[k % 5] + '88'; c.lineWidth = 1; for (let d = -o.r * px * 2; d < o.r * px * 2; d += 6) { c.beginPath(); c.moveTo(x + d, y - o.r * px); c.lineTo(x + d + o.r * px * 2, y + o.r * px); c.stroke(); } c.restore(); });
+    // ghost arms along the path
+    const armAt = (cfg, col, alpha, wid) => { const { ex, ey, hx, hy } = fk(ang(cfg[0]), ang(cfg[1])), [a, b] = this.w2s(ex, ey), [d, e] = this.w2s(hx, hy);
+      c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = wid; c.lineCap = 'round'; c.beginPath(); c.moveTo(ox, oy); c.lineTo(a, b); c.lineTo(d, e); c.stroke(); c.globalAlpha = 1; return [a, b, d, e]; };
+    if (this.path && this.path.length) { const k = Math.max(1, Math.floor(this.path.length / 14)); for (let i = 0; i < this.path.length; i += k) armAt(this.path[i], '#1f4e8c', 0.16, 4); }
+    // end-effector trace
+    if (this.path && this.path.length > 1) { c.strokeStyle = '#e2552c'; c.lineWidth = 1.4; c.setLineDash([3, 3]); c.beginPath(); this.path.forEach((p, i) => { const { hx, hy } = fk(ang(p[0]), ang(p[1])), [x, y] = this.w2s(hx, hy); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]); }
+    armAt(this.start, INK, 0.25, 3); armAt(this.goal, '#e2552c', 0.45, 3);
+    if (this.hover && !this.drag) armAt(this.hover, this.cs[this.hover[1] * N + this.hover[0]] ? '#c92a2a' : '#0f766e', 0.6, 3);
+    const [a, b, d, e] = armAt(this.cur, INK, 1, 7);
+    armAt(this.cur, PAPER, 1, 3.5);
+    for (const [x, y, r] of [[ox, oy, 7], [a, b, 5], [d, e, 4]]) { c.fillStyle = PAPER; c.strokeStyle = INK; c.lineWidth = 1.8; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke(); }
+    c.restore(); c.strokeStyle = INK; c.lineWidth = 1.4; c.strokeRect(ws.x + .5, ws.y + .5, ws.s, ws.s);
+    // C-space image
+    if (!this.csImg) {
+      const img = document.createElement('canvas'); img.width = img.height = N; const g = img.getContext('2d'), id = g.createImageData(N, N);
+      const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+      for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = this.cs[j * N + i], o = ((N - 1 - j) * N + i) * 4;
+        const col = !v ? [251, 249, 243] : v === 255 ? [205, 198, 182] : rgb(OB_COLORS[(v - 1) % 5]).map(x => Math.round(x * 0.75 + 251 * 0.25));
+        id.data.set([...col, 255], o); }
+      g.putImageData(id, 0, 0); this.csImg = img;
+    }
+    c.imageSmoothingEnabled = false; c.drawImage(this.csImg, cs.x, cs.y, cs.s, cs.s);
+    if (this.visited && this.path) { c.fillStyle = 'rgba(31,78,140,0.10)'; const s = cs.s / N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (this.visited[j * N + i] && !this.cs[j * N + i]) c.fillRect(cs.x + i * s, cs.y + (N - 1 - j) * s, s + .3, s + .3); }
+    // axes ticks
+    c.fillStyle = '#6b7280'; c.font = '500 9px "IBM Plex Mono"'; c.textAlign = 'center';
+    for (const [t, l] of [[-Math.PI, '−π'], [-Math.PI / 2, '−π/2'], [0, '0'], [Math.PI / 2, 'π/2'], [Math.PI, 'π']]) { const f = (t + Math.PI) / (2 * Math.PI); c.fillText(l, cs.x + f * cs.s, cs.y + cs.s + 13); c.textAlign = 'right'; c.fillText(l, cs.x - 4, cs.y + (1 - f) * cs.s + 3); c.textAlign = 'center'; }
+    // path in C-space (break at wrap-around)
+    if (this.path && this.path.length > 1) {
+      c.strokeStyle = '#e2552c'; c.lineWidth = 2.2; c.beginPath(); let prev = null;
+      for (const p of this.path) { const [x, y] = this.c2s(p[0], p[1]); if (prev && (Math.abs(p[0] - prev[0]) > N / 2 || Math.abs(p[1] - prev[1]) > N / 2)) c.moveTo(x, y); else if (prev) c.lineTo(x, y); else c.moveTo(x, y); prev = p; }
+      c.stroke();
+    }
+    const dot = (cfg, fill, r) => { const [x, y] = this.c2s(cfg[0], cfg[1]); c.fillStyle = fill; c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke(); };
+    dot(this.start, PAPER, 5); dot(this.goal, '#e2552c', 5); dot(this.cur, INK, 3.5);
+    if (this.hover) { const [x, y] = this.c2s(this.hover[0], this.hover[1]); c.strokeStyle = INK; c.lineWidth = 1; c.beginPath(); c.moveTo(x - 7, y); c.lineTo(x + 7, y); c.moveTo(x, y - 7); c.lineTo(x, y + 7); c.stroke(); }
+    c.strokeStyle = INK; c.lineWidth = 1.4; c.strokeRect(cs.x + .5, cs.y + .5, cs.s, cs.s);
+  }
+}
+export const ARM = { N, L1, L2, ang };
