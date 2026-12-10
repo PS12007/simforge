@@ -15,7 +15,7 @@ export const GAITS = {
 const L1 = 0.2, L2 = 0.2, H = 0.29;                     // thigh, shin, body height (m)
 const LEGS = [['FL', 0.24, 0.11, -1], ['FR', 0.24, -0.11, -1], ['HL', -0.24, 0.11, 1], ['HR', -0.24, -0.11, 1]]; // name, hip x, hip z, knee direction
 const smooth = s => s * s * (3 - 2 * s);
-const TILE = 0.32, hash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+const TOE_R = 0.022, TILE = 0.32, hash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
 // ground height (m) for each terrain; the robot only ever asks this function, so feet, body and drawing agree
 export const TERRAIN = {
   flat: { name: 'Flat', h: () => 0 },
@@ -82,7 +82,7 @@ export class Quad3D {
         hipBall: mk(new THREE.SphereGeometry(0.038, 20, 14), white), kneeBall: mk(new THREE.SphereGeometry(0.03, 20, 14), white),
         hipRing: mk(new THREE.TorusGeometry(0.042, 0.007, 8, 32), ringMat(col)), kneeRing: mk(new THREE.TorusGeometry(0.033, 0.006, 8, 32), ringMat(col)),
         thigh: mk(new THREE.CylinderGeometry(0.026, 0.022, 1, 18), white), shin: mk(new THREE.CylinderGeometry(0.02, 0.014, 1, 18), white),
-        toe: mk(new THREE.SphereGeometry(0.022, 18, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, toneMapped: false })),
+        toe: mk(new THREE.SphereGeometry(TOE_R, 18, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, toneMapped: false })),
       };
     });
     // support polygon (filled fan + outline) and the centre-of-mass projection
@@ -185,8 +185,18 @@ export class Quad3D {
   foothold(p) {
     if (this.opts.terrain === 'steps') { const i = Math.floor(p[0] / TILE); return [Math.max(i * TILE + 0.1, Math.min((i + 1) * TILE - 0.1, p[0])), p[1], p[2]]; }
     if (this.opts.terrain !== 'blocks') return p;
-    const m = 0.1, cl = v => { const i = Math.floor(v / TILE), lo = i * TILE + m, hi = (i + 1) * TILE - m; return Math.max(lo, Math.min(hi, v)); };
-    return [cl(p[0]), p[1], cl(p[2])];
+    // candidates: the nearest safe point in the target's tile and in each of its 8 neighbours; score = distance from
+    // where the gait wanted the foot + a penalty for tiles sunk below their neighbours (the shin of a foot in a pit
+    // sweeps through the taller tile beside it as the body moves over)
+    const m = 0.1, i0 = Math.floor(p[0] / TILE), j0 = Math.floor(p[2] / TILE), h = (i, j) => this.ground((i + 0.5) * TILE, (j + 0.5) * TILE);
+    let best = null, bs = Infinity;
+    for (let di = -1; di <= 1; di++) for (let dj = -1; dj <= 1; dj++) {
+      const i = i0 + di, j = j0 + dj, x = Math.max(i * TILE + m, Math.min((i + 1) * TILE - m, p[0])), z = Math.max(j * TILE + m, Math.min((j + 1) * TILE - m, p[2])), d = Math.hypot(x - p[0], z - p[2]);
+      if (d > 0.13 && (di || dj)) continue;
+      let pit = 0; for (const [a, b] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) pit = Math.max(pit, h(i + a, j + b) - h(i, j));
+      const sc = d + 2.5 * pit; if (sc < bs) { bs = sc; best = [x, p[1], z]; }
+    }
+    return best;
   }
   ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
   reset() { this.pitch = this.roll = 0; this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
@@ -208,7 +218,7 @@ export class Quad3D {
     for (const pl of this.pillars || []) { const dx = this.pos[0] - pl.x, dz = this.pos[1] - pl.z, d = Math.hypot(dx, dz), R = pl.r + 0.3; if (d < R && d > 1e-6) { this.pos[0] = pl.x + dx / d * R; this.pos[1] = pl.z + dz / d * R; if (!this.touching) this.bumps = (this.bumps || 0) + 1; this.touching = true; } else if (d >= R + 0.02) this.touching = false; }
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
     const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
-    this.h = this.base + H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
+    this.h = this.base + H + (this.opts.terrain === 'blocks' ? (this.rideUp ?? 0.03) : 0) + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
     // body attitude: pitch from front-vs-hind foot heights, roll from left-vs-right (low-passed, capped at 20°)
     { let pt = 0, rt = 0;
       if (this.opts.tilt) {
@@ -252,7 +262,8 @@ export class Quad3D {
   }
   // closed-form leg IK in the body frame: abduction from the lateral offset, then a planar 2-link solve
   solveLeg(L) {
-    const f = this.toBody(L.foot), r = [f[0] - L.hip[0], f[1] - L.hip[1], f[2] - L.hip[2]];
+    // L.foot is the contact point; the leg ends at the toe ball's centre, one radius above it, so the ball rests on the ground instead of half inside it
+    const f = this.toBody([L.foot[0], L.foot[1] + TOE_R, L.foot[2]]), r = [f[0] - L.hip[0], f[1] - L.hip[1], f[2] - L.hip[2]];
     const ab = Math.atan2(r[2], -r[1]), d = Math.hypot(r[1], r[2]); let x = r[0], dd = d, D = Math.hypot(x, dd);
     const Dmax = L1 + L2 - 1e-3; if (D > Dmax) { x *= Dmax / D; dd *= Dmax / D; D = Dmax; } L.reachOK = Math.hypot(r[0], d) <= L1 + L2;
     const a = Math.atan2(x, dd), b = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D))));
