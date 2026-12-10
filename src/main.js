@@ -283,8 +283,41 @@ function renderReport() {
     <table class="matrix"><thead><tr><th></th>${chs.map(c => `<th>${chName(c)}</th>`).join('')}</tr></thead><tbody>
       ${board.map(b => `<tr><td class="nm">${b.name}</td>${chs.map(c => { const v = cellScore(b.algo, c); return `<td style="${heat(v)}">${v.toFixed(0)}</td>`; }).join('')}</tr>`).join('')}
     </tbody></table>
-    <div class="row gap" style="margin-top:16px"><button class="btn sm" id="bench-csv">Download raw runs .csv</button></div>`;
+    <div class="row gap" style="margin-top:16px"><button class="btn sm" id="bench-csv">Download raw runs .csv</button><button class="btn sm" id="bench-card">Share card .png</button></div>`;
+  $('#bench-card').onclick = () => shareCard(board, rows, chs);
   $('#bench-csv').onclick = () => download('simforge-bench.csv', 'algo,challenge,seed,ok,length_m,turning_rad,clearance_m,expanded,ms,score\n' + rows.map(r => [r.name, r.ch, r.seed, r.ok ? 1 : 0, r.ok ? (r.len * CELL_M).toFixed(3) : '', r.ok ? r.turn.toFixed(3) : '', r.ok ? (r.clear * CELL_M).toFixed(3) : '', r.exp, r.ms.toFixed(3), r.score.toFixed(2)].join(',')).join('\n'));
+}
+
+async function shareCard(board, rows, chs) {
+  await document.fonts.ready;
+  const W = 1200, H = 630, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
+  c.fillStyle = '#f1ede2'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#fbf9f3'; c.fillRect(24, 24, W - 48, H - 48);
+  c.strokeStyle = 'rgba(31,78,140,0.08)'; c.lineWidth = 1;
+  for (let x = 24; x < W - 24; x += 16) { c.beginPath(); c.moveTo(x + .5, 24); c.lineTo(x + .5, H - 24); c.stroke(); }
+  for (let y = 24; y < H - 24; y += 16) { c.beginPath(); c.moveTo(24, y + .5); c.lineTo(W - 24, y + .5); c.stroke(); }
+  c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(24, 24, W - 48, H - 48); c.lineWidth = 1; c.strokeRect(32, 32, W - 64, H - 64);
+  c.fillStyle = INK; c.font = '400 54px "Instrument Serif"'; c.fillText('Path planner leaderboard', 64, 108);
+  c.font = 'italic 400 54px "Instrument Serif"'; c.fillStyle = ACC; c.fillText('SimForge', 64 + c.measureText('Path planner leaderboard ').width + 0, 108);
+  c.font = '600 14px "IBM Plex Mono"'; c.fillStyle = '#4a5563';
+  c.fillText(`${chs.length} CHALLENGE MAPS × ${S.bench.seeds} SEED${S.bench.seeds > 1 ? "S" : ""} · ${rows.length} RUNS · SCORE = 70 OPTIMALITY + 20 SPEED + 10 CLEARANCE`, 64, 140);
+  const top = board.slice(0, 8), x0 = 64, bx = 330, bw = 560, rowH = 45, y0 = 166;
+  top.forEach((b, i) => {
+    const y = y0 + i * rowH;
+    c.fillStyle = i === 0 ? ACC : '#8a8f96'; c.font = '400 34px "Instrument Serif"'; c.fillText(String(i + 1), x0, y + 30);
+    c.fillStyle = INK; c.font = '500 22px "IBM Plex Sans"'; c.fillText(b.name, x0 + 44, y + 28);
+    c.fillStyle = '#e8e2d3'; c.fillRect(bx, y + 8, bw, 24);
+    c.fillStyle = i === 0 ? ACC : INK; c.fillRect(bx, y + 8, bw * b.score / 100, 24);
+    c.font = '700 20px "IBM Plex Mono"'; c.fillStyle = INK; c.fillText(b.score.toFixed(1), bx + bw + 16, y + 28);
+    c.font = '500 14px "IBM Plex Mono"'; c.fillStyle = '#4a5563'; c.fillText(`${(b.success * 100).toFixed(0)}% ok · ${b.ms.toFixed(1)} ms`, bx + bw + 92, y + 27);
+  });
+  // title block
+  const tbY = H - 78; c.strokeStyle = INK; c.lineWidth = 1.5; c.strokeRect(64, tbY, W - 128, 40);
+  const cells = [['DRAWING', 'Planner benchmark'], ['NO.', 'B-' + String(rows.length).padStart(3, '0')], ['DATE', new Date().toISOString().slice(0, 10)], ['URL', 'ps12007.github.io/simforge']];
+  let cx = 64; const cw = [330, 150, 180, W - 128 - 660];
+  cells.forEach(([k, v], i) => { c.fillStyle = '#8a8f96'; c.font = '600 10px "IBM Plex Mono"'; c.fillText(k, cx + 10, tbY + 14); c.fillStyle = INK; c.font = i ? '600 15px "IBM Plex Mono"' : 'italic 400 20px "Instrument Serif"'; c.fillText(v, cx + 10, tbY + 33); cx += cw[i]; if (i < 3) { c.beginPath(); c.moveTo(cx, tbY); c.lineTo(cx, tbY + 40); c.stroke(); } });
+  cv.toBlob(b => download('simforge-leaderboard.png', b), 'image/png');
+  toast('Leaderboard card saved');
 }
 
 // ── Code ─────────────────────────────────────────────────────────
