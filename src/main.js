@@ -1382,13 +1382,22 @@ async function setDrone() {
   if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
   drone.resize();
 }
-$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); if (drone) drone.setTask(b.dataset.t); });
+$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); $('#d-swarm-ui').hidden = b.dataset.t !== 'swarm'; if (drone) drone.setTask(b.dataset.t); });
+$$('#d-form button').forEach(b => b.onclick = () => { $$('#d-form button').forEach(x => x.classList.toggle('on', x === b)); if (drone && drone.swarm) { drone.setFormation(b.dataset.f); drone.formT = 0; drone.formIdx = Math.max(0, ['ring', 'helix', 'sphere', 'wave', 'wall'].indexOf(b.dataset.f)); } });
+$('#d-cycle').onchange = () => { if (drone) drone.opts.cycle = $('#d-cycle').checked; };
+$('#d-assign').onchange = () => { if (drone) { drone.opts.assign = $('#d-assign').checked ? 'smart' : 'index'; drone.minSep = Infinity; } };
 $('#d-speed').oninput = () => { $('#d-speed-v').textContent = (+$('#d-speed').value).toFixed(2); if (drone) { drone.opts.speed = +$('#d-speed').value; drone.reset(); } };
 for (const [id, k] of [['#d-wind', 'wind'], ['#d-int', 'integral'], ['#d-ff', 'ff'], ['#d-trail', 'trail'], ['#d-vec', 'vectors']]) $(id).onchange = () => { if (drone) { drone.opts[k] = $(id).checked; drone.errs = []; drone.maxErr = 0; } };
 $('#d-reset').onclick = () => drone && drone.reset();
 $('#d-bw').oninput = () => { $('#d-bw-v').textContent = (+$('#d-bw').value).toFixed(2).replace(/0$/, '') + ' rad/s'; if (drone) { drone.opts.bw = +$('#d-bw').value; drone.errs = []; drone.maxErr = 0; } };
 function droneTele() {
   const s = drone.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  if (s.swarm) {
+    const w = s.swarm; $$('#d-form button').forEach(x => x.classList.toggle('on', x.dataset.f === w.formation));
+    $('#d-tele').innerHTML = [cell('Drones', w.n), cell('Formation', w.formation), cell('Transitions', w.transitions),
+      cell('Closest pair now', (w.minSepNow * 100).toFixed(0), ' cm', w.minSepNow > 0.3 ? 'good' : 'bad'), cell('Closest ever', Number.isFinite(w.minSep) ? (w.minSep * 100).toFixed(0) : '—', ' cm', w.minSep > 0.3 ? 'good' : 'bad'),
+      cell('Mean slot error', (s.err * 100).toFixed(1), ' cm'), cell('Planned travel', w.planLen.toFixed(1), ' m'), cell('In index order', w.naiveLen.toFixed(1), ' m'), cell('Wind', s.wind.toFixed(1), ' m/s')].join('');
+  } else
   $('#d-tele').innerHTML = [
     cell('Tracking error', (s.err * 100).toFixed(1), ' cm', s.err < 0.1 ? 'good' : 'bad'), cell('RMS (10 s)', (s.rms * 100).toFixed(1), ' cm'), cell('Worst', (s.maxErr * 100).toFixed(1), ' cm'),
     cell('Tilt', (s.tilt * 180 / Math.PI).toFixed(1), '°'), cell('Thrust / weight', s.tw.toFixed(2)), cell('Motors at limit', (s.sat * 100).toFixed(1), '%', s.sat > 0.05 ? 'bad' : ''),

@@ -312,7 +312,10 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       </div>
       <div id="drone-ui" hidden>
         <p class="lede">A quadcopter with real rigid-body physics: four motors with lag and a thrust ceiling, drag, and gusty wind. Control is <b>cascaded</b>: a PID on position decides which way to push (that sets the tilt, capped at 35°), and a fast attitude loop turns that into four motor thrusts. The pink arrow is the commanded thrust; the plumes are each motor's actual thrust.</p>
-        <div class="row gap wrap"><div class="seg" id="d-task"><button data-t="hover">Hover</button><button data-t="eight" class="on">Figure-eight</button><button data-t="race">Ring race</button></div></div>
+        <div class="row gap wrap"><div class="seg" id="d-task"><button data-t="hover">Hover</button><button data-t="eight" class="on" title="Figure-eight">Eight</button><button data-t="race" title="Ring race through 6 gates">Race</button><button data-t="swarm" title="12 drones in formation">Swarm</button></div></div>
+        <div class="row gap wrap" id="d-swarm-ui" hidden><div class="seg" id="d-form"><button data-f="ring" class="on">Ring</button><button data-f="helix">Helix</button><button data-f="sphere">Sphere</button><button data-f="wave">Wave</button><button data-f="wall">Wall</button></div>
+          <label class="check" title="Change formation every 7 s"><input type="checkbox" id="d-cycle" checked> Auto-cycle</label>
+          <label class="check" title="Match drones to slots to keep total travel short; off = drone i takes slot i"><input type="checkbox" id="d-assign" checked> Smart assignment</label></div>
         <label class="field"><span>Speed <b id="d-speed-v">0.70</b></span><input type="range" id="d-speed" min="0.2" max="1.6" step="0.05" value="0.7"></label>
         <label class="field" title="Natural frequency of the position loop: kp = ω², kd = 1.7ω, ki = ω²/2"><span>Stiffness <b id="d-bw-v">4.5 rad/s</b></span><input type="range" id="d-bw" min="1.5" max="6" step="0.25" value="4.5"></label>
         <div class="row gap wrap">

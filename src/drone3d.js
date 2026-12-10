@@ -11,6 +11,7 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 const M = 0.5, G = 9.81, L = 0.12, KM = 0.02, FMAX = 3.2, TAU_M = 0.03, DRAG = 0.3, I = V(3e-3, 5e-3, 3e-3), MAXTILT = 35 * Math.PI / 180, DT = 1 / 400;
 const MOTORS = [V(L, 0, 0), V(-L, 0, 0), V(0, 0, L), V(0, 0, -L)]; // 0,1 spin one way, 2,3 the other
+export const FORMS = ['ring', 'helix', 'sphere', 'wave', 'wall'];
 const RINGS = [[1.6, 1.0, 0], [1.1, 1.6, 1.3], [-0.4, 1.2, 1.7], [-1.7, 0.8, 0.6], [-1.3, 1.5, -1.2], [0.4, 1.0, -1.6]];
 
 function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
@@ -20,7 +21,7 @@ function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
 
 export class Drone3D {
   constructor(host) {
-    this.host = host; this.opts = { bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
+    this.host = host; this.opts = { cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -79,9 +80,9 @@ export class Drone3D {
     this.trailK = 0; this.trail.geometry.setDrawRange(0, 0); this.Fd = V(0, M * G, 0);
     this.buildScene();
   }
-  setTask(t) { this.opts.task = t; this.reset(); }
+  setTask(t) { this.opts.task = t; this.reset(); if (t === 'swarm') { this.initSwarm(); this.setFormation('ring'); this.cam.position.set(2.6, 2.3, 3.1); this.orbit.target.set(0, 1.25, 0); } else this.cam.position.copy(this.orbit.target).add(V(2.1, 0.6, 2.5)); }
   buildScene() {
-    const t = this.opts.task, h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'hover'; this.tc.enabled = t === 'hover'; this.target.visible = true;
+    const t = this.opts.task, h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'hover'; if (this.swarmGroup) this.swarmGroup.visible = t === 'swarm'; this.tc.enabled = t === 'hover'; this.target.visible = true;
     this.ringGroup.clear();
     const pts = [];
     if (t === 'race') {
@@ -100,7 +101,7 @@ export class Drone3D {
   // reference position, velocity, acceleration at time t
   ref(t) {
     const task = this.opts.task;
-    if (task === 'hover') { const p = this.target.position.clone(); return { p, v: V(), a: V() }; }
+    if (task === 'hover' || task === 'swarm') { const p = task === 'swarm' ? V(0, 1.2, 0) : this.target.position.clone(); return { p, v: V(), a: V() }; }
     if (task === 'eight') {
       const w = this.omega(), s = Math.sin(w * t), c = Math.cos(w * t), s2 = Math.sin(2 * w * t), c2 = Math.cos(2 * w * t);
       return { p: V(1.6 * s, 1.2 + 0.25 * s2, 0.8 * s2), v: V(1.6 * w * c, 0.5 * w * c2, 1.6 * w * c2), a: V(-1.6 * w * w * s, -w * w * s2, -3.2 * w * w * s2) };
@@ -110,11 +111,11 @@ export class Drone3D {
     const p0 = P(u), pm = P(u - h * rate), pp = P(u + h * rate);
     return { p: p0, v: pp.clone().sub(pm).multiplyScalar(1 / (2 * h)), a: pp.clone().add(pm).sub(p0.clone().multiplyScalar(2)).multiplyScalar(1 / (h * h)), u };
   }
-  step() {
-    const r = this.ref(this.t), dt = DT;
+  step(r = this.ref(this.t), main = true) {
+    const dt = DT;
     // wind: a mean breeze plus Ornstein–Uhlenbeck gusts
-    if (this.opts.wind) { const tau = 1.2, sig = 1.6; for (const k of ['x', 'y', 'z']) this.wind[k] += (-(this.wind[k] - (k === 'x' ? 1.5 : 0)) / tau) * dt + sig * (k === 'y' ? 0.3 : 1) * Math.sqrt(2 * dt / tau) * this.randn(); }
-    else this.wind.set(0, 0, 0);
+    if (main && this.opts.wind) { const tau = 1.2, sig = 1.6; for (const k of ['x', 'y', 'z']) this.wind[k] += (-(this.wind[k] - (k === 'x' ? 1.5 : 0)) / tau) * dt + sig * (k === 'y' ? 0.3 : 1) * Math.sqrt(2 * dt / tau) * this.randn(); }
+    else if (!this.opts.wind) this.wind.set(0, 0, 0);
     // outer loop: PID on position (+ reference acceleration as feed-forward)
     const e = r.p.clone().sub(this.p), ev = r.v.clone().sub(this.v), wn = this.opts.bw, kp = this.gk?.[0] ?? wn * wn, kd = this.gk?.[1] ?? 1.7 * wn, ki = this.gk?.[2] ?? wn * wn / 2; // position loop: natural frequency wn, damping ≈ 0.85
     if (this.opts.integral) { this.ei.addScaledVector(e, dt); this.ei.clampLength(0, 1.2); } else this.ei.set(0, 0, 0);
@@ -144,6 +145,7 @@ export class Drone3D {
     const Iw2 = V(I.x * w.x, I.y * w.y, I.z * w.z), wd = tq.sub(V().crossVectors(w, Iw2)); w.x += wd.x / I.x * dt; w.y += wd.y / I.y * dt; w.z += wd.z / I.z * dt;
     const dq = new THREE.Quaternion(w.x, w.y, w.z, 0), qq = this.q.clone().multiply(dq);
     this.q.set(this.q.x + 0.5 * qq.x * dt, this.q.y + 0.5 * qq.y * dt, this.q.z + 0.5 * qq.z * dt, this.q.w + 0.5 * qq.w * dt).normalize();
+    if (!main) return r;
     this.t += dt;
     // ring gates: score each ring as the reference passes through it
     if (this.opts.task === 'race') {
@@ -152,7 +154,86 @@ export class Drone3D {
     }
     return r;
   }
+  // fly one swarm body with the same controller and physics, by pointing the single-drone state at it
+  flyBody(b, r) {
+    const keep = [this.p, this.v, this.q, this.w, this.f, this.ei, this.Fd];
+    [this.p, this.v, this.q, this.w, this.f, this.ei, this.Fd] = [b.p, b.v, b.q, b.w, b.f, b.ei, b.Fd];
+    this.step(r, false); b.sat = this.satNow;
+    [this.p, this.v, this.q, this.w, this.f, this.ei, this.Fd] = keep;
+  }
+  // formation slots for n drones, centred at (0, 1.3, 0); 'wave' moves with time
+  slots(name, n, t = 0) {
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const f = i / n, a = f * 2 * Math.PI;
+      if (name === 'ring') out.push(V(1.3 * Math.cos(a), 1.3, 1.3 * Math.sin(a)));
+      else if (name === 'helix') out.push(V(0.9 * Math.cos(a * 2), 0.55 + 1.5 * f, 0.9 * Math.sin(a * 2)));
+      else if (name === 'sphere') { const y = 1 - 2 * (i + 0.5) / n, r = Math.sqrt(1 - y * y), th = i * 2.39996; out.push(V(1.05 * r * Math.cos(th), 1.4 + 1.05 * y, 1.05 * r * Math.sin(th))); }
+      else if (name === 'wall') { const c = i % 4, rr = (i / 4) | 0; out.push(V(-1.05 + c * 0.7, 0.7 + rr * 0.6, 0)); }
+      else { const c = i % 4, rr = (i / 4) | 0, x = -1.05 + c * 0.7, z = -0.7 + rr * 0.7; out.push(V(x, 1.2 + 0.3 * Math.sin(1.6 * t + x * 1.8 + z * 1.2), z)); }
+    }
+    return out;
+  }
+  // assignment: greedy nearest pairs, then swap any two drones whose swap shortens the total; returns slot per drone
+  assign(from, to) {
+    const n = from.length, d = (i, j) => from[i].distanceTo(to[j]), pairs = [];
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) pairs.push([d(i, j), i, j]);
+    pairs.sort((a, b) => a[0] - b[0]); const A = new Array(n).fill(-1), used = new Set();
+    for (const [, i, j] of pairs) if (A[i] < 0 && !used.has(j)) { A[i] = j; used.add(j); }
+    for (let pass = 0, better = true; better && pass < 50; pass++) { better = false;
+      for (let i = 0; i < n; i++) for (let k = i + 1; k < n; k++) if (d(i, A[k]) + d(k, A[i]) < d(i, A[i]) + d(k, A[k]) - 1e-9) { [A[i], A[k]] = [A[k], A[i]]; better = true; } }
+    return A;
+  }
+  setFormation(name, assignMode = this.opts.assign ?? 'smart') {
+    const S = this.swarm; this.formation = name;
+    const to = this.slots(name, S.length, this.tt), from = S.map(b => b.g.clone());
+    const A = assignMode === 'smart' ? this.assign(from, to) : S.map((_, i) => i);
+    S.forEach((b, i) => { b.slot = A[i]; }); this.transitions++;
+    this.planLen = S.reduce((a, b, i) => a + from[i].distanceTo(to[b.slot]), 0);
+    this.naiveLen = S.reduce((a, b, i) => a + from[i].distanceTo(to[i]), 0);
+  }
+  initSwarm(n = 12) {
+    if (!this.swarmGroup) { this.swarmGroup = new THREE.Group(); this.scene.add(this.swarmGroup); }
+    this.swarmGroup.clear(); const start = this.slots('wall', n);
+    this.swarm = start.map((p0, i) => {
+      const m = this.drone.clone(true); m.scale.setScalar(1.6); m.traverse(o => { if (o.isMesh && o.material && o.material.emissive && o.geometry.type === 'TorusGeometry') o.material = o.material.clone(); });
+      m.visible = true; this.swarmGroup.add(m);
+      const tr = new THREE.Line(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(new Float32Array(90 * 3), 3)), new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 })); tr.frustumCulled = false; this.swarmGroup.add(tr);
+      return { p: p0.clone(), v: V(), q: new THREE.Quaternion(), w: V(), f: [1, 1, 1, 1].map(() => M * G / 4), ei: V(), Fd: V(0, M * G, 0), g: p0.clone(), gv: V(), slot: i, m, tr, trail: [] };
+    });
+    this.transitions = 0; this.minSep = Infinity; this.minSepNow = Infinity; this.formIdx = 0; this.formT = 0; this.formation = 'wall';
+    this.swarm.forEach((b, i) => { b.slot = i; }); this.planLen = this.naiveLen = 0; this.colorSwarm();
+  }
+  colorSwarm() {
+    const rainbow = document.documentElement.dataset.theme === 'rainbow', n = this.swarm.length;
+    this.swarm.forEach((b, i) => {
+      const c = rainbow ? new THREE.Color().setHSL(i / n, 0.85, 0.58) : new THREE.Color().setHSL(0.53 + 0.36 * i / n, 0.85, 0.56);
+      b.m.traverse(o => { if (o.isMesh && o.geometry.type === 'TorusGeometry') { o.material.color.copy(c); o.material.emissive.copy(c); } }); b.tr.material.color.copy(c); b.col = c;
+    });
+  }
+  // guide points: a critically damped spring toward each slot (speed-capped), pushed apart within 0.55 m
+  stepSwarm(dt) {
+    const S = this.swarm, to = this.slots(this.formation, S.length, this.t), wn = 2.2, vmax = 1.1, R0 = 0.55;
+    for (const b of S) {
+      const tgt = to[b.slot], acc = tgt.clone().sub(b.g).multiplyScalar(wn * wn).addScaledVector(b.gv, -2 * wn);
+      for (const o of S) if (o !== b) { const d = b.g.clone().sub(o.g), L = d.length(); if (L < R0 && L > 1e-6) acc.addScaledVector(d, 9 * (R0 - L) / L / Math.max(L, 0.15)); }
+      b.ga = acc; }
+    for (const b of S) { b.gv.addScaledVector(b.ga, dt); if (b.gv.length() > vmax) b.gv.setLength(vmax); b.g.addScaledVector(b.gv, dt); }
+    for (const b of S) this.flyBody(b, { p: b.g.clone(), v: b.gv.clone(), a: b.ga.clone().clampLength(0, 6) });
+    let ms = Infinity; for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) ms = Math.min(ms, S[i].p.distanceTo(S[j].p));
+    this.minSepNow = ms; if (this.tt > 2) this.minSep = Math.min(this.minSep, ms);
+  }
   update(dt) {
+    if (this.opts.task === 'swarm') {
+      if (!this.swarm) this.initSwarm();
+      const n = Math.max(1, Math.round(dt / DT));
+      for (let k = 0; k < n; k++) { this.step(this.ref(this.t), true); this.stepSwarm(DT); }
+      this.tt += dt; this.formT += dt;
+      if (this.opts.cycle && this.formT > 7) { this.formT = 0; this.formIdx = (this.formIdx + 1) % FORMS.length; this.setFormation(FORMS[this.formIdx]); }
+      const to = this.slots(this.formation, this.swarm.length, this.t), e = this.swarm.map(b => b.p.distanceTo(to[b.slot]));
+      this.err = e.reduce((a, x) => a + x, 0) / e.length; this.errs.push(this.err); if (this.errs.length > 600) this.errs.shift();
+      return;
+    }
     const n = Math.max(1, Math.round(dt / DT)); let r;
     for (let k = 0; k < n; k++) { r = this.step(); this.sat.push(this.satNow); }
     this.tt += dt; this.ref0 = r;
@@ -162,9 +243,22 @@ export class Drone3D {
   }
   sync(dt) {
     const rainbow = document.documentElement.dataset.theme === 'rainbow';
+    const sw = this.opts.task === 'swarm'; this.drone.visible = !sw; if (this.swarmGroup) this.swarmGroup.visible = sw;
+    if (sw && this.swarm) {
+      for (const b of this.swarm) {
+        b.m.position.copy(b.p); b.m.quaternion.copy(b.q);
+        b.trail.push(b.p.x, b.p.y, b.p.z); if (b.trail.length > 270) b.trail.splice(0, 3);
+        const A = b.tr.geometry.attributes.position; A.array.set(b.trail); A.needsUpdate = true; b.tr.geometry.setDrawRange(0, b.trail.length / 3); b.tr.visible = this.opts.trail;
+      }
+      this.trail.visible = false; this.cmdArrow.visible = false; this.target.visible = false; this.refLine.visible = false;
+      const c = V(0, 1.3, 0), d = c.sub(this.orbit.target).multiplyScalar(Math.min(1, dt * 1.5)); this.orbit.target.add(d); this.cam.position.add(d);
+      this.windLines.visible = this.opts.wind; if (this.opts.wind) this.moveWind(dt, V(0, 1.3, 0));
+      return;
+    }
+    this.target.visible = true;
     this.drone.position.copy(this.p); this.drone.quaternion.copy(this.q);
     this.props.forEach((pr, i) => { pr.rotation.y += (i < 2 ? 1 : -1) * (20 + this.f[i] * 18) * dt; });
-    this.plumes.forEach((pl, i) => { const s = Math.max(0.02, this.f[i] / FMAX) * 0.28; pl.scale.set(1, s, 1); pl.position.copy(pl.userData.m).add(V(0, -0.015 - s / 2, 0)); pl.material.opacity = 0.12 + 0.3 * this.f[i] / FMAX; });
+    this.plumes.forEach((pl, i) => { const s = Math.max(0.02, this.f[i] / FMAX) * 0.17; pl.scale.set(1, s, 1); pl.position.copy(pl.userData.m).add(V(0, -0.015 - s / 2, 0)); pl.material.opacity = 0.12 + 0.3 * this.f[i] / FMAX; });
     this.cmdArrow.visible = this.opts.vectors; this.cmdArrow.position.copy(this.p); this.cmdArrow.setDirection(this.Fd.clone().normalize()); this.cmdArrow.setLength(0.12 + 0.25 * this.Fd.length() / (M * G), 0.05, 0.025);
     if (this.opts.task !== 'hover') this.target.position.copy(this.ref0.p);
     this.target.rotation.y += dt * 2;
@@ -184,25 +278,26 @@ export class Drone3D {
       const col = hot ? (f >= 0 ? new THREE.Color(0x34d399) : new THREE.Color(0xec4899)) : base; ring.material.color.copy(col); ring.material.emissive.copy(col);
       const s = hot ? 1 + 0.25 * (1 - age / 0.8) : 1; ring.scale.set(s, s, s);
     });
-    // wind streaks drift with the wind and wrap around the drone
-    const show = this.opts.wind; this.windLines.visible = show;
-    if (show) {
-      const wv = this.wind, n = this.windSeed.length, len = 0.06;
-      for (let i = 0; i < n; i++) {
-        const s = this.windSeed[i]; s[0] += wv.x * dt; s[1] += wv.y * dt; s[2] += wv.z * dt;
-        for (const [j, c] of [[0, this.p.x], [2, this.p.z]]) { if (s[j] - c > 4) s[j] -= 8; if (s[j] - c < -4) s[j] += 8; } if (s[1] > 2.8) s[1] -= 2.7; if (s[1] < 0.1) s[1] += 2.7;
-        this.windP.set([s[0], s[1], s[2], s[0] - wv.x * len, s[1] - wv.y * len, s[2] - wv.z * len], i * 6);
-      }
-      this.windLines.geometry.attributes.position.needsUpdate = true; this.windLines.material.color.set(rainbow ? 0xa78bfa : 0x38bdf8);
-    }
+    this.windLines.visible = this.opts.wind; if (this.opts.wind) this.moveWind(dt, this.p);
     const d = this.p.clone().sub(this.orbit.target).multiplyScalar(Math.min(1, dt * 1.5)); this.orbit.target.add(d); this.cam.position.add(d);
     this.sun.position.set(this.p.x + 2, 6, this.p.z + 1.5); this.sun.target.position.set(this.p.x, 0, this.p.z); this.sun.target.updateMatrixWorld();
   }
+  moveWind(dt, c0) {
+    const rainbow = document.documentElement.dataset.theme === 'rainbow';
+      const wv = this.wind, n = this.windSeed.length, len = 0.06;
+      for (let i = 0; i < n; i++) {
+        const s = this.windSeed[i]; s[0] += wv.x * dt; s[1] += wv.y * dt; s[2] += wv.z * dt;
+        for (const [j, c] of [[0, c0.x], [2, c0.z]]) { if (s[j] - c > 4) s[j] -= 8; if (s[j] - c < -4) s[j] += 8; } if (s[1] > 2.8) s[1] -= 2.7; if (s[1] < 0.1) s[1] += 2.7;
+        this.windP.set([s[0], s[1], s[2], s[0] - wv.x * len, s[1] - wv.y * len, s[2] - wv.z * len], i * 6);
+      }
+      this.windLines.geometry.attributes.position.needsUpdate = true; this.windLines.material.color.set(rainbow ? 0xa78bfa : 0x38bdf8);
+      }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.update(dt); this.sync(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
     return { err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
+      swarm: this.opts.task === 'swarm' && this.swarm ? { n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
       sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, task: this.opts.task };
   }
 }
