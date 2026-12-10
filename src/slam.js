@@ -79,26 +79,43 @@ export class Slam {
     e.x += bx; e.y += by; e.th += bt;
   }
   // Frontier: known-free cell adjacent to unknown. BFS on the estimated map from est pose.
-  planFrontier() {
+  isBad(x, y) { for (const b of this.bad || []) if (Math.hypot(x + .5 - b[0], y + .5 - b[1]) < 2.5) return true; return false; }
+  planFrontier(relaxed = false) {
     const w = this.w, h = this.h, N = w * h, lo = this.lo;
     const freeish = q => lo[q] < -0.5, unknown = q => Math.abs(lo[q]) <= 0.5;
     const blocked = q => { const x = q % w, y = (q / w) | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h || lo[yy * w + xx] > 0.6) return true; } return false; };
     const par = new Int32Array(N).fill(-1), q = new Int32Array(N);
     const s = Math.floor(this.est.y) * w + Math.floor(this.est.x); let qh = 0, qt = 0; q[qt++] = s; par[s] = s;
-    let found = -1;
+    let found = -1; const gain = this.opts.strategy === 'gain', dist = gain ? new Float32Array(N) : null, fronts = [];
     while (qh < qt) {
       const u = q[qh++]; const x = u % w, y = (u / w) | 0;
       if (u !== s && Math.hypot(x + 0.5 - this.est.x, y + 0.5 - this.est.y) > 4) {
         let fr = 0; for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) { const v = (y + dy) * w + x + dx; if (unknown(v)) fr++; }
-        if (fr >= 1) { found = u; break; }
+        if (fr >= 1 && !this.isBad(x, y)) { if (!gain) { found = u; break; } fronts.push(u); }
       }
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
         const nx = x + dx, ny = y + dy; if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue;
         const v = ny * w + nx; if (par[v] >= 0) continue;
         const near = Math.hypot(nx + 0.5 - this.est.x, ny + 0.5 - this.est.y) < 2.5; // let the robot leave a smeared spot
-        if (near ? lo[v] > 1.5 : (!freeish(v) || blocked(v))) continue;
-        par[v] = u; q[qt++] = v;
+        if (near ? lo[v] > 1.5 : (!freeish(v) || (!relaxed && blocked(v)))) continue;
+        par[v] = u; q[qt++] = v; if (gain) dist[v] = dist[u] + (dx && dy ? Math.SQRT2 : 1);
       }
+    }
+    // information gain (González-Baños & Latombe 2002): utility = unknown cells within sensing reach × e^(−λ·travel).
+    // The current target gets a 30% bonus so the robot doesn't flip between two similar frontiers every replan.
+    if (gain && fronts.length) {
+      const R = 7, lam = 0.035; let best = -1;
+      for (let k = 0; k < fronts.length; k += fronts.length > 600 ? 2 : 1) {
+        const u = fronts[k], x = u % w, y = (u / w) | 0; let g = 0;
+        for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+          if (dx * dx + dy * dy > R * R) continue; const xx = x + dx, yy = y + dy;
+          if (xx >= 0 && yy >= 0 && xx < w && yy < h && unknown(yy * w + xx)) g++;
+        }
+        let util = g * Math.exp(-lam * dist[u]);
+        if (this.target && Math.hypot(x + 0.5 - this.target[0], y + 0.5 - this.target[1]) < 3) util *= 1.3;
+        if (util > best) { best = util; found = u; }
+      }
+      this.gainBest = best;
     }
     if (found < 0) { this.path = null; return false; }
     const path = []; let i = found; while (true) { path.push([i % w + 0.5, ((i / w) | 0) + 0.5]); if (par[i] === i) break; i = par[i]; }
@@ -112,12 +129,15 @@ export class Slam {
     this.t += dt;
     if (!this.path || this.idx >= this.path.length - 1 || this.replanT <= 0) {
       this.replanT = 1.2;
-      if (this.planFrontier()) this.fails = 0;
+      // relaxed retry: doorways only one cell wider than the robot fail the 1-cell margin test
+      if (this.planFrontier() || this.planFrontier(true)) this.fails = 0;
       else if ((this.fails = (this.fails || 0) + 1) > 5) { this.done = true; return; }
     }
     this.replanT -= dt;
     // no frontier reachable right now: spin in place to look around, then retry
-    const c = this.path ? purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 2.5 }) : { v: 0, w: 1.6, idx: 0, done: false };
+    let c = this.path ? purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 2.5 }) : { v: 0, w: 1.6, idx: 0, done: false };
+    // stuck recovery: pushing into something for 1 s → back up while turning, and give up on that frontier
+    if (this.recover > 0) { this.recover -= dt; c = { v: -1.5, w: 1.4 * (this.recDir || 1), idx: this.idx, done: false }; }
     if (!this.path) this.replanT = Math.min(this.replanT, 0.6);
     this.idx = c.idx; if (c.done) { this.path = null; }
     // true motion with collision
@@ -125,6 +145,12 @@ export class Slam {
     const nx = this.pose.x + Math.cos(nth) * c.v * dt, ny = this.pose.y + Math.sin(nth) * c.v * dt;
     let moved = 0; this.pose.th = nth;
     if (footprintClear(this.truth, nx, ny) >= ROBOT_R * 0.5) { moved = Math.hypot(nx - this.pose.x, ny - this.pose.y); this.pose.x = nx; this.pose.y = ny; }
+    if (!(this.recover > 0) && c.v > 0.3 && moved < 0.25 * c.v * dt) this.stuckT = (this.stuckT || 0) + dt; else this.stuckT = 0;
+    if (this.stuckT > 1) {
+      this.stuckT = 0; this.recover = 0.9; this.recDir = this.r() < 0.5 ? -1 : 1; this.stucks = (this.stucks || 0) + 1;
+      if (this.target) (this.bad = this.bad || []).push(this.target.slice());
+      this.path = null; this.replanT = 0.9;
+    }
     // noisy odometry
     const k = this.opts.odomNoise;
     const ov = moved * (1 + gauss(this.r) * 0.05 * k), ow = c.w * dt + (gauss(this.r) * 0.006 + this.bias * dt) * k;

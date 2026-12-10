@@ -519,10 +519,11 @@ function drawCamera() {
 // ── SLAM ─────────────────────────────────────────────────────────
 function resetSlam() { S.slamming = false; S.slam = null; setBtn('#slam-go', 'Start exploring', false); updateSlamTele(); }
 function startSlam() {
-  if (!S.slam || S.slam.done) S.slam = new Slam(S.world, { match: $('#slam-match').checked, odomNoise: +$('#slam-noise').value });
+  if (!S.slam || S.slam.done) S.slam = new Slam(S.world, { match: $('#slam-match').checked, odomNoise: +$('#slam-noise').value, strategy: $('#slam-strat').value });
   S.slamming = !S.slamming; setBtn('#slam-go', S.slamming ? 'Pause' : 'Resume', S.slamming);
 }
 $('#slam-go').onclick = startSlam; $('#slam-reset').onclick = resetSlam;
+$('#slam-strat').onchange = () => { $('#slam-reset').click(); toast($('#slam-strat').value === 'gain' ? 'Information gain: each frontier is scored by how much unknown area a scan from there would reveal, discounted by travel distance' : 'Nearest frontier: always drive to the closest edge of the known map'); };
 $('#slam-match').onchange = () => { if (S.slam) S.slam.opts.match = $('#slam-match').checked; };
 $('#slam-noise').oninput = () => { $('#slam-noise-v').textContent = (+$('#slam-noise').value).toFixed(2) + '×'; if (S.slam) S.slam.opts.odomNoise = +$('#slam-noise').value; };
 function updateSlamTele() {
@@ -531,6 +532,7 @@ function updateSlamTele() {
   $('#slam-tele').innerHTML = [
     cell('Time', s ? s.t.toFixed(0) : '—', 's'),
     cell('Explored', s ? (s.coverage() * 100).toFixed(0) : '—', '%'),
+    cell('Recoveries', s ? (s.stucks || 0) : '—', '', s && s.stucks ? 'bad' : ''),
     cell('Status', !s ? 'idle' : s.done ? 'mapped' : S.slamming ? 'exploring' : 'paused', '', s && s.done ? 'good' : ''),
     cell('Pose err (ATE)', s ? ate.toFixed(2) : '—', 'm', s ? (ate < 0.3 ? 'good' : 'bad') : ''),
     cell('Odom drift', s ? drift.toFixed(2) : '—', 'm', s && drift > 1 ? 'bad' : ''),
