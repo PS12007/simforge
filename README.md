@@ -2,6 +2,8 @@
 
 **A robotics proving ground in your browser.** Draw a world, drop in a robot, race path planners against each other, watch a LiDAR robot map an unknown building, and put your own navigation algorithm on a leaderboard. You don't need ROS, Gazebo, a GPU or an install.
 
+**Live:** https://ps12007.github.io/simforge/
+
 It's plain ES modules with no build step. three.js loads from a CDN only when you open the 3D view.
 
 ```
