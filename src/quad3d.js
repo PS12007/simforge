@@ -25,7 +25,7 @@ export const TERRAIN = {
 
 export class Quad3D {
   constructor(host) {
-    this.host = host; this.opts = { terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
+    this.host = host; this.opts = { patrol: false, terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -50,6 +50,19 @@ export class Quad3D {
     this.blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.94, 1, TILE * 0.94), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, clearcoat: 0.8 }), this.nBlk);
     this.blocks.castShadow = this.blocks.receiveShadow = true; this.blocks.visible = false; S.add(this.blocks);
     this.terrC = null;
+    // waypoints: click the ground to go there, shift-click to add one; beacons + a dashed route line
+    this.goals = []; this.arrived = 0; this.beacons = new THREE.Group(); S.add(this.beacons);
+    this.route = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0x0ea5e9, dashSize: 0.06, gapSize: 0.04, depthTest: false, transparent: true, opacity: 0.9 }));
+    this.route.renderOrder = 4; S.add(this.route);
+    const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(); let down = null;
+    R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    R.domElement.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
+      const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
+      if (!ray.ray.intersectPlane(plane, hit)) return;
+      if (!e.shiftKey) this.goals = [];
+      this.goals.push([hit.x, hit.z]); this.navOn = true; this.beaconsDirty = true;
+    });
     // body
     const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.15 });
     this.body = new THREE.Group(); S.add(this.body);
@@ -82,6 +95,17 @@ export class Quad3D {
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
   }
   ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * 0.22) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
+  clearGoals() { this.goals = []; this.navOn = false; this.beaconsDirty = true; }
+  // go-to-goal: turn toward the next waypoint, slow down when facing away, stop on arrival
+  steer() {
+    if (!this.navOn) return [this.opts.v, this.opts.w];
+    const g = this.goals[0]; if (!g) return [0, 0];
+    const bp = this.bpos(), dx = g[0] - bp[0], dz = g[1] - bp[1], d = Math.hypot(dx, dz);
+    if (d < 0.15) { const done = this.goals.shift(); this.arrived++; if (this.opts.patrol) this.goals.push(done); this.beaconsDirty = true; return this.steer(); }
+    let err = Math.atan2(-dz, dx) - this.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
+    const vmax = Math.max(0.15, Math.abs(this.opts.v)), w = Math.max(-1.2, Math.min(1.2, 2.2 * err)), v = vmax * Math.max(0, Math.cos(err)) ** 2 * Math.min(1, d / 0.4);
+    this.goalDist = d; return [v, w];
+  }
   ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
   reset() { this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
   heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
@@ -89,9 +113,9 @@ export class Quad3D {
   toWorld([x, y, z], pos = this.bpos(), yaw = this.yaw, h = this.h ?? H) { const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
   bpos() { return [this.pos[0] + (this.sw ? this.sw[0] : 0), this.pos[1] + (this.sw ? this.sw[1] : 0)]; }
   toBody([wx, wy, wz]) { const c = Math.cos(this.yaw), s = Math.sin(this.yaw), b = this.bpos(), dx = wx - b[0], dz = wz - b[1]; return [c * dx - s * dz, wy - this.h, s * dx + c * dz]; }
-  gait() { const G = GAITS[this.opts.gait], v = Math.abs(this.opts.v); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
+  gait(vv = this.cmd ? this.cmd[0] : this.opts.v) { const G = GAITS[this.opts.gait], v = Math.abs(vv); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
   update(dt) {
-    const G = this.gait(), v = this.opts.v, w = this.opts.w;
+    const [v, w] = this.steer(); this.cmd = [v, w]; const G = this.gait(v);
     this.t += dt; this.phase = (this.phase + dt * G.freq) % 1;
     this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
@@ -183,6 +207,20 @@ export class Quad3D {
     // camera and shadow follow the robot
     const b = new THREE.Vector3(this.pos[0], 0.2, this.pos[1]), d = b.clone().sub(this.orbit.target); this.cam.position.add(d); this.orbit.target.copy(b);
     this.buildTerrain();
+    if (this.beaconsDirty) {
+      this.beaconsDirty = false; this.beacons.clear();
+      this.goals.forEach((g, i) => {
+        const y = this.ground(g[0], g[1]), first = i === 0, col = first ? 0xec4899 : 0x0ea5e9, b = new THREE.Group(); b.position.set(g[0], y, g[1]);
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.008, 8, 40), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.6, toneMapped: false })); ring.rotation.x = Math.PI / 2; ring.position.y = 0.01;
+        const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.004, 0.022, 0.6, 16, 1, true), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide })); beam.position.y = 0.3;
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 10), ring.material); dot.position.y = 0.61;
+        b.add(ring, beam, dot); b.userData.ring = ring; this.beacons.add(b);
+      });
+    }
+    this.beacons.children.forEach((b, i) => { const k = 1 + 0.15 * Math.sin(this.t * 4 + i); b.userData.ring.scale.set(k, k, 1); });
+    const rp = this.goals.length ? [[bp[0], this.ground(bp[0], bp[1]) + 0.01, bp[1]], ...this.goals.map(g => [g[0], this.ground(g[0], g[1]) + 0.01, g[1]])] : [];
+    if (this.opts.patrol && this.goals.length > 1) rp.push(rp[1]);
+    this.route.visible = rp.length > 1; if (this.route.visible) { this.route.geometry.setAttribute('position', new THREE.Float32BufferAttribute(rp.flat(), 3)); this.route.computeLineDistances(); this.route.geometry.computeBoundingSphere(); }
     this.sun.position.set(this.pos[0] + 2, 4, this.pos[1] + 1.5); this.sun.target.position.set(this.pos[0], 0, this.pos[1]);
   }
   // rebuild the visible terrain patch when the robot moves 2 m from its centre (or the terrain/theme changes)
@@ -221,6 +259,6 @@ export class Quad3D {
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base };
+    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
   }
 }
