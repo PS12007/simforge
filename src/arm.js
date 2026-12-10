@@ -218,6 +218,7 @@ export class ArmLab {
       if (this.inWS(px, py)) {
         const [x, y] = this.s2w(px, py), k = this.obs.findIndex(o => Math.hypot(o.x - x, o.y - y) < o.r + 0.08);
         if (k >= 0) { this.drag = { k, dx: this.obs[k].x - x, dy: this.obs[k].y - y }; this.cv.setPointerCapture(e.pointerId); return; }
+        if (this.editMode) { this.addDisc(x, y); return; } // edit mode: a click on empty space adds a disc
         const sols = ik(x, y); if (!sols) return this.hooks.toast && this.hooks.toast('Out of reach: the arm is 1.8 m long');
         const cand = sols.map(([a, b]) => [cell(a), cell(b)]).filter(c => !this.cs[c[1] * N + c[0]]);
         if (!cand.length) return this.hooks.toast && this.hooks.toast('Both elbow poses for that point collide');
@@ -233,6 +234,9 @@ export class ArmLab {
       }
     });
     this.cv.addEventListener('contextmenu', e => e.preventDefault());
+    // double-click a disc to delete it; scroll over a disc to resize it
+    this.cv.addEventListener('dblclick', e => { const [px, py] = pos(e); if (!this.inWS(px, py)) return; const [x, y] = this.s2w(px, py), k = this.obs.findIndex(o => Math.hypot(o.x - x, o.y - y) < o.r + 0.08); if (k >= 0) { this.obs.splice(k, 1); this.drag = null; this.refresh(); } });
+    this.cv.addEventListener('wheel', e => { const [px, py] = pos(e); if (!this.inWS(px, py)) return; const [x, y] = this.s2w(px, py), o = this.obs.find(o => Math.hypot(o.x - x, o.y - y) < o.r + 0.08); if (!o) return; e.preventDefault(); o.r = Math.max(0.1, Math.min(0.6, o.r * (e.deltaY < 0 ? 1.08 : 1 / 1.08))); const now = performance.now(); if (!this.lastW || now - this.lastW > 60) { this.lastW = now; this.refresh(); } clearTimeout(this.wT); this.wT = setTimeout(() => this.refresh(), 120); }, { passive: false });
     this.cv.addEventListener('pointermove', e => {
       const [px, py] = pos(e);
       if (this.drag) {
@@ -246,6 +250,14 @@ export class ArmLab {
     this.cv.addEventListener('pointerup', () => { if (this.drag) { this.drag = null; this.compute(); this.start = this.nearestFree(this.start); this.goal = this.nearestFree(this.goal); this.cur = this.start.slice(); this.plan(); } });
     this.cv.addEventListener('pointerleave', () => { this.hover = null; });
   }
+  addDisc(x, y, r = 0.22) {
+    if (this.obs.length >= 10) return this.hooks.toast && this.hooks.toast('Up to 10 discs');
+    if (Math.hypot(x, y) < r + 0.2) return this.hooks.toast && this.hooks.toast('Too close to the base');
+    this.obs.push({ x, y, r }); this.refresh();
+  }
+  clearDiscs() { this.obs = []; this.refresh(); }
+  // recompute C-space after an edit, then move start/goal off any new obstacle and replan
+  refresh() { this.compute(); this.start = this.nearestFree(this.start); this.goal = this.nearestFree(this.goal); this.cur = this.start.slice(); this.plan(); }
   randomize(seed) {
     let a = seed * 9301 + 49297; const r = () => ((a = (a * 9301 + 49297) % 233280) / 233280);
     const n = 3 + Math.floor(r() * 3); this.obs = [];

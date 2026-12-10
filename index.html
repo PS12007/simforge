@@ -82,7 +82,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
-    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="drone3d" hidden><div class="a3-cap">drag to orbit · scroll to zoom · in Hover, drag the pink target</div></div><div id="quad3d" hidden><div class="a3-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="drone3d" hidden><div class="a3-cap">drag to orbit · scroll to zoom · in Hover, drag the pink target</div></div><div id="quad3d" hidden><div class="a3-cap" id="quad-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -252,7 +252,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="row gap wrap">
         <button class="btn primary" id="arm-plan">Plan &amp; move <kbd>Space</kbd></button>
         <button class="btn" id="arm-rand">New obstacles</button>
-        <button class="btn" id="arm-swap" title="Swap start and goal">Swap ⇄</button>
+        <button class="btn" id="arm-swap" title="Swap start and goal">Swap ⇄</button><button class="btn" id="arm-edit" title="Click empty space to add a disc · drag to move · double-click to delete · scroll to resize">Edit discs</button><button class="btn" id="arm-clear">Clear discs</button>
       </div>
       <div class="row gap wrap">
         <label class="field inline"><span>Planner</span><select id="arm-method"><option value="astar">A* on the C-space grid</option><option value="safe">Safest motion (A* + clearance cost)</option><option value="rrt">RRT</option><option value="rrtc">RRT-Connect</option><option value="line">Straight hand line (IK)</option></select></label>
@@ -281,6 +281,8 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
           <label class="check"><input type="checkbox" id="a3-cloud"> Reachable workspace</label>
         </div>
         <div class="row gap wrap"><button class="btn primary" id="a3-plan" title="Plan from the current pose (blue marker) to the pink target">Plan to target</button><button class="btn" id="a3-rand" title="Pick a random reachable goal that the straight move cannot reach">Random goal</button><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
+        <div class="row gap wrap" id="a3-obs-ui"><button class="btn" id="a3-add" title="Add a glass sphere (up to 12) and select it: drag the gizmo to move it">+ Sphere</button><button class="btn" id="a3-del" title="Delete the selected sphere (or press Delete)">Delete</button><button class="btn" id="a3-clear">Clear all</button>
+          <label class="field inline dim" id="a3-size-f"><span>Size <b id="a3-size-v">12</b> cm</span><input type="range" id="a3-size" min="0.05" max="0.25" step="0.01" value="0.12"></label></div>
         <div class="telemetry" id="a3-tele"></div>
         <div class="scope-wrap"><canvas id="a3-joints" width="600" height="110"></canvas><div class="scope-cap">joint angles · bar = q / limit (±149°)</div></div>
       </div>
@@ -303,7 +305,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
           <label class="check" title="Loop through the waypoints forever"><input type="checkbox" id="q-patrol"> Patrol</label>
         </div>
         <div class="row gap wrap">
-          <button class="btn" id="q-pillars">Scatter pillars</button>
+          <button class="btn" id="q-pillars">Scatter pillars</button><button class="btn" id="q-place" title="Click the ground to add a pillar; click a pillar to remove it">Place pillars</button>
           <button class="btn" id="q-clear" title="Back to driving with the sliders">Clear goals</button>
           <button class="btn" id="q-reset">Reset</button>
         </div>

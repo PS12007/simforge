@@ -22,6 +22,7 @@ const LIM = 2.6; // joint limit ±149°
 const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const norm = a => Math.hypot(a[0], a[1], a[2]);
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 function inv3(m) {
   const [a, b, c, d, e, f, g, h, k] = m, A = e * k - f * h, B = -(d * k - f * g), C = d * h - e * g, det = a * A + b * B + c * C;
   return [A / det, -(b * k - c * h) / det, (b * f - c * e) / det, B / det, (a * k - c * g) / det, -(a * f - c * d) / det, C / det, -(a * h - b * g) / det, (a * e - b * d) / det];
@@ -157,18 +158,40 @@ export class Arm3D {
   }
   newObstacles() {
     if (this.tc.object && this.tc.object.userData.k != null) this.grab(this.target);
-    this.obsGroup.clear(); this.obs = [];
-    const rainbow = document.documentElement.dataset.theme === 'rainbow';
+    this.obs = [];
     for (let k = 0; k < 3; k++) {
       let c, r; for (let g = 0; g < 50; g++) { const th = this.rnd() * 6.283, rr = 0.35 + this.rnd() * 0.45; c = [Math.cos(th) * rr, 0.25 + this.rnd() * 0.75, Math.sin(th) * rr]; r = 0.09 + this.rnd() * 0.09; if (this.obs.every(o => norm(sub(o.c, c)) > o.r + r + 0.15) && norm(sub(c, [0.55, 0.7, 0.35])) > r + 0.15 && this.eightPts().every(q => norm(sub(c, q)) > r + 0.1)) break; }
       this.obs.push({ c, r });
-      const col = rainbow ? new THREE.Color().setHSL(k / 3 + 0.05, 0.8, 0.7) : new THREE.Color(0xbae6fd);
+    }
+    this.drawObs();
+  }
+  // one glass sphere (+ halo) per obstacle; rebuilt whenever spheres are added, removed or resized
+  drawObs(sel = -1) {
+    this.obsGroup.traverse(o => o.geometry?.dispose()); this.obsGroup.clear();
+    const rainbow = document.documentElement.dataset.theme === 'rainbow';
+    this.obs.forEach(({ c, r }, k) => {
+      const col = rainbow ? new THREE.Color().setHSL((k / 3 + 0.05) % 1, 0.8, 0.7) : new THREE.Color(0xbae6fd);
       const m = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 32), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.08, transmission: 0.85, thickness: 0.4, ior: 1.4, transparent: true, opacity: 0.9 }));
       m.position.set(...c); m.castShadow = true; m.material.emissive = new THREE.Color(0x38bdf8); m.material.emissiveIntensity = 0; this.obsGroup.add(m);
       const halo = new THREE.Mesh(new THREE.SphereGeometry(r + 0.06, 32, 16), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.08, depthWrite: false })); halo.position.set(...c); this.obsGroup.add(halo);
       m.userData = { k, halo };
-    }
+    });
+    const m = this.obsGroup.children.find(o => o.userData.k === sel); if (m) this.grab(m); else if (this.tc.object && this.tc.object.userData.k != null) this.grab(this.target);
+    this.moved = true;
   }
+  selected() { const o = this.tc.object; return o && o.userData.k != null ? o.userData.k : -1; }
+  // user obstacles: add a sphere in front of the arm (clear of the others), remove or resize the selected one
+  addObstacle(r = 0.12) {
+    if (this.obs.length >= 12) return false;
+    let c = null;
+    for (let g = 0; g < 200 && !c; g++) { const th = this.rnd() * 6.283, rr = 0.3 + this.rnd() * 0.55, q = [Math.cos(th) * rr, 0.2 + this.rnd() * 0.8, Math.sin(th) * rr]; if (this.obs.every(o => norm(sub(o.c, q)) > o.r + r + 0.08) && !this.sphereHitsArm(q, r)) c = q; }
+    if (!c) return false;
+    this.obs.push({ c, r }); this.drawObs(this.obs.length - 1); return true;
+  }
+  sphereHitsArm(c, r) { this.fk(); for (let l = 0; l < this.n; l++) { const a = this.P[l], b = this.P[l + 1], ab = sub(b, a), t = Math.max(0, Math.min(1, dot(sub(c, a), ab) / Math.max(1e-9, dot(ab, ab)))); if (norm(sub(c, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])) < r + this.def.r * 1.15) return true; } return false; }
+  removeObstacle() { const k = this.selected(); if (k < 0) return false; this.obs.splice(k, 1); this.drawObs(); return true; }
+  clearObstacles() { this.obs = []; this.drawObs(); }
+  resizeObstacle(r) { const k = this.selected(); if (k < 0) return false; const o = this.obs[k]; o.r = r; o.c[1] = Math.max(r, o.c[1]); this.drawObs(k); return true; }
   buildCloud() { // reachable workspace: hand positions of random configurations
     const N = 4000, pos = new Float32Array(N * 3), col = new Float32Array(N * 3), q = new Float64Array(this.n), c = new THREE.Color();
     for (let k = 0; k < N; k++) {

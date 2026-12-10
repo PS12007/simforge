@@ -1445,6 +1445,7 @@ qset('#q-v', 'v', x => x.toFixed(2) + ' m/s'); qset('#q-w', 'w', x => x.toFixed(
 $$('#q-gait button').forEach(b => b.onclick = () => { $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
 $$('#q-terrain button').forEach(b => b.onclick = () => { $$('#q-terrain button').forEach(x => x.classList.toggle('on', x === b)); if (quad) quad.setTerrain(b.dataset.t); });
 let qSeed = 1;
+$('#q-place').onclick = () => { if (!quad) return; quad.placeMode = !quad.placeMode; $('#q-place').classList.toggle('primary', quad.placeMode); $('#q-place').textContent = quad.placeMode ? 'Done placing' : 'Place pillars'; $('#quad-cap') && ($('#quad-cap').textContent = quad.placeMode ? 'click the ground to add a pillar · click a pillar to remove it · drag to orbit' : 'click the ground to send it there · shift-click adds waypoints · drag to orbit'); };
 $('#q-pillars').onclick = () => { if (quad) quad.scatter(qSeed++); };
 $('#q-avoid').onchange = () => { if (quad) { quad.opts.avoid = $('#q-avoid').checked; quad.path = null; quad.minClr = Infinity; } };
 $('#q-patrol').onchange = () => { if (quad) quad.opts.patrol = $('#q-patrol').checked; };
@@ -1490,6 +1491,13 @@ $('#a3-ell').onchange = a3(A => { A.opts.ellipsoid = $('#a3-ell').checked; });
 $('#a3-trail').onchange = a3(A => { A.opts.trail = $('#a3-trail').checked; A.trailK = 0; });
 $('#a3-cloud').onchange = a3(A => { A.opts.cloud = $('#a3-cloud').checked; if (A.cloud) { A.scene.remove(A.cloud); A.cloud = null; } if (A.opts.cloud) A.buildCloud(); });
 $('#a3-obs').onclick = a3(A => A.newObstacles());
+const a3sel = () => { const k = arm3d ? arm3d.selected() : -1; $('#a3-size-f').classList.toggle('dim', k < 0); if (k >= 0) { $('#a3-size').value = arm3d.obs[k].r; $('#a3-size-v').textContent = Math.round(arm3d.obs[k].r * 100); } };
+$('#a3-add').onclick = a3(A => { if (!A.addObstacle(+$('#a3-size').value)) toast(A.obs.length >= 12 ? 'Up to 12 spheres' : 'No free spot for a sphere that size'); a3sel(); });
+$('#a3-del').onclick = a3(A => { if (!A.removeObstacle()) toast('Click a sphere first'); a3sel(); });
+$('#a3-clear').onclick = a3(A => { A.clearObstacles(); a3sel(); });
+$('#a3-size').oninput = a3(A => { $('#a3-size-v').textContent = Math.round($('#a3-size').value * 100); A.resizeObstacle(+$('#a3-size').value); });
+$('#arm3d').addEventListener('pointerup', () => setTimeout(a3sel, 0));
+addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && arm3d && S.mode === 'arm' && S.armView === '3d' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && arm3d.removeObstacle()) { e.preventDefault(); a3sel(); } });
 $('#a3-reset').onclick = a3(A => { A.setRobot(A.robot); A.setTask($('#a3-task').value); });
 function arm3dTele() {
   const s = arm3d.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -1515,6 +1523,8 @@ function arm3dTele() {
 $('#arm-plan').onclick = () => { armLab.seed = (armLab.seed || 0) + 1; armLab.plan(); };
 $('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'safe') toast('Safest motion: A* where every step costs 1 + 6 / clearance, so the arm keeps its distance from collisions at the price of more joint travel'); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
 $('#arm-smooth').onchange = e => { armLab.smooth = e.target.checked; armLab.plan(); };
+$('#arm-edit').onclick = () => { armLab.editMode = !armLab.editMode; $('#arm-edit').classList.toggle('primary', armLab.editMode); $('#arm-edit').textContent = armLab.editMode ? 'Done editing' : 'Edit discs'; if (armLab.editMode) toast('Click to add a disc · drag to move · double-click to delete · scroll to resize'); };
+$('#arm-clear').onclick = () => armLab.clearDiscs();
 $('#arm-rand').onclick = () => armLab.randomize(Math.floor(Math.random() * 1e6));
 $('#arm-swap').onclick = () => { [armLab.start, armLab.goal] = [armLab.goal, armLab.start]; armLab.cur = armLab.start.slice(); armLab.plan(); };
 armLab.plan();

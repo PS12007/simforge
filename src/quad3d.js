@@ -62,6 +62,7 @@ export class Quad3D {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || e.button !== 0) return;
       const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
       if (!ray.ray.intersectPlane(plane, hit)) return;
+      if (this.placeMode) { this.placePillar(hit.x, hit.z); return; }
       if (!e.shiftKey) this.goals = [];
       this.goals.push([hit.x, hit.z]); this.navOn = true; this.beaconsDirty = true;
     });
@@ -108,6 +109,13 @@ export class Quad3D {
       this.pillars.push({ x, z, r, h: 0.22 + rnd() * 0.3 });
     }
     this.drawPillars(); this.path = null; this.minClr = Infinity;
+  }
+  // place mode: click empty ground to add a pillar, click a pillar to remove it (the route is replanned either way)
+  placePillar(x, z, r = this.pillarR || 0.15) {
+    const k = this.pillars.findIndex(p => Math.hypot(p.x - x, p.z - z) < p.r + 0.04);
+    if (k >= 0) this.pillars.splice(k, 1);
+    else { const bp = this.bpos(); if (Math.hypot(bp[0] - x, bp[1] - z) < r + 0.55 || this.pillars.length >= 30) return false; this.pillars.push({ x, z, r, h: 0.3 + 0.15 * Math.abs(Math.sin(x * 3.1 + z * 1.7)) }); }
+    this.drawPillars(); this.path = null; this.minClr = Infinity; return true;
   }
   clearPillars() { this.pillars = []; this.drawPillars(); this.path = null; this.minClr = Infinity; }
   drawPillars() {
@@ -212,10 +220,17 @@ export class Quad3D {
     return [x, y, z]; }
   gait(vv = this.cmd ? this.cmd[0] : this.opts.v) { const G = GAITS[this.opts.gait], v = Math.abs(vv); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
   update(dt) {
-    const [v, w] = this.steer(); this.cmd = [v, w]; const G = this.gait(v);
+    let [v, w] = this.steer();
+    // never step toward a pillar that is already close: stop, turn to walk along its side (the side nearer the
+    // current heading), then go on; without the turn the robot can deadlock facing just past the pillar's edge
+    { const hd0 = this.heading(); for (const pl of this.pillars || []) { const dx = pl.x - this.pos[0], dz = pl.z - this.pos[1], d = Math.hypot(dx, dz);
+      if (d < pl.r + 0.34 && v > 0 && (hd0[0] * dx + hd0[1] * dz) / d > 0.2) {
+        const tx = -dz / d, tz = dx / d, sgn = hd0[0] * tx + hd0[1] * tz >= 0 ? 1 : -1, want = Math.atan2(-tz * sgn, tx * sgn); let e = want - this.yaw; e = Math.atan2(Math.sin(e), Math.cos(e));
+        v = 0; w = Math.max(-1.2, Math.min(1.2, 2.2 * e) + Math.sign(e) * 0.2); } } }
+    this.cmd = [v, w]; const G = this.gait(v);
     this.t += dt; this.phase = (this.phase + dt * G.freq) % 1;
     this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
-    for (const pl of this.pillars || []) { const dx = this.pos[0] - pl.x, dz = this.pos[1] - pl.z, d = Math.hypot(dx, dz), R = pl.r + 0.3; if (d < R && d > 1e-6) { this.pos[0] = pl.x + dx / d * R; this.pos[1] = pl.z + dz / d * R; if (!this.touching) this.bumps = (this.bumps || 0) + 1; this.touching = true; } else if (d >= R + 0.02) this.touching = false; }
+    for (const pl of this.pillars || []) { const dx = this.pos[0] - pl.x, dz = this.pos[1] - pl.z, d = Math.hypot(dx, dz), R = pl.r + 0.3; if (d < R && d > 1e-6) { this.pos[0] = pl.x + dx / d * R; this.pos[1] = pl.z + dz / d * R; if (!pl.touching) this.bumps = (this.bumps || 0) + 1; pl.touching = true; } else if (d >= R + 0.02) pl.touching = false; }
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
     const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
     this.h = this.base + H + (this.opts.terrain === 'blocks' ? (this.rideUp ?? 0.03) : 0) + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
