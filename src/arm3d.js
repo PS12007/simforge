@@ -288,6 +288,13 @@ export class Arm3D {
       for (const o of this.obs) { const t = Math.max(0, Math.min(1, ((o.c[0] - a[0]) * ab[0] + (o.c[1] - a[1]) * ab[1] + (o.c[2] - a[2]) * ab[2]) / L2)); if (norm(sub(o.c, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])) < o.r + rad) return true; }
       if (this.pk) for (const pd of this.pk.peds) for (let j = 0; j <= 8; j++) { const x = a[0] + ab[0] * j / 8, y = a[1] + ab[1] * j / 8, z = a[2] + ab[2] * j / 8; if (y < pd.h + rad && Math.hypot(x - pd.x, z - pd.z) < pd.r + rad) return true; }
     }
+    // a carried cube (pick and place): a 3.5 cm sphere one grip length past the hand tip must clear the spheres and the pedestals
+    if (this.pk && this.pk.carry && !this.opts.noCubeCheck) {
+      const tip = P[this.n], pr = P[this.n - 1], d = sub(tip, pr), L = norm(d), k = (this.grip() + 0.025) / L, c = [tip[0] + d[0] * k, tip[1] + d[1] * k, tip[2] + d[2] * k];
+      if (c[1] < 0.035) return true;
+      for (const o of this.obs) if (norm(sub(c, o.c)) < o.r + 0.035) return true;
+      for (const pd of this.pk.peds) if (c[1] < pd.h + 0.02 && Math.hypot(c[0] - pd.x, c[2] - pd.z) < pd.r + 0.035) return true;
+    }
     return false;
   }
   qdist(a, b) { let s = 0; for (let i = 0; i < this.n; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); }
