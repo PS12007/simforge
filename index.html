@@ -78,7 +78,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <canvas id="sheet"></canvas>
       <div class="view3d" id="view3d" hidden></div>
       <div class="hud" id="hud"></div>
-      <div class="viewswitch" id="viewswitch" hidden><button data-v="2d" class="on">2D sheet</button><button data-v="3d">3D LiDAR</button><label class="check" id="follow-wrap" hidden><input type="checkbox" id="follow" checked> follow</label></div>
+      <div class="viewswitch" id="viewswitch" hidden><button data-v="2d" class="on">2D sheet</button><button data-v="3d">3D LiDAR</button><span id="follow-wrap" hidden class="row gap"><label class="check"><input type="checkbox" id="follow" checked> follow</label><label class="check" title="Camera rides behind the robot, looking where it is going"><input type="checkbox" id="chase"> chase cam</label></span></div>
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>

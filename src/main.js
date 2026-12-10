@@ -1015,8 +1015,10 @@ async function setView(v) {
 }
 $$('#viewswitch [data-v]').forEach(b => b.onclick = () => setView(b.dataset.v));
 $('#follow').onchange = () => { if (v3) v3.follow = $('#follow').checked; };
+$('#chase').onchange = () => { if (v3) { v3.chase = $('#chase').checked; if (!v3.chase) v3.placed = false; } };
 function draw3d() {
   if (!v3 || S.view !== '3d') return;
+  v3.rays = S.mode !== 'drive' || $('#drive-rays').checked;
   if (S.mode === 'drive') {
     const m = S.mission, w = S.world;
     if (m) v3.update({ pose: m.pose, truth: m.truth, range: m.lidar.range, trail: m.trail, path: m.path, movers: $('#drive-movers').checked ? m.movers : [] });
