@@ -65,13 +65,46 @@ export function purePursuit(pose, path, idx, { look = 3, vmax = 6, wmax = 3.2 } 
   return { v, w, idx, done: false };
 }
 
+// Dynamic Window Approach (Fox, Burgard & Thrun 1997): sample (v, ω) reachable within one
+// control period under acceleration limits, roll each forward, score goal progress + clearance
+// (from raw LiDAR points) + speed. Returns the command and the sampled fan for drawing.
+export function dwa(pose, vel, carrot, pts, { vmax = 6, wmax = 3, acc = 10, wacc = 12, dt = 0.12, T = 1.2, r = ROBOT_R * 0.72 } = {}) {
+  const v0 = Math.max(0, vel.v - acc * dt), v1 = Math.min(vmax, vel.v + acc * dt);
+  const w0 = Math.max(-wmax, vel.w - wacc * dt), w1 = Math.min(wmax, vel.w + wacc * dt);
+  const NV = 9, NW = 17, steps = 12, h = T / steps, fan = [];
+  let best = null, bs = -Infinity;
+  const dc0 = Math.hypot(carrot[0] - pose.x, carrot[1] - pose.y) || 1;
+  for (let a = 0; a < NV; a++) for (let b = 0; b < NW; b++) {
+    const v = v0 + (v1 - v0) * a / (NV - 1), w = w0 + (w1 - w0) * b / (NW - 1);
+    let x = pose.x, y = pose.y, th = pose.th, clear = 3, travel = 0, hitAt = Infinity; const tr = [[x, y]];
+    for (let k = 0; k < steps; k++) {
+      th += w * h; x += Math.cos(th) * v * h; y += Math.sin(th) * v * h; travel += v * h;
+      if (k % 2 === 1) tr.push([x, y]);
+      let c = 3; for (let i = 0; i < pts.length; i += 2) { const d = Math.hypot(pts[i] - x, pts[i + 1] - y) - r; if (d < c) c = d; }
+      if (c < clear) clear = c;
+      if (c < 0.05) { hitAt = travel; break; }
+    }
+    // admissible if the robot can brake to a stop before the first contact along this arc
+    const adm = v * v / (2 * acc) + v * dt < hitAt - 0.05;
+    const prog = 1 - Math.hypot(carrot[0] - x, carrot[1] - y) / dc0;
+    let ang = Math.atan2(carrot[1] - y, carrot[0] - x) - th; ang = Math.abs(Math.atan2(Math.sin(ang), Math.cos(ang)));
+    const cl = Math.max(0, Math.min(clear, 1.5)) / 1.5;
+    const score = adm ? 1.0 * prog + 0.3 * (1 - ang / Math.PI) + 0.2 * cl + 0.25 * v / vmax - (hitAt < Infinity ? 0.3 : 0) : -1e9;
+    fan.push({ tr, ok: adm, score });
+    if (score > bs) { bs = score; best = { v, w, tr }; }
+  }
+  if (!best || bs < -1e8) return { v: 0, w: wmax * 0.6 * Math.sign(vel.w || 1), fan, best: null, stuck: true };
+  return { v: best.v, w: best.w, fan, best: best.tr, stuck: false };
+}
+
 // A mission: robot drives start→goal through a world with movers, sensing with LiDAR,
 // writing detections into its own known map and replanning when its path is blocked.
 export class Mission {
   constructor(world, opts = {}) {
     this.base = world.grid; this.movers = world.movers.map(m => ({ ...m }));
     this.truth = new Grid(this.base.w, this.base.h);
-    this.opts = { planner: 'astar', vmax: 6, movers: true, inflate: 1, noise: 0.03, beams: 180, ...opts };
+    this.opts = { planner: 'astar', vmax: 6, movers: true, inflate: 1, noise: 0.03, beams: 180, controller: 'pp', ...opts };
+    this.vel = { v: 0, w: 0 }; this.dwaT = 0; this.cmd = { v: 0, w: 0 };
     this.lidar = new Lidar({ beams: this.opts.beams, noise: this.opts.noise });
     this.rand = (() => { let a = 99; return () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296); })();
     // Known map = static map (robots are given the floor plan) + sensed obstacles
@@ -163,7 +196,26 @@ export class Mission {
       if (this.dstar) this.dstar.changed(changed);
       if (this.pathBlocked()) this.replan();
     }
-    const c = purePursuit(this.pose, this.path, this.idx, { vmax: this.opts.vmax });
+    let c = purePursuit(this.pose, this.path, this.idx, { vmax: this.opts.vmax });
+    if (this.opts.controller === 'dwa' && !c.done && this.path.length) {
+      this.dwaT -= dt;
+      if (this.dwaT <= 0) {
+        this.dwaT = 0.1;
+        // carrot: point ~4 cells ahead on the global path
+        let tgt = this.path[this.path.length - 1];
+        for (let i = c.idx; i < this.path.length; i++) if (Math.hypot(this.path[i][0] - this.pose.x, this.path[i][1] - this.pose.y) > 4) { tgt = this.path[i]; break; }
+        const pts = []; const L = this.lidar;
+        for (let i = 0; i < L.beams; i += 2) { const d = L.ranges[i]; if (d < 8) { const a = this.pose.th + L.angle(i); pts.push(this.pose.x + Math.cos(a) * d, this.pose.y + Math.sin(a) * d); } }
+        const r = dwa(this.pose, this.vel, tgt, pts, { vmax: this.opts.vmax });
+        this.cmd = { v: r.v, w: r.w }; this.fan = r.fan; this.fanBest = r.best; this.carrot = tgt;
+      }
+      // recovery (like move_base): DWA parked for >1 s → creep along the global path briefly
+      this.dwaIdle = this.cmd.v < 0.2 ? (this.dwaIdle || 0) + dt : 0;
+      if (this.dwaIdle > 1) { this.recover = 0.8; this.dwaIdle = 0; this.recoveries = (this.recoveries || 0) + 1; }
+      if (this.recover > 0) { this.recover -= dt; c = { ...c, v: Math.min(c.v, 1.5) }; }
+      else c = { ...c, v: this.cmd.v, w: this.cmd.w };
+    } else this.fan = null;
+    this.vel = { v: c.v, w: c.w };
     this.idx = c.idx;
     if (c.done && this.path.length) {
       if (Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1) { this.done = true; return; }

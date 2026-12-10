@@ -115,7 +115,7 @@ function startRace() {
   const ps = PLANNERS.filter(p => S.selected.has(p.id)).slice(0, 6);
   if (ps.length < 2) return toast('Select 2+ planners in the Plan tab to race');
   resetMission();
-  S.race = ps.map(p => ({ p, m: new Mission(S.world, { planner: p.id, movers: $('#drive-movers').checked }) }));
+  S.race = ps.map(p => ({ p, m: new Mission(S.world, { planner: p.id, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value }) }));
   S.mission = S.race[0].m; S.driving = true; setBtn('#drive-go', 'Pause', true); $('#raceboard').hidden = false;
   toast(`Race: ${ps.map(p => p.name).join(' vs ')}`);
 }
@@ -132,12 +132,12 @@ function renderRaceboard() {
 function remaining(m) { const p = m.path; if (!p || !p.length) return Infinity; let L = Math.hypot(p[Math.min(m.idx, p.length - 1)][0] - m.pose.x, p[Math.min(m.idx, p.length - 1)][1] - m.pose.y); for (let i = m.idx + 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; }
 function startMission() {
   if (S.race) { if (S.race.every(r => r.m.done)) return startRace(); S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving); return; }
-  if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked });
+  if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value });
   S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving);
 }
 $('#drive-go').onclick = startMission;
 $('#drive-reset').onclick = resetMission;
-$('#drive-planner').onchange = resetMission; $('#drive-movers').onchange = resetMission;
+$('#drive-planner').onchange = resetMission; $('#drive-ctl').onchange = () => { resetMission(); toast($('#drive-ctl').value === 'dwa' ? 'DWA: samples (v, ω) arcs each 0.1 s and picks the safest one that makes progress' : 'Pure pursuit: chases a carrot point on the global path'); }; $('#drive-movers').onchange = resetMission;
 function updateDriveTele() {
   const m = S.mission, s = m ? m.summary() : null;
   const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -572,6 +572,13 @@ function draw() {
       for (let i = 0; i < m.sensed.length; i++) if (m.sensed[i]) c.fillRect(sheet.X(i % w.grid.w) + 1, sheet.Y((i / w.grid.w) | 0) + 1, sheet.cp - 2, sheet.cp - 2);
       if ($('#drive-movers').checked) sheet.movers(m.movers);
       sheet.path(m.path, INK, { width: 1.3, dash: [5, 4], nodes: false, alpha: 0.7 });
+      if (m.fan) {
+        c.save(); c.lineWidth = 1;
+        for (const f of m.fan) { c.strokeStyle = f.ok ? 'rgba(31,78,140,0.22)' : 'rgba(226,85,44,0.18)'; c.beginPath(); f.tr.forEach((q, i) => i ? c.lineTo(sheet.X(q[0]), sheet.Y(q[1])) : c.moveTo(sheet.X(q[0]), sheet.Y(q[1]))); c.stroke(); }
+        if (m.fanBest) { c.strokeStyle = ACC; c.lineWidth = 2.6; c.beginPath(); m.fanBest.forEach((q, i) => i ? c.lineTo(sheet.X(q[0]), sheet.Y(q[1])) : c.moveTo(sheet.X(q[0]), sheet.Y(q[1]))); c.stroke(); }
+        if (m.carrot) { c.fillStyle = ACC; c.beginPath(); c.arc(sheet.X(m.carrot[0]), sheet.Y(m.carrot[1]), 3.5, 0, 7); c.fill(); }
+        c.restore();
+      }
       sheet.trail(m.trail, ACC);
       sheet.lidar(m.pose, m.lidar, { rays: $('#drive-rays').checked });
       sheet.robot(m.pose);

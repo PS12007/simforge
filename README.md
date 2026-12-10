@@ -13,9 +13,10 @@ python -m http.server 5190   # then open http://localhost:5190
 | | Mode | What happens |
 |---|---|---|
 | 01 | **Plan** | Run any mix of 12 planners on the current map. It replays each search (blue wash shows expanded cells, grey lines show sampling trees) and compares length, nodes expanded and CPU time. |
-| 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit steers it. **Race** sends several planners' robots off at once. **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
+| 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit (projected carrot) or **DWA** steers it. DWA samples (v, ω) arcs inside the dynamic window, admits only those it can brake on in time, and falls back to a short creep recovery when it parks in a tight corner. **Race** sends several planners' robots off at once. **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
 | 03 | **SLAM** | The robot starts with no map, noisy wheel odometry (gyro bias included) and a LiDAR. It explores frontiers, builds a log-odds occupancy grid, and corrects its pose with correlative scan matching. It shows the true path, the SLAM estimate and dead reckoning side by side. Turn matching off to watch the map smear. |
 | 04 | **Bench** | A standardized leaderboard: 7 challenge maps × N seeds × every planner, plus your own, all run in a Web Worker. It reports success rate, optimality relative to the best path found, time, a per-challenge heat matrix and a CSV of raw runs. |
+| 06 | **Localize** | Monte-Carlo localization (augmented MCL, like ROS `amcl`). The robot has the map but not its pose. It starts with 12,000 particles that shrink to N; a likelihood-field LiDAR model is tempered to about 5 effective beams; low-variance resampling runs only after motion; random particles are injected when the fit drops. Press **Kidnap** to teleport the robot and watch it recover. Symmetric maps can lock onto a mirror pose. |
 | 05 | **Code** | Write `plan(map, start, goal, api)` in JavaScript, or load a `.js` file. It runs sandboxed in a worker with an 8 s timeout. The returned path is validated (starts at start, ends at goal, never crosses an inflated obstacle) and compared with A*. Save it and it joins the next benchmark. |
 
 ## Planners
@@ -60,6 +61,7 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 ## Honest limitations
 
 - The world is 2D (96 × 60 cells, 24 × 15 m). The 3D LiDAR assumes vertical walls 1.25 m tall and a flat floor.
+- DWA is slower than pure pursuit and can bump in the Labyrinth during recovery, a realistic trade-off for reactivity.
 - Kinematics are an ideal unicycle with no dynamics, wheel slip or inertia. Moving obstacles follow fixed back-and-forth routes and don't react to the robot.
 - The SLAM is front-end only (scan-to-map matching). It has no loop closure or pose graph, so error still accumulates slowly on long runs.
 - Q-learning is tabular and trained per map, so it does not generalize. It usually fails the Labyrinth, where the shaping heuristic points the wrong way. That's an instructive failure, so it was left in.
