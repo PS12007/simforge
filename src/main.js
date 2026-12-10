@@ -889,6 +889,7 @@ $('#lib-save').onclick = () => {
 
 // ── Fleet (multi-agent path finding) ─────────────────────────────
 let cbsWorker = null;
+const fmtCpu = ms => ms < 1000 ? ms.toFixed(0) + ' ms' : (ms / 1000).toFixed(1) + ' s';
 function newFleet(reroll) {
   if (reroll) S.fleetSeed = (S.fleetSeed || S.seed) + 1;
   const tasks = makeTasks(S.inflated, +$('#fleet-n').value, S.fleetSeed || S.seed, $('#fleet-kind').value);
@@ -911,16 +912,16 @@ function toggleFleet() {
 function renderFleet() {
   const F = S.fleet; if (!F) return;
   const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${k === 'pri' ? 'var(--ok)' : k === 'cbs' ? '#1f4e8c' : 'var(--acc)'}"></span></td><td><b>${name}</b></td>
-    <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${r.ms.toFixed(0)} ms</td></tr>`;
+    <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${fmtCpu(r.ms)}</td></tr>`;
   const cbsRow = !F.cbs ? `<tr><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:var(--cobalt, #1f4e8c)"></span></td><td><b>CBS</b></td><td colspan="4" style="color:var(--ink2)">searching…</td></tr>`
-    : F.cbs.ok ? row('cbs', 'CBS', F.cbs) : `<tr><td></td><td><b>CBS</b></td><td colspan="3" class="bad">${F.cbs.budget ? `gave up after ${F.cbs.nodes.toLocaleString()} nodes` : 'no solution'}</td><td>${F.cbs.ms.toFixed(0)} ms</td></tr>`;
+    : F.cbs.ok ? row('cbs', 'CBS', F.cbs) : `<tr><td></td><td><b>CBS</b></td><td colspan="3" class="bad">${F.cbs.budget ? `gave up · optimum ≥ ${F.cbs.lb}` : 'no solution'}</td><td>${fmtCpu(F.cbs.ms)}</td></tr>`;
   $('#fleet-results tbody').innerHTML = row('ind', 'Independent', F.ind) + row('pri', 'Prioritized', F.pri) + cbsRow;
   const d = F.pri.ok && F.ind.ok ? F.pri.soc - F.ind.soc : null;
   $('#fleet-explain').innerHTML = `${F.tasks.length} robots. One step = one cell (0.25 m). ` + (F.pri.ok
     ? `Independent A* gives the shortest routes but ${F.ind.conflicts ? `<b>${F.ind.conflicts}</b> robot-step${F.ind.conflicts === 1 ? '' : 's'} in collision` : 'happens not to collide this time'}. Prioritized planning is collision-free for ${d > 0 ? `${d} extra steps of waiting and detours in total (+${(d / F.ind.soc * 100).toFixed(1)}%)` : 'no extra cost'}${F.pri.attempts > 1 ? `, after ${F.pri.attempts - 1} priority reshuffle${F.pri.attempts > 2 ? 's' : ''}` : ''}.`
     : 'Prioritized planning found no order that works (a robot is boxed in by others). Try fewer robots or new tasks.')
     + (F.cbs && F.cbs.ok ? ` <b>CBS</b> is optimal for total steps: ${F.cbs.soc}${F.pri.ok && F.pri.soc > F.cbs.soc ? `, ${F.pri.soc - F.cbs.soc} fewer than prioritized` : F.pri.ok ? ', the same as prioritized' : ''} (${F.cbs.nodes.toLocaleString()} constraint-tree node${F.cbs.nodes === 1 ? '' : 's'}).`
-    : F.cbs && F.cbs.budget ? ` <b>CBS</b> hit its search budget: with robots this big, many conflicts each double the tree.` : '');
+    : F.cbs && F.cbs.budget ? ` <b>CBS</b> hit its budget after ${F.cbs.nodes.toLocaleString()} nodes (big robots in narrow corridors make conflicts multiply). It still proved the optimum is at least ${F.cbs.lb} steps${F.pri.ok ? `, so prioritized is at most ${((F.pri.soc / F.cbs.lb - 1) * 100).toFixed(1)}% above optimal` : ''}.` : '');
   drawFleetChart();
 }
 $('#fleet-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr || !S.fleet) return; S.fleet.show = tr.dataset.k; S.fleet.t = 0; S.fleet.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet(); });

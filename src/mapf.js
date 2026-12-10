@@ -165,24 +165,29 @@ export function solvePrioritized(g, tasks, seed = 1, restarts = 8) {
 // not be at its cell at t, or robot j may not be at its cell at t. The first conflict-free node
 // popped is optimal for sum of costs (under this conflict model). Exponential in the worst case,
 // so it runs under a node and time budget and reports when it gives up.
-function lowLevel(g, s, t, h, cons, T = 500, budget = 120000) {
+// cat(x, y, step) = how many other robots' current paths come within Chebyshev 1 of (x,y) at that step
+function lowLevel(g, s, t, h, cons, cat = null, T = 500, budget = 120000) {
   const W = g.w, NC = W * g.h, key = (c, k) => k * NC + c;
   let lastGoal = -1; const gc = t[1] * W + t[0];
   for (const k of cons) if (k % NC === gc) lastGoal = Math.max(lastGoal, Math.floor(k / NC));
-  const open = new Heap(), par = new Map(), seen = new Set(), s0 = s[1] * W + s[0];
+  const open = new Heap(), par = new Map(), conf = new Map(), closed = new Set(), s0 = s[1] * W + s[0];
   if (cons.has(key(s0, 0))) return null;
-  // tie-break on larger g (deeper) for fewer expansions: key f*1024 - g
-  open.push(h[s0] * 1024, key(s0, 0)); seen.add(key(s0, 0));
+  // priority: f first (optimality), then fewest conflicts with other robots (the conflict-avoidance
+  // table), then deeper g. Ties on f are free to choose, so this keeps the path optimal.
+  const pri = (f, cf, gg) => f * 1e7 + cf * 1e3 - gg;
+  conf.set(key(s0, 0), 0); open.push(pri(h[s0], 0, 0), key(s0, 0));
   let pops = 0;
   while (open.size && pops < budget) {
-    const k = open.pop(); pops++;
+    const k = open.pop(); if (closed.has(k)) continue; closed.add(k); pops++;
     const step = Math.floor(k / NC), c = k - step * NC, x = c % W, y = (c / W) | 0;
     if (c === gc && step > lastGoal) { const path = []; let q = k; while (q !== undefined) { const cc = q % NC; path.push([cc % W, (cc / W) | 0]); q = par.get(q); } return path.reverse(); }
     if (step >= T) continue;
     for (const [nx, ny] of moves(g, x, y)) {
       const nc = ny * W + nx, nk = key(nc, step + 1);
-      if (seen.has(nk) || h[nc] < 0 || cons.has(nk)) continue;
-      seen.add(nk); par.set(nk, k); open.push((step + 1 + h[nc]) * 1024 - (step + 1), nk);
+      if (closed.has(nk) || h[nc] < 0 || cons.has(nk)) continue;
+      const cf = conf.get(k) + (cat ? cat(nx, ny, step + 1) : 0), old = conf.get(nk);
+      if (old !== undefined && old <= cf) continue;
+      conf.set(nk, cf); par.set(nk, k); open.push(pri(step + 1 + h[nc], cf, step + 1), nk);
     }
   }
   return null;
@@ -195,29 +200,40 @@ function firstConflict(paths) {
   }
   return null;
 }
-export function solveCBS(g, tasks, { maxNodes = 4000, maxMs = 2500 } = {}) {
+export function solveCBS(g, tasks, opts = {}) {
+  const { maxNodes = 4000, maxMs = 2500 } = opts;
   const t0 = performance.now(), W = g.w, NC = W * g.h, hs = tasks.map(({ t }) => bfsSteps(g, t));
   const cost = ps => ps.reduce((s, p) => s + p.length - 1, 0);
   const rootCons = tasks.map(() => new Set());
-  const rootPaths = tasks.map(({ s, t }, i) => lowLevel(g, s, t, hs[i], rootCons[i]));
+  const useCat = opts.cat !== false, useBypass = opts.bypass !== false; let bypasses = 0, lb = 0;
+  const catFor = (paths, ag) => useCat ? (x, y, t) => { let n = 0; for (let j = 0; j < paths.length; j++) { if (j === ag || !paths[j]) continue; const p = paths[j], q = p[Math.min(t, p.length - 1)]; if (Math.abs(q[0] - x) <= 1 && Math.abs(q[1] - y) <= 1) n++; } return n; } : null;
+  const rootPaths = [];
+  tasks.forEach(({ s, t }, i) => { rootPaths[i] = lowLevel(g, s, t, hs[i], rootCons[i], catFor(rootPaths, i)); });
   if (rootPaths.some(p => !p)) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: 0 }), ok: false };
   const open = new Heap(), nodes = []; let expanded = 0;
   const push = n => { nodes.push(n); open.push(n.cost * 1e4 + n.nconf, nodes.length - 1); };
   const countC = ps => countConflicts(ps).n;
   push({ cons: rootCons, paths: rootPaths, cost: cost(rootPaths), nconf: countC(rootPaths) });
   while (open.size) {
-    if (expanded >= maxNodes || performance.now() - t0 > maxMs) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded, budget: true }), ok: false, budget: true };
+    if (expanded >= maxNodes || performance.now() - t0 > maxMs) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded, budget: true, lb }), ok: false, budget: true };
     const n = nodes[open.pop()]; expanded++;
+    lb = Math.max(lb, n.cost);   // best-first on cost: every popped cost is a proven lower bound on the optimum
     const c = firstConflict(n.paths);
-    if (!c) return stats(n.paths, t0, { method: 'cbs', nodes: expanded });
+    if (!c) return stats(n.paths, t0, { method: 'cbs', nodes: expanded, bypasses });
+    const kids = [];
     for (const [ag, pos] of [[c.i, c.a], [c.j, c.b]]) {
       const cons = n.cons.slice(); cons[ag] = new Set(n.cons[ag]);
       // constrain the agent's position at t; if it is parked at its goal, forbid the goal at t
       cons[ag].add(c.t * NC + pos[1] * W + pos[0]);
-      const p = lowLevel(g, tasks[ag].s, tasks[ag].t, hs[ag], cons[ag]); if (!p) continue;
+      const p = lowLevel(g, tasks[ag].s, tasks[ag].t, hs[ag], cons[ag], catFor(n.paths, ag)); if (!p) continue;
       const paths = n.paths.slice(); paths[ag] = p;
-      push({ cons, paths, cost: cost(paths), nconf: countC(paths) });
+      kids.push({ cons, paths, cost: cost(paths), nconf: countC(paths) });
     }
+    // bypass (ICBS): a child that costs no more but has fewer conflicts replaces the parent's paths
+    // in place. Its path also satisfies the parent's constraints, so no branching is needed.
+    const by = useBypass && kids.find(k => k.cost === n.cost && k.nconf < n.nconf);
+    if (by) { push({ cons: n.cons, paths: by.paths, cost: n.cost, nconf: by.nconf }); bypasses++; continue; }
+    kids.forEach(push);
   }
   return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded }), ok: false };
 }
