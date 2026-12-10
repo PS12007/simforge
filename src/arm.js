@@ -49,7 +49,7 @@ export class ArmLab {
     let free = 0;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = this.collides(ang(i), ang(j)); this.cs[j * N + i] = v; if (!v) free++; }
     this.stats.free = free / (N * N); this.stats.csMs = performance.now() - t0;
-    this.csImg = null; this.path = null; this.anim = 0; this.cur = this.start.slice();
+    this.csImg = null; this.path = null; this.anim = 0; this.cur = this.start.slice(); this.sceneRev = (this.sceneRev || 0) + 1;
     this.hooks.change && this.hooks.change(this);
   }
   // closest collision-free configuration (ring search on the torus)
@@ -61,6 +61,8 @@ export class ArmLab {
     return c;
   }
   plan() {
+    this.tree = null; this.visited = null;
+    if (this.method && this.method !== 'astar') return this.planSampling();
     const t0 = performance.now(), cs = this.cs, s = this.start[1] * N + this.start[0], g = this.goal[1] * N + this.goal[0];
     if (cs[s] || cs[g]) { this.path = []; this.stats.ok = false; this.stats.msg = cs[s] ? 'start pose collides' : 'goal pose collides'; this.hooks.change && this.hooks.change(this); return; }
     const gs = new Float32Array(N * N).fill(Infinity), par = new Int32Array(N * N).fill(-1), closed = new Uint8Array(N * N), open = new Heap();
@@ -79,11 +81,57 @@ export class ArmLab {
     }
     const ok = !!closed[g];
     this.path = []; if (ok) { for (let k = g; k !== s; k = par[k]) this.path.push([k % N, (k / N) | 0]); this.path.push(this.start.slice()); this.path.reverse(); }
-    this.stats = { ...this.stats, ok, exp, ms: performance.now() - t0, len: ok ? gs[g] * STEP : 0, msg: ok ? '' : 'no collision-free motion exists' };
+    let L = ok ? this.pathLen(this.path) : 0;
+    if (ok && this.smooth) { const sp = this.shortcut(this.path.map(p => p.slice())); L = this.pathLen(sp); this.path = this.densify(sp); }
+    this.stats = { ...this.stats, ok, exp, ms: performance.now() - t0, len: L * STEP, msg: ok ? '' : 'no collision-free motion exists', nodes: null };
     // naive straight-line interpolation in joint space, for comparison
     let straightHits = 0; const n = 60; for (let k = 0; k <= n; k++) { const a = this.lerp(this.start, this.goal, k / n); if (this.cs[a[1] * N + a[0]]) straightHits++; }
     this.stats.straightBlocked = straightHits > 0;
     this.anim = 0; this.hooks.change && this.hooks.change(this);
+  }
+  // ── sampling planners on the torus (continuous configs in cell units) ──
+  tdiff(a, b) { let d = b - a; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return d; }
+  tdist(a, b) { return Math.hypot(this.tdiff(a[0], b[0]), this.tdiff(a[1], b[1])); }
+  free(p) { const x = wrap(Math.round(p[0])), y = wrap(Math.round(p[1])); return !this.cs[y * N + x]; }
+  edgeFree(a, b) { const dx = this.tdiff(a[0], b[0]), dy = this.tdiff(a[1], b[1]), n = Math.ceil(Math.hypot(dx, dy) * 2) + 1; for (let k = 0; k <= n; k++) if (!this.free([a[0] + dx * k / n, a[1] + dy * k / n])) return false; return true; }
+  pathLen(p) { let L = 0; for (let i = 1; i < p.length; i++) L += this.tdist(p[i - 1], p[i]); return L; }
+  // random shortcutting: try to replace sub-paths by straight (torus) segments
+  shortcut(p, iters = 150) {
+    let a = 1; const r = () => ((a = (a * 16807) % 2147483647) / 2147483647);
+    for (let t = 0; t < iters && p.length > 2; t++) { const i = Math.floor(r() * (p.length - 2)), j = i + 2 + Math.floor(r() * (p.length - i - 2)); if (j < p.length && this.edgeFree(p[i], p[j])) p.splice(i + 1, j - i - 1); }
+    return p;
+  }
+  // turn a sparse polyline into one cell per step for the animation
+  densify(p) { const out = []; for (let i = 1; i < p.length; i++) { const a = p[i - 1], dx = this.tdiff(a[0], p[i][0]), dy = this.tdiff(a[1], p[i][1]), n = Math.max(1, Math.ceil(Math.hypot(dx, dy))); for (let k = 0; k < n; k++) out.push([wrap(Math.round(a[0] + dx * k / n)), wrap(Math.round(a[1] + dy * k / n))]); } out.push(p[p.length - 1].map(v => wrap(Math.round(v)))); return out; }
+  planSampling() {
+    const t0 = performance.now(), connect = this.method === 'rrtc', STEP_C = 5, MAX = 6000;
+    let a = 12345 + (this.seed || 0) * 7919; const rnd = () => ((a = (a * 16807) % 2147483647) / 2147483647);
+    if (!this.free(this.start) || !this.free(this.goal)) { this.path = []; this.stats = { ...this.stats, ok: false, msg: 'start or goal collides' }; this.hooks.change && this.hooks.change(this); return; }
+    const mk = root => ({ pts: [root.slice()], par: [-1] }), A = mk(this.start), B = mk(this.goal), edges = [];
+    const nearest = (T, q) => { let bi = 0, bd = Infinity; for (let i = 0; i < T.pts.length; i++) { const d = this.tdist(T.pts[i], q); if (d < bd) { bd = d; bi = i; } } return bi; };
+    const steer = (from, q, max) => { const dx = this.tdiff(from[0], q[0]), dy = this.tdiff(from[1], q[1]), d = Math.hypot(dx, dy); const f = d > max ? max / d : 1; return [(from[0] + dx * f + N) % N, (from[1] + dy * f + N) % N]; };
+    const extend = (T, q) => { const i = nearest(T, q), nq = steer(T.pts[i], q, STEP_C); if (!this.edgeFree(T.pts[i], nq)) return -1; T.pts.push(nq); T.par.push(i); edges.push([T.pts[i], nq, T === A ? 0 : 1]); return T.pts.length - 1; };
+    const trace = (T, i) => { const p = []; for (; i >= 0; i = T.par[i]) p.push(T.pts[i]); return p; };
+    let path = null, iters = 0;
+    while (A.pts.length + B.pts.length < MAX && !path) {
+      iters++;
+      if (!connect) {
+        const q = rnd() < 0.08 ? this.goal : [rnd() * N, rnd() * N], k = extend(A, q);
+        if (k >= 0 && this.tdist(A.pts[k], this.goal) < STEP_C && this.edgeFree(A.pts[k], this.goal)) { A.pts.push(this.goal.slice()); A.par.push(k); path = trace(A, A.pts.length - 1).reverse(); }
+      } else {
+        const [T1, T2] = iters % 2 ? [A, B] : [B, A], k = extend(T1, [rnd() * N, rnd() * N]); if (k < 0) continue;
+        // CONNECT: greedily grow the other tree toward the new node
+        let j = -1; for (let guard = 0; guard < 200; guard++) { const before = T2.pts.length; j = extend(T2, T1.pts[k]); if (j < 0) break; if (this.tdist(T2.pts[j], T1.pts[k]) < 1e-6) break; if (T2.pts.length === before) break; }
+        if (j >= 0 && this.tdist(T2.pts[j], T1.pts[k]) < 1e-6) { const pa = trace(T1, k), pb = trace(T2, j); path = T1 === A ? [...pa.reverse(), ...pb.slice(1)] : [...pb.reverse(), ...pa.slice(1)]; }
+      }
+    }
+    this.tree = edges;
+    const ok = !!path, rawLen = ok ? this.pathLen(path) : 0;
+    if (ok && this.smooth) path = this.shortcut(path);
+    this.path = ok ? this.densify(path) : [];
+    this.stats = { ...this.stats, ok, exp: null, nodes: A.pts.length + B.pts.length - (connect ? 0 : 1), ms: performance.now() - t0, len: ok ? this.pathLen(path) * STEP : 0, rawLen: rawLen * STEP, msg: ok ? '' : 'gave up after ' + MAX + ' nodes' };
+    let straightHits = 0; for (let k = 0; k <= 60; k++) { const q = this.lerp(this.start, this.goal, k / 60); if (this.cs[q[1] * N + q[0]]) straightHits++; } this.stats.straightBlocked = straightHits > 0;
+    this.anim = 0; this.cur = this.start.slice(); this.hooks.change && this.hooks.change(this);
   }
   // shortest-way joint interpolation (each joint takes the shorter way round)
   lerp(a, b, f) { return [0, 1].map(k => { let d = b[k] - a[k]; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return wrap(Math.round(a[k] + d * f)); }); }
@@ -189,6 +237,10 @@ export class ArmLab {
       g.putImageData(id, 0, 0); this.csImg = img;
     }
     c.imageSmoothingEnabled = false; c.drawImage(this.csImg, cs.x, cs.y, cs.s, cs.s);
+    if (this.tree) { c.save(); c.beginPath(); c.rect(cs.x, cs.y, cs.s, cs.s); c.clip(); c.lineWidth = 0.8;
+      for (const col of [0, 1]) { c.strokeStyle = col ? 'rgba(15,118,110,0.55)' : 'rgba(31,78,140,0.55)'; c.beginPath();
+        for (const [p, q, t] of this.tree) { if (t !== col) continue; const dx = this.tdiff(p[0], q[0]), dy = this.tdiff(p[1], q[1]); const [x1, y1] = this.c2s(p[0] - .5, p[1] - .5), [x2, y2] = this.c2s(p[0] + dx - .5, p[1] + dy - .5); c.moveTo(x1, y1); c.lineTo(x2, y2); }
+        c.stroke(); } c.restore(); }
     if (this.visited && this.path) { c.fillStyle = 'rgba(31,78,140,0.10)'; const s = cs.s / N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (this.visited[j * N + i] && !this.cs[j * N + i]) c.fillRect(cs.x + i * s, cs.y + (N - 1 - j) * s, s + .3, s + .3); }
     // axes ticks
     c.fillStyle = '#6b7280'; c.font = '500 9px "IBM Plex Mono"'; c.textAlign = 'center';

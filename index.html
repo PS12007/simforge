@@ -206,7 +206,12 @@
         <button class="btn" id="arm-rand">New obstacles</button>
         <button class="btn" id="arm-swap" title="Swap start and goal">Swap ⇄</button>
       </div>
+      <div class="row gap wrap">
+        <label class="field inline"><span>Planner</span><select id="arm-method"><option value="astar">A* on the C-space grid</option><option value="rrt">RRT</option><option value="rrtc">RRT-Connect</option></select></label>
+        <label class="check"><input type="checkbox" id="arm-smooth"> Shortcut smoothing</label>
+      </div>
       <div class="telemetry" id="arm-tele"></div>
+      <table class="results" id="arm-cmp"></table>
       <ul class="arm-tips">
         <li><b>Hover</b> over C-space to see that pose as a green (free) or red (colliding) ghost arm.</li>
         <li><b>Click</b> anywhere in the workspace: inverse kinematics finds the elbow pose that reaches it.</li>
