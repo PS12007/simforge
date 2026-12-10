@@ -17,7 +17,7 @@ const app = $('#app'), sheet = new Sheet($('#sheet'));
 const DASHES = [null, [7, 4], [2, 3], [10, 3, 2, 3], [4, 4], [1, 4], [12, 4]];
 const fmtM = c => (c * CELL_M).toFixed(2);
 
-const S = {
+const S = { eps: 2.5,
   mode: 'plan', ch: 'warehouse', seed: 7, world: null, inflated: null, tool: 'wall', brush: 2, showInflate: false,
   selected: new Set(JSON.parse(localStorage.getItem('sf.sel') || 'null') || ['astar', 'dijkstra', 'theta', 'rrtstar']),
   results: [], focus: null, anim: null, hover: null,
@@ -88,7 +88,7 @@ function runPlanners(animate = true) {
   const g = S.inflated, w = S.world, s = [w.start[0] + 0.5, w.start[1] + 0.5], t = [w.goal[0] + 0.5, w.goal[1] + 0.5];
   const smooth = $('#smooth').checked;
   S.results = PLANNERS.filter(p => S.selected.has(p.id)).map((p, i) => {
-    const r = p.fn(g, s, t, { seed: S.seed });
+    const r = p.fn(g, s, t, p.id === 'wastar' ? { seed: S.seed, weight: S.eps } : { seed: S.seed });
     if (r.ok && smooth) r.path = smoothPath(g, r.path);
     return { p, r, prof: r.ok ? speedProfile(r.path) : null, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
   });
@@ -107,8 +107,37 @@ function replay(id, instant) {
   const ex = $('#explain'); const r = res.r;
   const curve = r.curve ? sparkline(r.curve) : '';
   const sp = res.prof && $('#speedprof').checked ? speedChart(res.prof) : '';
-  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}${sp}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
+  const ep = res.p.id === 'wastar' ? epsChart() : '';
+  ex.innerHTML = `<b>${res.p.name}</b>${res.p.id === 'wastar' ? ` (ε = ${S.eps})` : ''} — ${res.p.blurb}${ep}${curve}${sp}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
 }
+// Weighted A*: sweep ε and plot nodes expanded vs path length (relative to ε = 1, i.e. A*)
+const EPS = [1, 1.25, 1.5, 1.75, 2, 2.5, 3, 3.5, 4, 5];
+function epsSweep() {
+  const w = S.world, key = S.mapRev + '|' + w.start + '|' + w.goal;
+  if (S.epsCache && S.epsCache.key === key) return S.epsCache.rows;
+  const s = [w.start[0] + .5, w.start[1] + .5], t = [w.goal[0] + .5, w.goal[1] + .5], fn = plannerById('wastar').fn;
+  const rows = EPS.map(e => { const r = fn(S.inflated, s, t, { weight: e }); return { e, ok: r.ok, exp: r.expanded, len: r.ok ? pathLength(r.path) : NaN }; });
+  S.epsCache = { key, rows }; return rows;
+}
+function epsChart() {
+  const rows = epsSweep(), b = rows[0]; if (!b.ok) return '';
+  const W = 300, H = 124, x0 = 30, x1 = W - 30, top = 26, bot = H - 22, X = e => x0 + (x1 - x0) * (e - 1) / 4;
+  const maxL = Math.max(1.1, ...rows.map(r => r.len / b.len)), YL = q => bot - (bot - top) * (q - 1) / (maxL - 1), YE = f => bot - (bot - top) * f;
+  const bars = rows.map(r => `<rect x="${X(r.e) - 5}" y="${YE(r.exp / b.exp)}" width="10" height="${bot - YE(r.exp / b.exp)}" fill="${r.e === S.eps ? '#1f4e8c' : 'rgba(31,78,140,0.28)'}"/>`).join('');
+  const line = rows.filter(r => r.ok).map(r => `${X(r.e).toFixed(1)},${YL(r.len / b.len).toFixed(1)}`).join(' ');
+  const cur = rows.find(r => r.e === S.eps) || rows[5];
+  return `<div class="epsbox"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block">
+    <line x1="${x0}" x2="${x1}" y1="${bot}" y2="${bot}" stroke="#8a8f96"/>
+    ${bars}<polyline points="${line}" fill="none" stroke="#e2552c" stroke-width="1.8"/>
+    ${rows.filter(r => r.ok).map(r => `<circle cx="${X(r.e)}" cy="${YL(r.len / b.len)}" r="${r.e === S.eps ? 3.6 : 2.2}" fill="#e2552c"/>`).join('')}
+    ${[1, 2, 3, 4, 5].map(e => `<text x="${X(e)}" y="${H - 8}" text-anchor="middle" font-family="IBM Plex Mono" font-size="9" fill="#8a8f96">ε${e}</text>`).join('')}
+    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563"><tspan fill="#1f4e8c">▮ nodes expanded</tspan> · <tspan fill="#e2552c">● length</tspan> · relative to A*</text>
+    <text x="${x0 - 4}" y="${YL(maxL) + 3}" text-anchor="end" font-family="IBM Plex Mono" font-size="8.5" fill="#e2552c">+${((maxL - 1) * 100).toFixed(0)}%</text>
+    <text x="${x1 + 4}" y="${top + 3}" font-family="IBM Plex Mono" font-size="8.5" fill="#1f4e8c">${b.exp.toLocaleString()}</text></svg>
+    <label class="epsl"><span>ε</span><input type="range" id="eps" min="0" max="${EPS.length - 1}" step="1" value="${EPS.indexOf(S.eps)}"><b>${S.eps}</b></label>
+    <div class="epsn">At ε = ${cur.e}: ${cur.exp.toLocaleString()} nodes (${(cur.exp / b.exp * 100).toFixed(0)}% of A*), path ${cur.ok ? '+' + ((cur.len / b.len - 1) * 100).toFixed(1) + '%' : 'not found'} (bound +${((cur.e - 1) * 100).toFixed(0)}%)</div></div>`;
+}
+document.addEventListener('input', e => { if (e.target.id !== 'eps') return; S.eps = EPS[+e.target.value]; S.focus = 'wastar'; runPlanners(false); });
 function speedChart(pr) {
   const W = 300, H = 70, n = pr.v.length, L = pr.L, X = s => 4 + (W - 8) * s / L, Y = v => H - 14 - (H - 26) * v / pr.lim.vmax;
   const pts = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 150))) pts.push(`${X(pr.s[i]).toFixed(1)},${Y(pr.v[i]).toFixed(1)}`); pts.push(`${X(pr.s[n - 1])},${Y(pr.v[n - 1])}`);

@@ -97,7 +97,7 @@ export const astar = (g, s, t, o) => gridSearch(g, s, t, 'astar', o);
 export const dijkstra = (g, s, t, o) => gridSearch(g, s, t, 'dijkstra', o);
 export const greedy = (g, s, t, o) => gridSearch(g, s, t, 'greedy', o);
 export const thetastar = (g, s, t, o) => gridSearch(g, s, t, 'theta', o);
-export const wastar = (g, s, t, o) => gridSearch(g, s, t, 'astar', { ...o, weight: 2.5 });
+export const wastar = (g, s, t, o) => gridSearch(g, s, t, 'astar', { ...o, weight: (o && o.weight) || 2.5 });
 
 // Breadth-first wavefront (4-connected) — the textbook baseline.
 export function bfs(g, start, goal) {
@@ -337,7 +337,7 @@ export const PLANNERS = [
   { id: 'dijkstra', name: 'Dijkstra', fam: 'grid', fn: dijkstra, color: '#1c5d99', blurb: 'Uniform-cost search, no heuristic. Optimal, explores a disc.' },
   { id: 'bfs', name: 'BFS', fam: 'grid', fn: bfs, color: '#6b7280', blurb: '4-connected breadth-first wavefront. Fewest steps, not shortest metres.' },
   { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#b7791f', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
-  { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#9c4221', blurb: 'A* with h×2.5. Trades optimality (bounded) for speed.' },
+  { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#9c4221', blurb: 'A* with the heuristic inflated by ε. Trades optimality for speed, with a guarantee: the path is never more than ε × the optimum.' },
   { id: 'jps', name: 'JPS', fam: 'grid', fn: (g, s, t) => jps(g, s, t), color: '#0e7490', blurb: 'Jump Point Search: A* that slides along straight and diagonal lines and only stops at jump points, where a wall forces a turn. Same optimal path as A*, far fewer heap pushes on open ground.' },
   { id: 'theta', name: 'Theta*', fam: 'grid', fn: thetastar, color: '#2f855a', blurb: 'Any-angle A*: parents skip ahead by line of sight. Taut paths.' },
   { id: 'dstar', name: 'D* Lite', fam: 'incremental', fn: dstarlite, color: '#6b46c1', blurb: 'Searches goal→start and repairs locally when the map changes.' },
