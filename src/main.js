@@ -361,7 +361,38 @@ function renderResults() {
     ${x.p.id === 'hand' ? `<td colspan="2" class="hand-note">${x.r.ok ? 'drawn by you' : '<span class="fail">hits wall</span>'}</td></tr>` : `<td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
     <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`}`).join('');
   $('#explain').innerHTML = S.focus ? $('#explain').innerHTML : '';
+  // a thin bar under each number, relative to the worst planner in that column
+  const rows = [...tb.querySelectorAll('tr')], mx = f => Math.max(1e-9, ...ok.filter(x => x.p.id !== 'hand').map(f));
+  const mM = Math.max(1e-9, ...ok.map(M)), mE = mx(x => x.r.expanded), mT = mx(x => x.r.ms);
+  const bar = (td, f) => { if (!td) return; td.classList.add('bar'); td.style.setProperty('--f', Math.max(0.02, Math.min(1, f)).toFixed(3)); };
+  S.results.forEach((x, i) => { if (!x.r.ok || !rows[i]) return; const td = rows[i].children; bar(td[2], M(x) / mM); if (x.p.id !== 'hand') { bar(td[3], x.r.expanded / mE); bar(td[4], x.r.ms / mT); } });
 }
+// one PNG for a report: the sheet with every route, and the results table typeset beside it
+function saveFigure() {
+  if (!S.results.length) return toast('Run the planners first');
+  const src = $('#sheet'), dpr = devicePixelRatio || 1, PW = 470 * dpr, pad = 28 * dpr;
+  const out = document.createElement('canvas'); out.width = src.width + PW; out.height = Math.max(src.height, (150 + S.results.length * 34) * dpr);
+  const c = out.getContext('2d'); c.fillStyle = '#ffffff'; c.fillRect(0, 0, out.width, out.height); c.drawImage(src, 0, 0);
+  const X = src.width + pad; let y = pad + 26 * dpr; const F = (w, s, f) => `${w} ${s * dpr}px ${f}`;
+  c.fillStyle = '#0b1220'; c.font = F(700, 24, '"Bricolage Grotesque", sans-serif'); c.fillText($('#tb-name').textContent, X, y);
+  y += 22 * dpr; c.fillStyle = '#4a5a70'; c.font = F(500, 11, '"Martian Mono", monospace'); c.fillText(`${$('#tb-code').textContent} · seed ${S.seed} · ${S.world.grid.w}×${S.world.grid.h} cells of 0.25 m`, X, y);
+  y += 34 * dpr; const cols = [0, 150, 260, 360].map(v => X + v * dpr);
+  c.fillStyle = '#7b8aa0'; c.font = F(600, 9.5, '"Martian Mono", monospace'); ['PLANNER', 'LENGTH', 'EXPANDED', 'TIME'].forEach((h, i) => c.fillText(h, cols[i], y));
+  const ok = S.results.filter(x => x.r.ok), best = Math.min(...ok.map(x => x.cost ?? x.len));
+  for (const x of S.results) {
+    y += 34 * dpr; c.strokeStyle = '#edf2f8'; c.lineWidth = dpr; c.beginPath(); c.moveTo(X, y - 22 * dpr); c.lineTo(out.width - pad, y - 22 * dpr); c.stroke();
+    c.fillStyle = x.p.color; c.fillRect(X, y - 6 * dpr, 14 * dpr, 3 * dpr);
+    c.fillStyle = '#0b1220'; c.font = F(500, 13.5, '"Hanken Grotesk", sans-serif'); c.fillText(x.p.name, X + 22 * dpr, y);
+    c.font = F(500, 11.5, '"Martian Mono", monospace');
+    c.fillStyle = x.r.ok && (x.cost ?? x.len) === best ? '#0284c7' : x.r.ok ? '#0b1220' : '#be185d';
+    c.fillText(x.r.ok ? fmtM(x.len) + ' m' : 'no path', cols[1], y); c.fillStyle = '#0b1220';
+    if (x.p.id !== 'hand') { c.fillText(x.r.expanded.toLocaleString(), cols[2], y); c.fillText((x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)) + ' ms', cols[3], y); }
+  }
+  c.fillStyle = '#7b8aa0'; c.font = F(500, 10, '"Martian Mono", monospace'); c.fillText('SimForge · ps12007.github.io/simforge', X, out.height - pad);
+  const a = document.createElement('a'); a.download = `simforge-${($('#tb-name').textContent || 'map').toLowerCase().replace(/\W+/g, '-')}-${S.seed}.png`; a.href = out.toDataURL('image/png'); a.click();
+  toast('Figure saved');
+}
+$('#fig-save').onclick = saveFigure;
 $('#speedprof').onchange = () => { renderResults(); if (S.focus) replay(S.focus, true); };
 $('#plan-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) replay(tr.dataset.id); });
 function renderAlgoPicker() {
@@ -1527,6 +1558,7 @@ const palette = createPalette(() => [
   ...MODE_INFO.map(([id, name, what], i) => ({ group: 'Modes', icon: String(i + 1).padStart(2, '0'), label: `${name} · ${what}`, hint: String(i + 1), run: () => setMode(id) })),
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
   { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
+  { group: 'Actions', icon: '⤓', label: 'Save figure: map + results as PNG', keys: 'export image png report download', run: () => { setMode('plan'); saveFigure(); } },
   { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
