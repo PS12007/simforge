@@ -324,7 +324,7 @@ export function harmonic(g, start, goal, opts = {}) {
   path[0] = [start[0], start[1]];
   // animate as the field's level sets: cells in order of decreasing ψ, i.e. a wave flowing out of the goal
   const cells = idx.slice().sort((a, b) => psi[b] - psi[a]);
-  return { ok, path, cells, edges: [], expanded: idx.length, iters: it, ms: performance.now() - t0 };
+  return { ok, path, cells, edges: [], expanded: idx.length, iters: it, psi, gi, ms: performance.now() - t0 };
 }
 
 // ── D* Lite (Koenig & Likhachev 2002), 8-connected, incremental ────

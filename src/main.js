@@ -299,6 +299,47 @@ function drawPotential(c) {
   if (P.minima.length) { const [x, y] = P.minima[0]; sheet.leader(sheet.X(x + .5), sheet.Y(y + .5), `${P.minima.length} local minim${P.minima.length > 1 ? 'a' : 'um'}`); }
 }
 $('#drive-pot').onchange = () => { if ($('#drive-pot').checked && $('#drive-planner').value !== 'apf') toast('The shading is what the Potential field planner descends: darker = higher. Pink rings are local minima where it can get stuck'); sheet.dirty = true; };
+// the harmonic planner's field: log-scale contour bands of ψ (it spans ~70 orders of magnitude in a maze)
+// and streamlines climbed from scattered starts; every one of them ends at the goal, which is the point
+function drawHarmonic(c, r) {
+  const g = S.inflated, W = g.w, psi = r.psi, cp = sheet.cp;
+  if (!r.harm) {
+    let lo = 0; for (let i = 0; i < psi.length; i++) if (psi[i] > 0) lo = Math.min(lo, Math.log10(psi[i]));
+    const rnd = (() => { let a = 7; return () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296); })(), lines = [];
+    for (let tries = 0; lines.length < 16 && tries < 400; tries++) {
+      let cur = (rnd() * psi.length) | 0; if (!(psi[cur] > 0) || g.c[cur] !== 0) continue;
+      const pts = [cur];
+      for (let k = 0; k < 4000 && cur !== r.gi; k++) {
+        let best = -1, bv = psi[cur];
+        for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+          const j = cur + oy * W + ox; if ((!ox && !oy) || (j !== r.gi && g.c[j] !== 0)) continue;
+          if (ox && oy && (g.c[cur + ox] !== 0 || g.c[cur + oy * W] !== 0)) continue;
+          if (j === r.gi) { best = j; bv = Infinity; } else if (psi[j] > bv) { bv = psi[j]; best = j; }
+        }
+        if (best < 0) break; cur = best; pts.push(cur);
+      }
+      if (pts.length > 6) lines.push({ pts, ok: cur === r.gi });
+    }
+    r.harm = { lo, lines };
+  }
+  const { lo, lines } = r.harm, bw = Math.max(0.25, -lo / 18);
+  c.save();
+  for (let i = 0; i < psi.length; i++) {
+    if (!(psi[i] > 0)) continue;
+    const L = Math.log10(psi[i]), f = 1 - L / lo, band = Math.floor(-L / bw) & 1;
+    c.fillStyle = `rgba(20,184,166,${0.04 + f * 0.2 + band * 0.08})`;
+    c.fillRect(sheet.X(i % W), sheet.Y((i / W) | 0), cp, cp);
+  }
+  c.lineWidth = 1.2; c.lineJoin = 'round';
+  for (const s of lines) {
+    c.strokeStyle = s.ok ? 'rgba(13,148,136,0.55)' : 'rgba(217,70,239,0.8)'; c.beginPath();
+    s.pts.forEach((q, j) => { const X = sheet.X(q % W + .5), Y = sheet.Y((q / W | 0) + .5); j ? c.lineTo(X, Y) : c.moveTo(X, Y); });
+    c.stroke(); const q = s.pts[0]; c.fillStyle = 'rgba(13,148,136,0.8)'; c.beginPath(); c.arc(sheet.X(q % W + .5), sheet.Y((q / W | 0) + .5), 2.5, 0, 7); c.fill();
+  }
+  c.restore();
+  const ok = lines.filter(s => s.ok).length;
+  hud([[`ψ spans 10^${lo.toFixed(0)} … 1`, 'acc'], [`${ok}/${lines.length} streamlines reach the goal`]]);
+}
 function stepAnim() {
   const a = S.anim; if (!a || a.done) return;
   const r = a.res.r, sp = +$('#anim-speed').value, rate = Math.pow(1.9, sp) * 1.2;
@@ -1366,6 +1407,7 @@ function draw() {
     const focus = S.results.find(x => x.p.id === S.focus);
     for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });
     if (focus && focus.r.values && (!S.anim || S.anim.done)) drawValueMap(c, focus.r);
+    if (focus && focus.r.psi && (!S.anim || S.anim.done)) drawHarmonic(c, focus.r);
     if (focus && focus.r.ok && focus.r.headings && (!S.anim || S.anim.done)) drawCarTrace(c, focus.r, focus.p.color);
     if (focus && focus.r.ok && (!S.anim || S.anim.done)) { sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m${focus.prof && $('#speedprof').checked ? ` · ${focus.prof.T.toFixed(1)} s` : ''}` }); if (focus.prof && $('#speedprof').checked) drawSpeedPath(focus.prof); }
     if (drag && drag.tool === 'route') sheet.path(drag.pts, HAND.color, { width: 2.4, nodes: false, dash: [5, 4] });
