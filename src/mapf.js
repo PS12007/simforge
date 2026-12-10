@@ -237,3 +237,41 @@ export function solveCBS(g, tasks, opts = {}) {
   }
   return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded }), ok: false };
 }
+
+// ── Executing a plan when robots get delayed ─────────────────────────
+// Each tick, every unfinished robot is delayed (stays put) with probability p.
+//   naive : otherwise it takes its next planned step, whatever the others are doing.
+//   adg   : action dependency graph (Hönig et al. 2019). Robot i may enter its step k only once
+//           every robot j that the plan sends near that cell earlier (step l < k) has moved past l.
+//           Dependencies only point forward in plan time, so this cannot deadlock, and the
+//           realised order of visits to each spot matches the plan, so there are no collisions.
+export function executePlan(plan, { p = 0.2, seed = 1, mode = 'adg', maxTicks = 5000 } = {}) {
+  const r = rng(seed * 104729 + 17), n = plan.length, near = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= 1;
+  // deps[i][k] = list of [j, l]: robot j must have progress > l before robot i enters step k
+  const deps = plan.map((pi, i) => pi.map((c, k) => {
+    const out = [];
+    if (mode !== 'adg' || k === 0) return out;
+    for (let j = 0; j < n; j++) {
+      if (j === i) continue;
+      let last = -1; const pj = plan[j];
+      for (let l = 0; l < Math.min(k, pj.length); l++) if (near(pj[l], c)) last = l;
+      if (last >= 0) out.push([j, last]);
+    }
+    return out;
+  }));
+  const prog = new Array(n).fill(0), real = plan.map(pi => [pi[0]]), finish = new Array(n).fill(0);
+  let ticks = 0, waits = 0, delays = 0;
+  while (prog.some((k, i) => k < plan[i].length - 1) && ticks < maxTicks) {
+    ticks++;
+    const next = prog.slice();
+    for (let i = 0; i < n; i++) {
+      if (prog[i] >= plan[i].length - 1) continue;
+      if (r() < p) { delays++; continue; }
+      const k = prog[i] + 1;
+      if (deps[i][k].every(([j, l]) => prog[j] > l)) next[i] = k; else waits++;
+    }
+    for (let i = 0; i < n; i++) { prog[i] = next[i]; real[i].push(plan[i][prog[i]]); if (prog[i] === plan[i].length - 1 && !finish[i]) finish[i] = ticks; }
+  }
+  const c = countConflicts(real);
+  return { ok: true, paths: real, makespan: ticks, soc: finish.reduce((s, v) => s + v, 0), conflicts: c.n, where: c.where, waits, delays, ms: 0, method: mode };
+}

@@ -220,7 +220,11 @@
         <button class="btn primary" id="fleet-go">Play <kbd>Space</kbd></button>
         <label class="field inline"><span>Replay</span><input type="range" id="fleet-speed" min="1" max="12" value="5"></label>
       </div>
-      <table class="results" id="fleet-results"><thead><tr><th></th><th>Method</th><th title="Robot-steps where two robots overlap">Crashes</th><th title="Steps until the last robot arrives">Makespan</th><th title="Sum of every robot's arrival step">Σ steps</th><th>CPU</th></tr></thead><tbody></tbody></table>
+      <table class="results" id="fleet-results"><thead><tr><th></th><th>Method</th><th title="Robot-steps where two robots overlap">Crashes</th><th title="Steps until the last robot arrives">Makespan</th><th title="Sum of every robot's arrival step">Σ steps</th><th title="Planning CPU time, or number of waits when executing">CPU</th></tr></thead><tbody></tbody></table>
+      <div class="row gap wrap fleet-exec">
+        <label class="field inline"><span>Delays</span><select id="fleet-delay"><option value="0.1">10% per step</option><option value="0.3" selected>30% per step</option></select></label>
+        <button class="btn" id="fleet-exec" title="Run the selected plan with random robot delays, naively and with an action dependency graph">Execute with delays</button>
+      </div>
       <p class="note" id="fleet-explain"></p>
       <div class="scope-wrap"><canvas id="fleet-chart" width="600" height="160"></canvas><div class="scope-cap">robots still travelling vs step · ✕ = collision</div></div>
     </section>

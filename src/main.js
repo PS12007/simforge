@@ -10,7 +10,7 @@ import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
 import { speedProfile, speedColor } from './profile.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
-import { makeTasks, solveIndependent, solvePrioritized, FLEET_COLORS } from './mapf.js';
+import { makeTasks, solveIndependent, solvePrioritized, executePlan, FLEET_COLORS } from './mapf.js';
 import { ArmLab, ARM } from './arm.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -895,7 +895,7 @@ function newFleet(reroll) {
   const tasks = makeTasks(S.inflated, +$('#fleet-n').value, S.fleetSeed || S.seed, $('#fleet-kind').value);
   const ind = solveIndependent(S.inflated, tasks), pri = solvePrioritized(S.inflated, tasks, S.seed);
   const key = Math.random();
-  S.fleet = { tasks, ind, pri, cbs: null, key, show: pri.ok ? 'pri' : 'ind', t: 0, playing: false, rev: S.mapRev };
+  S.fleet = { tasks, ind, pri, cbs: null, exn: null, exa: null, key, show: pri.ok ? 'pri' : 'ind', t: 0, playing: false, rev: S.mapRev };
   setBtn('#fleet-go', 'Play', false); renderFleet();
   // CBS can take seconds: run it in a worker and fill the row in when it lands
   if (cbsWorker) cbsWorker.terminate();
@@ -911,11 +911,12 @@ function toggleFleet() {
 }
 function renderFleet() {
   const F = S.fleet; if (!F) return;
-  const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${k === 'pri' ? 'var(--ok)' : k === 'cbs' ? '#1f4e8c' : 'var(--acc)'}"></span></td><td><b>${name}</b></td>
-    <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${fmtCpu(r.ms)}</td></tr>`;
+  const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${({ pri: 'var(--ok)', cbs: '#1f4e8c', exn: '#b7791f', exa: '#7c3aed' })[k] || 'var(--acc)'}"></span></td><td><b>${name}</b></td>
+    <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${k.startsWith('ex') ? `${r.waits} w` : fmtCpu(r.ms)}</td></tr>`;
   const cbsRow = !F.cbs ? `<tr><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:var(--cobalt, #1f4e8c)"></span></td><td><b>CBS</b></td><td colspan="4" style="color:var(--ink2)">searching…</td></tr>`
     : F.cbs.ok ? row('cbs', 'CBS', F.cbs) : `<tr><td></td><td><b>CBS</b></td><td colspan="3" class="bad">${F.cbs.budget ? `gave up · optimum ≥ ${F.cbs.lb}` : 'no solution'}</td><td>${fmtCpu(F.cbs.ms)}</td></tr>`;
-  $('#fleet-results tbody').innerHTML = row('ind', 'Independent', F.ind) + row('pri', 'Prioritized', F.pri) + cbsRow;
+  const exRows = F.exn ? `<tr class="sub"><td colspan="6" style="font:600 10px var(--mono);letter-spacing:.08em;color:var(--ink3);padding-top:10px">EXECUTING ${({ ind: 'INDEPENDENT', pri: 'PRIORITIZED', cbs: 'CBS' })[F.exBase]} WITH ${Math.round(F.exP * 100)}% DELAYS</td></tr>` + row('exn', '↳ Naive', F.exn) + row('exa', '↳ Dep. graph', F.exa) : '';
+  $('#fleet-results tbody').innerHTML = row('ind', 'Independent', F.ind) + row('pri', 'Prioritized', F.pri) + cbsRow + exRows;
   const d = F.pri.ok && F.ind.ok ? F.pri.soc - F.ind.soc : null;
   $('#fleet-explain').innerHTML = `${F.tasks.length} robots. One step = one cell (0.25 m). ` + (F.pri.ok
     ? `Independent A* gives the shortest routes but ${F.ind.conflicts ? `<b>${F.ind.conflicts}</b> robot-step${F.ind.conflicts === 1 ? '' : 's'} in collision` : 'happens not to collide this time'}. Prioritized planning is collision-free for ${d > 0 ? `${d} extra steps of waiting and detours in total (+${(d / F.ind.soc * 100).toFixed(1)}%)` : 'no extra cost'}${F.pri.attempts > 1 ? `, after ${F.pri.attempts - 1} priority reshuffle${F.pri.attempts > 2 ? 's' : ''}` : ''}.`
@@ -926,6 +927,15 @@ function renderFleet() {
 }
 $('#fleet-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr || !S.fleet) return; S.fleet.show = tr.dataset.k; S.fleet.t = 0; S.fleet.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet(); });
 $('#fleet-go').onclick = toggleFleet;
+$('#fleet-exec').onclick = () => {
+  const F = S.fleet; if (!F) return;
+  const base = ['ind', 'pri', 'cbs'].includes(F.show) && F[F.show] && F[F.show].ok ? F.show : F.pri.ok ? 'pri' : 'ind';
+  const p = +$('#fleet-delay').value, seed = (F.exSeed = (F.exSeed || 0) + 1);
+  F.exBase = base; F.exP = p;
+  F.exn = executePlan(F[base].paths, { p, seed, mode: 'naive' }); F.exa = executePlan(F[base].paths, { p, seed, mode: 'adg' });
+  F.show = 'exa'; F.t = 0; F.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet();
+  toast(`Same random delays for both: naive timing ${F.exn.conflicts ? `crashed for ${F.exn.conflicts} robot-steps` : 'got lucky'}, the dependency graph waited ${F.exa.waits} times and never crashed`);
+};
 $('#fleet-new').onclick = () => newFleet(true);
 $('#fleet-n').onchange = () => newFleet(); $('#fleet-kind').onchange = () => newFleet();
 const fleetAt = (p, t) => { const i = Math.min(Math.floor(t), p.length - 1), j = Math.min(i + 1, p.length - 1), f = Math.min(1, t - i); return [p[i][0] + (p[j][0] - p[i][0]) * f + .5, p[i][1] + (p[j][1] - p[i][1]) * f + .5]; };
@@ -950,13 +960,13 @@ function drawFleet(c) {
     c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px IBM Plex Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i + 1, X, Y + .5); c.restore();
   });
   const T = Math.max(...r.paths.map(p => p.length - 1));
-  hud([[`${r === F.pri ? 'prioritized' : r === F.cbs ? 'CBS' : 'independent'} · step ${Math.floor(F.t)}/${T}`], [r.conflicts ? `${r.conflicts} collision steps` : 'collision-free', r.conflicts ? 'acc' : '']]);
+  hud([[`${({ pri: 'prioritized', cbs: 'CBS', ind: 'independent', exn: 'naive timing, delayed', exa: 'dependency graph, delayed' })[F.show]} · step ${Math.floor(F.t)}/${T}`], [r.conflicts ? `${r.conflicts} collision steps` : 'collision-free', r.conflicts ? 'acc' : '']]);
 }
 function drawFleetChart() {
   const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 160, L = 30, B = 20, T = 10, Rr = 8;
   cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
-  const runs = [['ind', '#e2552c'], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
+  const runs = [['ind', '#e2552c'], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c'], ['exn', '#b7791f'], ['exa', '#7c3aed']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
   const Tm = Math.max(1, ...runs.map(([k]) => F[k].makespan)), X = t => L + (W - L - Rr) * t / Tm, Y = v => H - B - (H - B - T) * v / n;
   c.strokeStyle = '#c9c2b0'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
   c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'right'; c.fillText(n, L - 4, T + 8); c.fillText(0, L - 4, H - B); c.textAlign = 'center'; c.fillText(Tm + ' steps', W - 40, H - 5);
