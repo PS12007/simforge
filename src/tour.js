@@ -38,7 +38,7 @@ export function startTour(api) {
   function show() { const s = steps[i]; if (s.go) s.go(); requestAnimationFrame(() => requestAnimationFrame(place)); }
   function next() { if (++i >= steps.length) return end(); show(); }
   function end() { veil.remove(); hole.remove(); card.remove(); removeEventListener('resize', place); removeEventListener('keydown', key, true); api.setMode('plan'); }
-  function key(e) { if (e.key === 'Escape') { e.stopPropagation(); end(); } if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); next(); } if (e.key === 'ArrowLeft' && i) { e.stopPropagation(); i--; show(); } }
+  function key(e) { if (e.target.closest?.('.cmdk')) return; if (e.key === 'Escape') { e.stopPropagation(); end(); } if (e.key === 'ArrowRight' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); next(); } if (e.key === 'ArrowLeft' && i) { e.stopPropagation(); i--; show(); } }
   card.addEventListener('click', e => { const t = e.target.dataset.t; if (t === 'next') next(); if (t === 'prev') { i--; show(); } if (t === 'skip') end(); });
   veil.addEventListener('click', next);
   addEventListener('resize', place); addEventListener('keydown', key, true);

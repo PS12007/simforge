@@ -12,6 +12,7 @@ import { speedProfile, speedColor } from './profile.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
 import { makeTasks, solveIndependent, solvePrioritized, executePlan, FLEET_COLORS } from './mapf.js';
 import { ArmLab, ARM } from './arm.js';
+import { createPalette } from './palette.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -705,6 +706,7 @@ $('[data-toggle=contours]').onclick = () => { S.contours = !S.contours; $('[data
 $('#clear').onclick = () => { snapshot(); const g = S.world.grid; g.c.fill(0); g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1); S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast('Blank sheet. Draw some walls.'); };
 function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textContent = S.brush; }
 function setMode(m) {
+  if (!document.querySelector(`.modes button[data-mode="${m}"]`)) return; // unknown mode: keep the current one
   S.mode = m; app.dataset.mode = m;
   $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
@@ -1284,6 +1286,23 @@ if (hash.startsWith('board=')) {
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
 window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab };
+// ── command palette ──
+const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
+const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
+const palette = createPalette(() => [
+  ...MODE_INFO.map(([id, name, what], i) => ({ group: 'Modes', icon: String(i + 1).padStart(2, '0'), label: `${name} · ${what}`, hint: String(i + 1), run: () => setMode(id) })),
+  { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
+  { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
+  { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
+  { group: 'Actions', icon: '▤', label: 'Scenario library', hint: 'L', run: () => $('#library').click() },
+  { group: 'Actions', icon: '⌫', label: 'Clear the map', hint: 'C', run: () => $('#clear').click() },
+  { group: 'Actions', icon: '◐', label: document.documentElement.dataset.theme === 'graphite' ? 'Switch to Paper theme' : 'Switch to Graphite theme', hint: 'N', run: () => $('#theme').click() },
+  { group: 'Actions', icon: '?', label: 'Keyboard guide', hint: '?', run: () => $('#guide').showModal() },
+  { group: 'Actions', icon: '✦', label: 'Take the 1-minute tour', run: () => tour() },
+  ...CHALLENGES.map(c => ({ group: 'Maps', icon: c.code.split('-')[0], label: `${c.name} (${c.code})`, keys: c.desc, run: () => { $('#challenge').value = c.id; loadChallenge(c.id, +$('#seed').value || 7); } })),
+  ...PLANNERS.map(p => ({ group: 'Planners', icon: `<i style="background:${p.color}"></i>`, label: `Run ${p.name} alone`, keys: p.fam + ' ' + (p.blurb || ''), run: () => { setMode('plan'); S.selected = new Set([p.id]); renderAlgoPicker(); runPlanners(true); } })),
+]);
+$('#cmdk-open').onclick = () => palette.open();
 const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.autoRun = true; runPlanners(a); } });
 $('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
 window.simforge.tour = tour; window.simforge.finishRoute = finishRoute;
