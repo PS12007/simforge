@@ -98,8 +98,8 @@ export class Sheet {
     c.strokeStyle = color; c.lineWidth = 0.8; c.beginPath();
     for (let k = from; k < to; k += 4) { c.moveTo(this.X(edges[k]), this.Y(edges[k + 1])); c.lineTo(this.X(edges[k + 2]), this.Y(edges[k + 3])); }
     c.stroke();
-    c.fillStyle = 'rgba(27,36,48,0.6)';
-    for (let k = from; k < to; k += 4) c.fillRect(this.X(edges[k + 2]) - 1, this.Y(edges[k + 3]) - 1, 2, 2);
+    c.fillStyle = color;
+    if ((to - from) / 4 < 3000 && edges.length < 40000) for (let k = from; k < to; k += 4) c.fillRect(this.X(edges[k + 2]) - 1, this.Y(edges[k + 3]) - 1, 2, 2);
   }
 
   begin() {

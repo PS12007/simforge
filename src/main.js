@@ -63,7 +63,7 @@ function replay(id, instant) {
   renderResults();
   const ex = $('#explain'); const r = res.r;
   const curve = r.curve ? sparkline(r.curve) : '';
-  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
+  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
 }
 function sparkline(curve) {
   // rolling success rate over training
@@ -75,14 +75,15 @@ function sparkline(curve) {
     <polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#b83280" stroke-width="1.8"/>
     <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">success rate ━  steps/episode ┄  → episodes</text></svg>`;
 }
-function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
+function edgeInk(n) { const a = Math.max(0.06, Math.min(0.42, 0.42 * 6000 / Math.max(1, n / 4))); return `rgba(27,36,48,${a.toFixed(3)})`; }
+function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length, edgeInk(r.edges.length)); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
 function stepAnim() {
   const a = S.anim; if (!a || a.done) return;
   const r = a.res.r, sp = +$('#anim-speed').value, rate = Math.pow(1.9, sp) * 1.2;
   const nk = Math.min(r.cells.length, a.k + Math.ceil(rate * Math.max(1, r.cells.length / 2500)));
   const ne = Math.min(r.edges.length, a.e + 4 * Math.ceil(rate * Math.max(1, r.edges.length / 4 / 1500) * 0.6));
   sheet.paintCells(r.cells, a.k, nk, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue');
-  sheet.paintEdges(r.edges, a.e, ne);
+  sheet.paintEdges(r.edges, a.e, ne, edgeInk(r.edges.length));
   a.k = nk; a.e = ne; if (nk >= r.cells.length && ne >= r.edges.length) a.done = true;
 }
 function renderResults() {
@@ -544,11 +545,25 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+function drawCarTrace(c, r, color) {
+  // car footprints (0.5 m × 0.3 m) every few poses; reverse legs drawn hollow + dashed
+  const cp = sheet.cp, Lc = 2.0 * cp, Wc = 1.2 * cp;
+  c.save();
+  for (let i = 0; i < r.path.length - 1; i += 3) {
+    const [x, y] = r.path[i], th = r.headings[i], rev = r.dirs[i] < 0;
+    c.save(); c.translate(sheet.X(x), sheet.Y(y)); c.rotate(th);
+    c.strokeStyle = rev ? ACC : color; c.lineWidth = 1; c.globalAlpha = 0.55; if (rev) c.setLineDash([2, 2]);
+    c.strokeRect(-Lc / 2, -Wc / 2, Lc, Wc); c.beginPath(); c.moveTo(Lc / 2 - 3, -Wc / 2); c.lineTo(Lc / 2, 0); c.lineTo(Lc / 2 - 3, Wc / 2); c.stroke();
+    c.restore();
+  }
+  c.restore();
+}
 function draw() {
   const c = sheet.begin(), w = S.world;
   if (S.mode === 'plan') {
     const focus = S.results.find(x => x.p.id === S.focus);
     for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });
+    if (focus && focus.r.ok && focus.r.headings && (!S.anim || S.anim.done)) drawCarTrace(c, focus.r, focus.p.color);
     if (focus && focus.r.ok && (!S.anim || S.anim.done)) sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m` });
     if (!S.results.length) sheet.dimension([w.start[0] + .5, w.start[1] + .5], [w.goal[0] + .5, w.goal[1] + .5], `${fmtM(Math.hypot(w.goal[0] - w.start[0], w.goal[1] - w.start[1]))} m line of sight`);
     hud(S.results.length ? [[`${S.results.length} planners`], [focus ? `replay: ${focus.p.name}` : '', 'acc']] : [['press space to plan']]);

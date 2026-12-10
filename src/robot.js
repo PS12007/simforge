@@ -129,7 +129,7 @@ export class Mission {
       this.dstar.compute(); this.path = this.dstar.path() || [];
     } else {
       const p = plannerById(this.opts.planner) || plannerById('astar');
-      const r = p.fn(this.known, s, g, { seed: 1 + this.replans });
+      const r = p.fn(this.known, s, g, { seed: 1 + this.replans, heading: this.pose.th, reverse: false });
       this.path = r.ok ? r.path : [];
     }
     if (this.path.length) this.path[0] = [this.pose.x, this.pose.y];
