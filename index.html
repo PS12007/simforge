@@ -101,7 +101,10 @@
         <button class="btn primary" id="run-plan">Run planners <kbd>Space</kbd></button>
         <label class="field inline"><span>Replay</span><input type="range" id="anim-speed" min="1" max="10" value="6"></label>
       </div>
-      <label class="check"><input type="checkbox" id="smooth"> Shortcut-smooth paths before scoring</label>
+      <div class="row gap wrap">
+        <label class="check"><input type="checkbox" id="smooth"> Shortcut-smooth paths before scoring</label>
+        <label class="check" title="Colour the replayed path by the fastest speed a robot could drive it (1.5 m/s max, 0.6 m/s² sideways grip)"><input type="checkbox" id="speedprof" checked> Speed profile</label>
+      </div>
       <table class="results" id="plan-results"><thead><tr><th></th><th>Planner</th><th>Length</th><th>Expanded</th><th>Time</th></tr></thead><tbody></tbody></table>
       <div class="explain" id="explain"></div>
     </section>

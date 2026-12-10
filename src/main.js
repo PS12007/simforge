@@ -8,6 +8,7 @@ import { TEMPLATE, EXAMPLES } from './custom.js';
 import { dijkstraField } from './hybrid.js';
 import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
+import { speedProfile, speedColor } from './profile.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
 import { ArmLab, ARM } from './arm.js';
 
@@ -70,7 +71,7 @@ function finishRoute(raw) {
     for (let k = 0; k <= n; k++) { const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n; if (S.inflated.get(Math.floor(x), Math.floor(y))) { bad = [x, y]; break; } }
   }
   const r = { ok: !bad, path, cells: [], edges: [], expanded: 0, ms: 0, bad };
-  const res = { p: HAND, r, dash: null, len: pathLength(path), cost: w.grid.t.some(v => v) ? pathCost(w.grid, path) : null, turn: pathTurning(path), clear: pathClearance(w.grid, path) };
+  const res = { p: HAND, r, prof: bad ? null : speedProfile(path), dash: null, len: pathLength(path), cost: w.grid.t.some(v => v) ? pathCost(w.grid, path) : null, turn: pathTurning(path), clear: pathClearance(w.grid, path) };
   if (bad) res.len = Infinity;
   S.hand = res; S.results = [...S.results.filter(x => x.p.id !== 'hand'), res];
   if (!S.results.some(x => x.p.id !== 'hand')) { runPlanners(false); return; }
@@ -89,7 +90,7 @@ function runPlanners(animate = true) {
   S.results = PLANNERS.filter(p => S.selected.has(p.id)).map((p, i) => {
     const r = p.fn(g, s, t, { seed: S.seed });
     if (r.ok && smooth) r.path = smoothPath(g, r.path);
-    return { p, r, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
+    return { p, r, prof: r.ok ? speedProfile(r.path) : null, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
   });
   if (S.hand) S.results.push(S.hand);
   renderResults();
@@ -105,7 +106,23 @@ function replay(id, instant) {
   renderResults();
   const ex = $('#explain'); const r = res.r;
   const curve = r.curve ? sparkline(r.curve) : '';
-  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
+  const sp = res.prof && $('#speedprof').checked ? speedChart(res.prof) : '';
+  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}${sp}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
+}
+function speedChart(pr) {
+  const W = 300, H = 70, n = pr.v.length, L = pr.L, X = s => 4 + (W - 8) * s / L, Y = v => H - 14 - (H - 26) * v / pr.lim.vmax;
+  const pts = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 150))) pts.push(`${X(pr.s[i]).toFixed(1)},${Y(pr.v[i]).toFixed(1)}`); pts.push(`${X(pr.s[n - 1])},${Y(pr.v[n - 1])}`);
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin:8px 0 2px;background:var(--sheet);border:1px solid var(--rule2)">
+    <line x1="4" x2="${W - 4}" y1="${Y(pr.lim.vmax)}" y2="${Y(pr.lim.vmax)}" stroke="#8a8f96" stroke-dasharray="2 3"/>
+    <polygon points="4,${Y(0)} ${pts.join(' ')} ${X(L)},${Y(0)}" fill="rgba(31,78,140,0.10)"/>
+    <polyline points="${pts.join(' ')}" fill="none" stroke="#1f4e8c" stroke-width="1.6"/>
+    <text x="4" y="10" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">speed vs distance · ${pr.T.toFixed(1)} s · avg ${pr.vavg.toFixed(2)} of ${pr.lim.vmax} m/s</text>
+    <text x="${W - 4}" y="${H - 3}" text-anchor="end" font-family="IBM Plex Mono" font-size="9" fill="#8a8f96">${pr.L.toFixed(1)} m</text></svg>`;
+}
+function drawSpeedPath(pr) {
+  const c = sheet.ctx; c.save(); c.lineCap = 'round'; c.lineWidth = 4.2;
+  for (let i = 1; i < pr.pts.length; i++) { c.strokeStyle = speedColor(pr.v[i] / pr.lim.vmax); c.beginPath(); c.moveTo(sheet.X(pr.pts[i - 1][0]), sheet.Y(pr.pts[i - 1][1])); c.lineTo(sheet.X(pr.pts[i][0]), sheet.Y(pr.pts[i][1])); c.stroke(); }
+  c.restore();
 }
 function sparkline(curve) {
   // rolling success rate over training
@@ -131,15 +148,17 @@ function stepAnim() {
 function renderResults() {
   const tb = $('#plan-results tbody'); if (!tb) return;
   const ok = S.results.filter(x => x.r.ok);
+  const quickest = Math.min(...ok.filter(x => x.prof).map(x => x.prof.T));
   const M = x => x.cost ?? x.len; // with terrain, the best route is the cheapest, not the shortest
   const best = Math.min(...ok.map(M)), algo = ok.filter(x => x.p.id !== 'hand'), fastest = Math.min(...algo.map(x => x.r.ms)), fewest = Math.min(...algo.map(x => x.r.expanded));
   tb.innerHTML = S.results.map(x => `<tr data-id="${x.p.id}" class="${x.p.id === S.focus ? 'focus' : ''}">
     <td><span class="sw" style="background:${x.p.color}"></span></td><td class="nm">${x.p.name}</td>
-    <td class="${x.r.ok && M(x) === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' + (x.cost != null ? `<small>cost ${fmtM(x.cost)}</small>` : '') : '<span class="fail">fail</span>'}</td>
+    <td class="${x.r.ok && M(x) === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' + (x.cost != null ? `<small>cost ${fmtM(x.cost)}</small>` : '') + (x.prof && $('#speedprof').checked ? `<small class="tt${x.prof.T === quickest ? ' q' : ''}">${x.prof.T.toFixed(1)} s drive${x.prof.T === quickest ? ' ⚑' : ''}</small>` : '') : '<span class="fail">fail</span>'}</td>
     ${x.p.id === 'hand' ? `<td colspan="2" class="hand-note">${x.r.ok ? 'drawn by you' : '<span class="fail">hits wall</span>'}</td></tr>` : `<td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
     <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`}`).join('');
   $('#explain').innerHTML = S.focus ? $('#explain').innerHTML : '';
 }
+$('#speedprof').onchange = () => { renderResults(); if (S.focus) replay(S.focus, true); };
 $('#plan-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) replay(tr.dataset.id); });
 function renderAlgoPicker() {
   $('#algos').innerHTML = PLANNERS.map(p => `<label class="algo ${S.selected.has(p.id) ? 'on' : ''}" data-id="${p.id}" title="${p.blurb}"><input type="checkbox" ${S.selected.has(p.id) ? 'checked' : ''}><span class="sw" style="background:${p.color}"></span>${p.name}<span class="fam">${p.fam}</span></label>`).join('');
@@ -966,7 +985,7 @@ function draw() {
     for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });
     if (focus && focus.r.values && (!S.anim || S.anim.done)) drawValueMap(c, focus.r);
     if (focus && focus.r.ok && focus.r.headings && (!S.anim || S.anim.done)) drawCarTrace(c, focus.r, focus.p.color);
-    if (focus && focus.r.ok && (!S.anim || S.anim.done)) sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m` });
+    if (focus && focus.r.ok && (!S.anim || S.anim.done)) { sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m${focus.prof && $('#speedprof').checked ? ` · ${focus.prof.T.toFixed(1)} s` : ''}` }); if (focus.prof && $('#speedprof').checked) drawSpeedPath(focus.prof); }
     if (drag && drag.tool === 'route') sheet.path(drag.pts, HAND.color, { width: 2.4, nodes: false, dash: [5, 4] });
     if (focus && focus.r.bad) { const X = sheet.X(focus.r.bad[0]), Y = sheet.Y(focus.r.bad[1]); c.save(); c.strokeStyle = '#c92a2a'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(X - 8, Y - 8); c.lineTo(X + 8, Y + 8); c.moveTo(X + 8, Y - 8); c.lineTo(X - 8, Y + 8); c.stroke(); c.restore(); sheet.path(focus.r.path, '#c92a2a', { width: 2, dash: [4, 3], nodes: true }); }
     if (!S.results.length) sheet.dimension([w.start[0] + .5, w.start[1] + .5], [w.goal[0] + .5, w.goal[1] + .5], `${fmtM(Math.hypot(w.goal[0] - w.start[0], w.goal[1] - w.start[1]))} m line of sight`);
