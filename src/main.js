@@ -331,7 +331,7 @@ function startMission() {
 }
 $('#drive-go').onclick = startMission;
 $('#drive-reset').onclick = resetMission;
-$('#drive-planner').onchange = () => { resetMission(); if ($('#drive-planner').value === 'tangent') toast('TangentBug ignores the floor plan too, but uses the LiDAR range: it heads for the obstacle edge that looks shortest to the goal, and only follows walls when that stops helping'); if ($('#drive-planner').value === 'bug1') toast('Bug 1 ignores the floor plan: on hitting an obstacle it circles it completely, remembers the point closest to the goal, returns there and leaves'); if ($('#drive-planner').value === 'bug2') toast('Bug 2 ignores the floor plan: it drives the dashed line, follows walls with LiDAR, and leaves them when back on the line closer to the goal'); }; $('#drive-ctl').onchange = () => { resetMission(); toast($('#drive-ctl').value === 'dwa' ? 'DWA: samples (v, ω) arcs each 0.1 s and picks the safest one that makes progress' : 'Pure pursuit: chases a carrot point on the global path'); }; $('#drive-movers').onchange = resetMission;
+$('#drive-planner').onchange = () => { resetMission(); if ($('#drive-planner').value === 'apf') toast('Potential field: the goal pulls, every LiDAR hit pushes, the robot follows the sum. Where they cancel it is stuck in a local minimum, so it escapes with random walks of growing length'); if ($('#drive-planner').value === 'tangent') toast('TangentBug ignores the floor plan too, but uses the LiDAR range: it heads for the obstacle edge that looks shortest to the goal, and only follows walls when that stops helping'); if ($('#drive-planner').value === 'bug1') toast('Bug 1 ignores the floor plan: on hitting an obstacle it circles it completely, remembers the point closest to the goal, returns there and leaves'); if ($('#drive-planner').value === 'bug2') toast('Bug 2 ignores the floor plan: it drives the dashed line, follows walls with LiDAR, and leaves them when back on the line closer to the goal'); }; $('#drive-ctl').onchange = () => { resetMission(); toast($('#drive-ctl').value === 'dwa' ? 'DWA: samples (v, ω) arcs each 0.1 s and picks the safest one that makes progress' : 'Pure pursuit: chases a carrot point on the global path'); }; $('#drive-movers').onchange = resetMission;
 const SENSOR_PRESETS = { lab: [0.04, 0, 0, 1], std: [0.12, 0, 0, 1], dusty: [0.4, 0.1, 0.02, 2], broken: [1, 0.3, 0.06, 3] };
 function sensorOpts() { return { noise: +$('#sens-noise').value, dropout: +$('#sens-drop').value, phantom: +$('#sens-ghost').value, filter: +$('#sens-filter').value }; }
 $('#sens-preset').onchange = e => { const p = SENSOR_PRESETS[e.target.value]; if (!p) return; ['#sens-noise', '#sens-drop', '#sens-ghost', '#sens-filter'].forEach((id, i) => $(id).value = String(p[i])); resetDriveForSensor(); };
@@ -790,7 +790,7 @@ $('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed'
 $('#seed').onchange = () => loadChallenge(S.ch === 'custom' ? 'field' : S.ch, +$('#seed').value || 1);
 $('#reroll').onclick = () => loadChallenge(S.ch === 'custom' ? 'field' : S.ch, 1 + Math.floor(Math.random() * 9999));
 $('#help').onclick = () => $('#guide').showModal();
-$('#drive-planner').innerHTML = PLANNERS.map(p => `<option value="${p.id}" ${p.id === 'dstar' ? 'selected' : ''}>${p.name}</option>`).join('') + '<option value="bug1">Bug 1: no map, LiDAR only</option><option value="bug2">Bug 2: no map, LiDAR only</option><option value="tangent">TangentBug: no map, uses LiDAR range</option>';
+$('#drive-planner').innerHTML = PLANNERS.map(p => `<option value="${p.id}" ${p.id === 'dstar' ? 'selected' : ''}>${p.name}</option>`).join('') + '<option value="bug1">Bug 1: no map, LiDAR only</option><option value="bug2">Bug 2: no map, LiDAR only</option><option value="tangent">TangentBug: no map, uses LiDAR range</option><option value="apf">Potential field: no map, reactive</option>';
 
 // ── import / export ──────────────────────────────────────────────
 function download(name, text, type = 'text/plain') { const a = document.createElement('a'); a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
@@ -1363,6 +1363,13 @@ function draw() {
       sheet.trail(m.trail, ACC);
       sheet.lidar(m.pose, m.lidar, { rays: $('#drive-rays').checked });
       sheet.robot(m.pose);
+      if (m.opts.planner === 'apf' && m.bug && m.bug.force && !m.done) { // the summed force, and the mode
+        const [fx, fy] = m.bug.force, n = Math.hypot(fx, fy) || 1, L = 3.2, X = sheet.X(m.pose.x), Y = sheet.Y(m.pose.y), X2 = sheet.X(m.pose.x + fx / n * L), Y2 = sheet.Y(m.pose.y + fy / n * L), a = Math.atan2(Y2 - Y, X2 - X);
+        const ctx = sheet.cv ? sheet.cv.getContext('2d') : null, c2 = ctx || c;
+        c2.save(); c2.strokeStyle = c2.fillStyle = m.bug.mode === 'escape' ? '#d946ef' : '#0284c7'; c2.lineWidth = 2.4; c2.beginPath(); c2.moveTo(X, Y); c2.lineTo(X2, Y2); c2.stroke();
+        c2.beginPath(); c2.moveTo(X2, Y2); c2.lineTo(X2 - 9 * Math.cos(a - .45), Y2 - 9 * Math.sin(a - .45)); c2.lineTo(X2 - 9 * Math.cos(a + .45), Y2 - 9 * Math.sin(a + .45)); c2.closePath(); c2.fill(); c2.restore();
+        if (m.bug.mode === 'escape') sheet.leader(X, Y, 'local minimum · random walk');
+      }
       hud([[`t ${m.t.toFixed(1)} s`], [`${fmtM(m.dist)} m`], [`${m.replans} replans`, m.replans ? 'acc' : '']]);
     } else {
       if ($('#drive-movers').checked) sheet.movers(w.movers);

@@ -211,7 +211,7 @@ export class Mission {
     if (this.si < this.stops.length - 1 && Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1.5) this.nextStop();
     let c;
     if (this.isBug()) {
-      c = this.bug2Step(dt);
+      c = this.opts.planner === 'apf' ? this.apfStep(dt) : this.bug2Step(dt);
       if (c.arrived) { if (this.si < this.stops.length - 1) { this.nextStop(); return; } this.stopTimes.push(this.t); this.done = true; return; }
       if (c.gaveUp) { this.failed = true; this.done = true; return; }
       this.fan = null;
@@ -277,7 +277,34 @@ export class Mission {
   // line: drive along the m-line to the goal. wall: keep the obstacle on the robot's left at
   // ~1.4 cells, using the side, diagonal and front beams. Leave the wall when back on the m-line,
   // closer to the goal than where we hit it (a new hit point is taken at once if blocked). A full lap = unreachable.
-  isBug() { return ['bug1', 'bug2', 'tangent'].includes(this.opts.planner); }
+  isBug() { return ['bug1', 'bug2', 'tangent', 'apf'].includes(this.opts.planner); }
+  // Artificial potential field (Khatib 1986): the goal pulls with constant strength, every LiDAR hit closer
+  // than D0 pushes with (1/d − 1/D0)/d², and the robot steers along the sum. Local minima (pull and push
+  // cancelling, e.g. inside a U) are escaped by random walks of growing length (Barraquand & Latombe 1991).
+  apfStep(dt) {
+    const B = this.bug, L = this.lidar, p = this.pose, vmax = this.opts.vmax;
+    const gx = this.goal[0] + .5, gy = this.goal[1] + .5, dG = Math.hypot(gx - p.x, gy - p.y);
+    if (dG < 0.9) return { arrived: true, v: 0, w: 0 };
+    const wrap = a => Math.atan2(Math.sin(a), Math.cos(a)), clamp = (v, k) => Math.max(-k, Math.min(k, v)), D0 = 3.2;
+    let rx = 0, ry = 0, front = L.range;
+    for (let i = 0; i < L.beams; i++) {
+      const d = Math.max(0.35, L.ranges[i]), a = p.th + L.angle(i);
+      if (Math.abs(wrap(L.angle(i))) < 0.35) front = Math.min(front, d);
+      if (d >= D0) continue;
+      const m = Math.min(4, 1.6 * (1 / d - 1 / D0) / (d * d));
+      rx -= Math.cos(a) * m; ry -= Math.sin(a) * m;
+    }
+    let fx = (gx - p.x) / dG + rx, fy = (gy - p.y) / dG + ry;
+    // progress watchdog: under 0.6 cells closer in 3 s means a local minimum → random walk
+    B.chkT = (B.chkT ?? 0) + dt; B.esc = B.esc || null;
+    if (B.chkT > 3) { if (!B.esc && (B.chkD ?? Infinity) - dG < 0.6) { B.escN = (B.escN || 0) + 1; B.hits = (B.hits || 0) + 1; const a = this.rand() * Math.PI * 2; B.esc = { x: Math.cos(a), y: Math.sin(a), t: 1.5 * Math.min(10, B.escN) }; } B.chkT = 0; B.chkD = dG; }
+    // the walk ignores the goal entirely (its pull is what holds the robot in the minimum); walls still repel
+    if (B.esc) { B.mode = 'escape'; fx = B.esc.x * 1.5 + rx; fy = B.esc.y * 1.5 + ry; B.esc.t -= dt; if (B.esc.t <= 0) { B.esc = null; B.leaves++; B.chkD = Infinity; } }
+    else B.mode = 'field';
+    B.force = [fx, fy];
+    const err = wrap(Math.atan2(fy, fx) - p.th), slow = Math.max(0.15, Math.min(1, (front - 0.6) / 2));
+    return { v: vmax * 0.7 * slow * Math.max(0, Math.cos(err)), w: clamp(3 * err, 3) };
+  }
   bug2Step(dt) {
     const B = this.bug, L = this.lidar, p = this.pose, vmax = this.opts.vmax;
     const R = rel => { let m = L.range; for (let i = 0; i < L.beams; i++) { const a = Math.atan2(Math.sin(L.angle(i) - rel), Math.cos(L.angle(i) - rel)); if (Math.abs(a) < 0.2 && L.ranges[i] < m) m = L.ranges[i]; } return m; };
