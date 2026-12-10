@@ -11,6 +11,7 @@ export const BOT_COLORS = ['#1f4e8c', '#d946ef', '#0f766e', '#7c3aed'];
 
 export const COVER_STRATS = [
   { id: 'lawn', name: 'Boustrophedon', color: '#1f4e8c', blurb: 'Sweeps parallel lanes one brush-width apart, like mowing a lawn. When a lane ends it jumps (by BFS) to the nearest unswept lane. Lanes miss thin strips along walls, so it finishes with a clean-up pass over the leftovers, as real robot vacuums do.' },
+  { id: 'stc', name: 'Spanning-tree (STC)', color: '#7c3aed', blurb: 'Gabriely & Rimon 2001. Lays a grid of cells twice the brush width, grows a spanning tree over the free ones, then drives around the tree with it on one side: every coarse cell is swept exactly once and the loop ends where it began. Cells next to walls that do not fill a whole coarse cell get a clean-up pass.' },
   { id: 'random', name: 'Random bounce', color: '#0284c7', blurb: 'Drives straight until it hits something, then turns a random amount. No map, no memory: early robot vacuums worked like this. Coverage climbs fast, then crawls as it keeps re-cleaning the same spots.' },
   { id: 'spiral', name: 'Greedy nearest-dirt', color: '#0f766e', blurb: 'Always drives (by BFS) to the closest patch of floor that is still dirty. No plan, just memory of what is clean. Thorough, but the greedy choices zig-zag and leave islands it must come back for.' },
 ];
@@ -42,6 +43,7 @@ export class Coverage {
     });
     for (const b of this.bots) this.paint(b);
     if (strategy === 'lawn') for (const b of this.bots) b.route = this.planLawn(b);
+    if (strategy === 'stc') for (const b of this.bots) b.route = this.planSTC(b);
   }
   // farthest-point seeds (geodesic), multi-source BFS regions, then a few rounds of re-seeding at region
   // centroids so the areas come out roughly equal
@@ -109,6 +111,67 @@ export class Coverage {
     }
     return route.map(i => [i % W + .5, ((i / W) | 0) + .5]);
   }
+  // Spanning Tree Coverage. Coarse cells are 2×LANE fine cells; each holds 4 sub-cells (one brush each).
+  // A coarse cell is free when its 4×4 inner block is reachable; a tree edge also needs the strips joining
+  // the two blocks. Each coarse cell starts as a little loop through its sub-cells; every tree edge cuts the
+  // two facing sides and splices the neighbours' loops together, which leaves one cycle around the tree.
+  planSTC(b) {
+    const W = this.W, H = this.H, C = 2 * LANE, ok = (x, y) => x >= 0 && y >= 0 && x < W && y < H && this.reach[y * W + x] && this.mine(b, y * W + x);
+    let best = null;
+    for (let oy = 0; oy < C; oy++) for (let ox = 0; ox < C; ox++) {
+      const MW = Math.floor((W - ox) / C), MH = Math.floor((H - oy) / C), free = new Uint8Array(MW * MH); let n = 0;
+      for (let j = 0; j < MH; j++) for (let i = 0; i < MW; i++) {
+        let f = true; for (let y = 1; y <= 4 && f; y++) for (let x = 1; x <= 4; x++) if (!ok(ox + i * C + x, oy + j * C + y)) { f = false; break; }
+        if (f) { free[j * MW + i] = 1; n++; }
+      }
+      if (!best || n > best.n) best = { ox, oy, MW, MH, free, n };
+    }
+    const { ox, oy, MW, MH, free } = best; if (!best.n) return [];
+    const edgeOK = (i, j, di, dj) => { // the two strips between neighbouring inner blocks
+      for (const t of [1, 4]) for (let k = 4; k <= 7; k++) { const x = ox + i * C + (di ? k : t), y = oy + j * C + (dj ? k : t); if (!ok(x, y)) return false; }
+      return true;
+    };
+    const seen = new Uint8Array(MW * MH), DIRS = [[1, 0], [0, 1], [-1, 0], [0, -1]];
+    const pos = id => { const m = id >> 2, q = id & 3, sx = q === 1 || q === 2 ? 1 : 0, sy = q >= 2 ? 1 : 0; return [ox + (m % MW) * C + sx * LANE + 1.5, oy + ((m / MW) | 0) * C + sy * LANE + 1.5]; };
+    // narrow doorways split the coarse cells into islands: cover each with its own tree, nearest island next
+    const route = []; let px = b.pose.x, py = b.pose.y, trees = 0, treeCells = 0;
+    for (let guard = 0; guard < MW * MH; guard++) {
+      let root = -1, rd = Infinity;
+      for (let m = 0; m < MW * MH; m++) if (free[m] && !seen[m]) { const d = Math.hypot(ox + (m % MW) * C + 3 - px, oy + ((m / MW) | 0) * C + 3 - py); if (d < rd) { rd = d; root = m; } }
+      if (root < 0) break;
+      const tree = [], comp = [root], stack = [[root, 0]]; seen[root] = 1;
+      while (stack.length) { // DFS that prefers to keep its heading: long straight runs
+        const [m, h] = stack[stack.length - 1], i = m % MW, j = (m / MW) | 0; let moved = false;
+        for (let r = 0; r < 4; r++) {
+          const d = (h + r) % 4, [di, dj] = DIRS[d], ni = i + di, nj = j + dj, n = nj * MW + ni;
+          if (ni < 0 || nj < 0 || ni >= MW || nj >= MH || !free[n] || seen[n]) continue;
+          if (!edgeOK(Math.min(i, ni), Math.min(j, nj), di !== 0, dj !== 0)) continue;
+          seen[n] = 1; comp.push(n); tree.push([Math.min(m, n), Math.max(m, n)]); stack.push([n, d]); moved = true; break;
+        }
+        if (!moved) stack.pop();
+      }
+      if (comp.length < (this.stcMin ?? Infinity) && trees) continue; // other islands: measured slower than leaving them to the clean-up pass (Office 449–499 s vs 423 s)
+      // sub-cell graph: id = m*4 + q, q: 0 TL, 1 TR, 2 BR, 3 BL; each coarse cell starts as the loop TL–TR–BR–BL
+      const nb = new Map(), link = (x, y) => { (nb.get(x) || nb.set(x, new Set()).get(x)).add(y); (nb.get(y) || nb.set(y, new Set()).get(y)).add(x); }, cut = (x, y) => { nb.get(x)?.delete(y); nb.get(y)?.delete(x); };
+      for (const m of comp) for (let q = 0; q < 4; q++) link(m * 4 + q, m * 4 + (q + 1) % 4);
+      for (const [x, c] of tree) {
+        if (c === x + 1) { cut(x * 4 + 1, x * 4 + 2); cut(c * 4 + 0, c * 4 + 3); link(x * 4 + 1, c * 4 + 0); link(x * 4 + 2, c * 4 + 3); } // x left of c
+        else { cut(x * 4 + 3, x * 4 + 2); cut(c * 4 + 0, c * 4 + 1); link(x * 4 + 3, c * 4 + 0); link(x * 4 + 2, c * 4 + 1); }               // x above c
+      }
+      let start = root * 4, sd = Infinity; for (let q = 0; q < 4; q++) { const [x, y] = pos(root * 4 + q), d = Math.hypot(x - px, y - py); if (d < sd) { sd = d; start = root * 4 + q; } }
+      const cyc = [start]; let prev = -1, cur = start;
+      for (let g = 0; g < nb.size + 2; g++) { const nxt = [...nb.get(cur)].find(v => v !== prev); if (nxt == null || nxt === start) break; prev = cur; cur = nxt; cyc.push(cur); }
+      cyc.push(start);
+      const s0 = pos(start), u = Math.floor(py) * W + Math.floor(px), goal = Math.floor(s0[1]) * W + Math.floor(s0[0]);
+      const lead = u === goal ? [] : this.bfs(u, i => i === goal);
+      if (!lead && u !== goal) continue; // island not reachable from here (another bot's region)
+      for (const i of lead || []) route.push([i % W + .5, ((i / W) | 0) + .5]);
+      for (const id of cyc) route.push(pos(id));
+      [px, py] = s0; trees++; treeCells += comp.length;
+    }
+    this.stcInfo = { cells: best.n, trees, treeCells };
+    return route;
+  }
   // nearest reachable centre (own region first, then anywhere) whose brush would clean ≥ 3 dirty cells
   nextGreedy(b) {
     const W = this.W, u = Math.floor(b.pose.y) * W + Math.floor(b.pose.x);
@@ -127,7 +190,7 @@ export class Coverage {
     } else {
       while (move > 0) {
         if (!b.route || b.ri >= b.route.length) {
-          if (this.strategy === 'lawn' && !b.cleanup) { b.cleanup = true; if (b.k === 0) { this.lanesT = this.t; this.lanesPct = this.pct(); } }
+          if ((this.strategy === 'lawn' || this.strategy === 'stc') && !b.cleanup) { b.cleanup = true; if (b.k === 0) { this.lanesT = this.t; this.lanesPct = this.pct(); } }
           const p = this.nextGreedy(b); if (!p) { b.idle = true; break; } b.route = p; b.ri = 0;
         }
         const [tx, ty] = b.route[b.ri], dx = tx - b.pose.x, dy = ty - b.pose.y, d = Math.hypot(dx, dy);
