@@ -1,6 +1,6 @@
 import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth } from './grid.js';
 import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, smoothPath } from './planners.js';
-import { Mission } from './robot.js';
+import { Mission, castRay } from './robot.js';
 import { Slam } from './slam.js';
 import { Localizer } from './localize.js';
 import { Sheet, INK, ACC, COBALT } from './render.js';
@@ -185,6 +185,34 @@ function drawScope() {
   c.fillStyle = ACC;
   for (let i = 0; i < L.beams; i++) { if (L.ranges[i] >= L.range - 0.01) continue; const a = L.angle(i) - Math.PI / 2, d = L.ranges[i] * k; c.fillRect(W / 2 + Math.cos(a) * d - 1.5, W / 2 + Math.sin(a) * d - 1.5, 3, 3); }
   c.fillStyle = INK; c.beginPath(); c.moveTo(W / 2, W / 2 - 9); c.lineTo(W / 2 - 6, W / 2 + 6); c.lineTo(W / 2 + 6, W / 2 + 6); c.closePath(); c.fill();
+}
+
+function drawCamera() {
+  const cv = $('#cam'); if (!cv) return; const c = cv.getContext('2d'), W = cv.width, H = cv.height, Hv = H - 28;
+  const m = S.race ? S.race[0].m : S.mission, w = S.world;
+  const pose = m ? m.pose : { x: w.start[0] + .5, y: w.start[1] + .5, th: Math.atan2(w.goal[1] - w.start[1], w.goal[0] - w.start[0]) };
+  const truth = m ? m.truth : w.grid, base = w.grid;
+  // sky = paper, floor = drafting grid tone
+  c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, W, Hv / 2); const fg = c.createLinearGradient(0, Hv / 2, 0, Hv); fg.addColorStop(0, '#efe9da'); fg.addColorStop(1, '#d9d2c0'); c.fillStyle = fg; c.fillRect(0, Hv / 2, W, Hv / 2);
+  const fov = 70 * Math.PI / 180, cols = 160, cw = W / cols, R = 40;
+  for (let i = 0; i < cols; i++) {
+    const a = -fov / 2 + fov * (i + 0.5) / cols, d = castRay(truth, pose.x, pose.y, pose.th + a, R), dc = Math.max(0.15, d * Math.cos(a));
+    const ex = pose.x + Math.cos(pose.th + a) * (d + 0.05), ey = pose.y + Math.sin(pose.th + a) * (d + 0.05);
+    const mover = d < R && !base.get(Math.floor(ex), Math.floor(ey));
+    const h = Math.min(Hv * 1.6, Hv * 1.4 / dc), y0 = Hv / 2 - h * 0.62, shade = Math.min(1, dc / 30);
+    if (d < R) {
+      c.fillStyle = mover ? `rgb(${242 - shade * 60},${201 - shade * 50},${76 + shade * 60})` : `rgb(${236 - shade * 30 | 0},${229 - shade * 30 | 0},${211 - shade * 25 | 0})`;
+      c.fillRect(i * cw, y0, cw + 0.6, h);
+      // ink edge lines top/bottom for the drafting look
+      c.fillStyle = mover ? '#1b2430' : `rgba(27,36,48,${0.85 - shade * 0.6})`; c.fillRect(i * cw, y0, cw + 0.6, 1.2); c.fillRect(i * cw, y0 + h - 1.2, cw + 0.6, 1.2);
+      if (!mover && ((Math.floor(ex * 2) + Math.floor(ey * 2)) % 2 === 0)) { c.fillStyle = 'rgba(27,36,48,0.05)'; c.fillRect(i * cw, y0, cw + 0.6, h); }
+    }
+    // depth strip
+    const g = Math.floor(Math.min(1, d / R) * 220 + 20); c.fillStyle = d >= R ? '#fbf9f3' : `rgb(${g},${g},${Math.min(255, g + 10)})`; c.fillRect(i * cw, Hv + 4, cw + 0.6, 24);
+  }
+  c.strokeStyle = '#1b2430'; c.lineWidth = 1; c.strokeRect(0.5, Hv + 4.5, W - 1, 23);
+  // crosshair
+  c.strokeStyle = 'rgba(226,85,44,0.8)'; c.beginPath(); c.moveTo(W / 2 - 8, Hv / 2); c.lineTo(W / 2 + 8, Hv / 2); c.moveTo(W / 2, Hv / 2 - 8); c.lineTo(W / 2, Hv / 2 + 8); c.stroke();
 }
 
 // ── SLAM ─────────────────────────────────────────────────────────
@@ -660,6 +688,7 @@ function frame(now) {
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     draw(); draw3d();
+    if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } }
   }
   requestAnimationFrame(frame);

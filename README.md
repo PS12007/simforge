@@ -61,6 +61,9 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 - **Episodes**: tick *Record dataset* in Drive to get a time-stamped pose, command (v, ω) and every LiDAR range at 30 Hz, in metres. Export as JSON, poses CSV or scans CSV.
 - **Benchmarks**: one CSV row per run.
 - **Import**: any PNG/JPG floor plan; dark pixels become walls.
+- **Forward camera** (Drive): a 70° first-person view cast from the robot, with a depth-image strip underneath. Forklifts show up yellow.
+- **Shareable leaderboard card**: after a Bench run, *Share card .png* saves a 1200×630 drafting-style image of the leaderboard.
+- **Guided tour**: a 1-minute tour with spotlighted steps on the first visit, or from the help dialog.
 - **Scenario library** (L): save maps with thumbnails to local storage, then reload or delete them; the built-in challenges are listed too.
 - **Share**: challenge links (`#warehouse/7`) or hand-drawn maps encoded in the URL.
 

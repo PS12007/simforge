@@ -310,3 +310,4 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .tour-card p { margin: 0 0 12px; font-size: 13.5px; color: var(--ink2); line-height: 1.55; }
 .tour-n { font: 600 10px var(--mono); color: var(--acc); letter-spacing: .12em; }
 .tour-btns { display: flex; gap: 6px; align-items: center; } .tour-btns span { flex: 1; }
+#cam { width: 100%; display: block; image-rendering: pixelated; border: 1px solid var(--rule2); }
