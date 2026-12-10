@@ -96,6 +96,19 @@ export class Drone3D {
     this.cmdArrow = new THREE.ArrowHelper(V(0, 1, 0), V(), 0.3, 0xdb2777, 0.05, 0.025); S.add(this.cmdArrow);
     // target, trail, rings, wind streaks
     this.target = new THREE.Mesh(new THREE.OctahedronGeometry(0.04), led(0xec4899)); S.add(this.target);
+    { // swarm place mode: click the floor to add a pole, click a pole to remove it
+      const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), plane = new THREE.Plane(V(0, 1, 0), 0), hit = V(); let down = null;
+      R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+      R.domElement.addEventListener('pointerup', e => {
+        if (!this.placeMode || this.opts.task !== 'swarm' || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
+        const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
+        // a pole is hit if the ray passes within its radius anywhere along its height; otherwise use the floor point
+        const o = ray.ray.origin, d = ray.ray.direction; let best = -1, bt = Infinity;
+        (this.poles || []).forEach((p, k) => { const t = Math.max(0, ((p.x - o.x) * d.x + (p.z - o.z) * d.z) / Math.max(1e-9, d.x * d.x + d.z * d.z)), y = o.y + d.y * t; if (y > 0 && y < 2.9 && Math.hypot(o.x + d.x * t - p.x, o.z + d.z * t - p.z) < p.r + 0.03 && t < bt) { bt = t; best = k; } });
+        if (best >= 0) { this.poles.splice(best, 1); this.drawPoles(); this.lastPlace = 'removed'; return; }
+        if (ray.ray.intersectPlane(plane, hit)) this.lastPlace = this.addPole(hit.x, hit.z);
+      });
+    }
     this.tc = new TransformControls(this.cam, R.domElement); this.tc.setSize(0.7); this.tc.attach(this.target);
     this.tc.addEventListener('dragging-changed', e => { this.orbit.enabled = !e.value; }); S.add(this.tc.getHelper ? this.tc.getHelper() : this.tc);
     this.trailN = 600; this.trailPos = new Float32Array(this.trailN * 3); this.trailCol = new Float32Array(this.trailN * 3); this.trailK = 0;
@@ -320,6 +333,28 @@ export class Drone3D {
       this.poles.push({ x, z, r: pr });
     }
     this.poleHits = 0; this.poleClr = Infinity; this.drawPoles();
+  }
+  // place mode overlay: a faint disc on the floor around every formation slot (where poles are refused)
+  showKeepOut(on) {
+    if (this.keepOut) { this.scene.remove(this.keepOut); this.keepOut.geometry.dispose(); this.keepOut.material.map.dispose(); this.keepOut = null; }
+    if (!on) return;
+    // the union of the zones, painted into one texture so overlaps don't stack up, with a crisp outline
+    const N = this.swarm ? this.swarm.length : 12, pts = FORMS.flatMap(f => this.slots(f, N, 0)).concat(this.textPts || []), E = 3.4, S = 1024, k = S / (2 * E);
+    const cv = document.createElement('canvas'); cv.width = cv.height = S; const c = cv.getContext('2d');
+    const fill = (rad, col) => { c.fillStyle = col; c.beginPath(); for (const q of pts) { const x = (q.x + E) * k, y = (q.z + E) * k; c.moveTo(x + rad * k, y); c.arc(x, y, rad * k, 0, 7); } c.fill(); };
+    fill(0.42, 'rgba(236,72,153,0.9)'); c.globalCompositeOperation = 'destination-out'; fill(0.405, '#000'); c.globalCompositeOperation = 'source-over'; fill(0.405, 'rgba(236,72,153,0.22)');
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4;
+    const m = this.keepOut = new THREE.Mesh(new THREE.PlaneGeometry(2 * E, 2 * E), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }));
+    m.rotation.x = -Math.PI / 2; m.position.y = 0.004; this.scene.add(m);
+  }
+  // a user pole is refused where it would sit on (or within 42 cm of) a formation slot, so every formation stays reachable
+  addPole(x, z, r = 0.1) {
+    const N = this.swarm ? this.swarm.length : 12, all = FORMS.flatMap(f => this.slots(f, N, 0)).concat(this.textPts || []);
+    if (!this.poles) this.poles = [];
+    if (this.poles.length >= 14) return 'full';
+    if (all.some(q => Math.hypot(q.x - x, q.z - z) < r + 0.42)) return 'slot';
+    if (this.poles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + r + 0.1)) return 'crowded';
+    this.poles.push({ x, z, r }); this.poleHits = this.poleHits || 0; this.poleClr = Infinity; this.drawPoles(); return 'added';
   }
   drawPoles() {
     if (this.poleGroup) { this.scene.remove(this.poleGroup); this.poleGroup.traverse(o => o.geometry?.dispose()); }

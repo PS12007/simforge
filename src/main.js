@@ -1384,13 +1384,15 @@ async function setDrone() {
   if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
   drone.resize();
 }
-$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); for (const id of ['#d-swarm-ui', '#d-swarm-ui2', '#d-swarm-ui3', '#d-swarm-ui4']) $(id).hidden = b.dataset.t !== 'swarm'; if (drone) drone.setTask(b.dataset.t); });
+$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); for (const id of ['#d-swarm-ui', '#d-swarm-ui2', '#d-swarm-ui3', '#d-swarm-ui4']) $(id).hidden = b.dataset.t !== 'swarm'; if (drone) { drone.setTask(b.dataset.t); if (b.dataset.t !== 'swarm' && drone.placeMode) $('#d-place').click(); } });
 $$('#d-form button').forEach(b => b.onclick = () => { $$('#d-form button').forEach(x => x.classList.toggle('on', x === b)); if (drone && drone.swarm) { drone.setFormation(b.dataset.f); drone.formT = 0; drone.formIdx = Math.max(0, ['ring', 'helix', 'sphere', 'wave', 'wall'].indexOf(b.dataset.f)); } });
 $$('#d-n button').forEach(b => b.onclick = () => { $$('#d-n button').forEach(x => x.classList.toggle('on', x === b)); if (drone) { drone.opts.swarmN = +b.dataset.n; if (drone.opts.task === 'swarm') { drone.initSwarm(); drone.setFormation('ring'); } } });
 const spell = () => { if (!drone || !drone.swarm) return; const t = $('#d-text').value.trim().toUpperCase().slice(0, 6); if (!t) return; $('#d-cycle').checked = false; drone.opts.cycle = false; if (!drone.setText(t)) toast('Nothing to draw'); };
 $('#d-spell').onclick = spell; $('#d-text').onkeydown = e => { if (e.key === 'Enter') spell(); };
 $('#d-cycle').onchange = () => { if (drone) drone.opts.cycle = $('#d-cycle').checked; };
 $('#d-poles').onclick = () => { if (drone && drone.swarm) drone.scatterPoles(); };
+$('#d-place').onclick = () => { if (!drone) return; drone.placeMode = !drone.placeMode; $('#d-place').classList.toggle('primary', drone.placeMode); $('#d-place').textContent = drone.placeMode ? 'Done placing' : 'Place poles'; drone.showKeepOut(drone.placeMode); if (drone.placeMode) toast('Click the floor to add a pole · click a pole to remove it · not inside the pink zones'); };
+$('#drone3d').addEventListener('pointerup', () => setTimeout(() => { if (drone && drone.lastPlace) { const m = { slot: 'Too close to a formation slot', crowded: 'Too close to another pole', full: 'Up to 14 poles' }[drone.lastPlace]; if (m) toast(m); drone.lastPlace = null; } }, 0));
 $('#d-nopoles').onclick = () => { if (drone) { drone.poles = null; drone.drawPoles(); } };
 $('#d-pavoid').onchange = () => { if (drone) { drone.opts.poleAvoid = $('#d-pavoid').checked; drone.poleHits = 0; drone.poleClr = Infinity; } };
 $('#d-assign').onchange = () => { if (drone) { drone.opts.assign = $('#d-assign').checked ? 'smart' : 'index'; drone.minSep = Infinity; } };
