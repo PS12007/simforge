@@ -300,6 +300,34 @@ export class Drone3D {
     });
   }
   // guide points: a critically damped spring toward each slot (speed-capped), pushed apart within 0.55 m
+  // obstacle poles: vertical glass columns placed only where no slot of any formation is (so every formation stays
+  // reachable); the drones have to weave between them on every transition
+  scatterPoles(n = 7, seed = (this.poleSeed = (this.poleSeed || 0) + 1)) {
+    let r = seed * 9301 + 49297; const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+    const N = this.swarm ? this.swarm.length : 12, all = FORMS.flatMap(f => this.slots(f, N, 0)).concat(this.textPts || []);
+    this.poles = [];
+    for (let k = 0; k < 600 && this.poles.length < n; k++) {
+      const pr = 0.07 + rnd() * 0.07, x = (rnd() * 2 - 1) * 2.4, z = (rnd() * 2 - 1) * 2.4;
+      if (all.some(q => Math.hypot(q.x - x, q.z - z) < pr + 0.42)) continue;
+      if (this.poles.some(o => Math.hypot(o.x - x, o.z - z) < o.r + pr + 0.5)) continue;
+      { const c = this.cam.position, t = this.orbit ? this.orbit.target : V(0, 1, 0), ax = c.x - t.x, az = c.z - t.z, L2 = ax * ax + az * az, u = Math.max(0, Math.min(1, ((x - t.x) * ax + (z - t.z) * az) / L2)); if (u > 0.35 && Math.hypot(t.x + ax * u - x, t.z + az * u - z) < 1.1) continue; } // keep the near side of the view clear
+      this.poles.push({ x, z, r: pr });
+    }
+    this.poleHits = 0; this.poleClr = Infinity; this.drawPoles();
+  }
+  drawPoles() {
+    if (this.poleGroup) { this.scene.remove(this.poleGroup); this.poleGroup.traverse(o => o.geometry?.dispose()); }
+    const g = this.poleGroup = new THREE.Group(), rainbow = document.documentElement.dataset.theme === 'rainbow';
+    (this.poles || []).forEach((o, i) => {
+      const H = 2.9, glass = new THREE.Mesh(new THREE.CylinderGeometry(o.r, o.r, H, 28, 1, true), new THREE.MeshPhysicalMaterial({ color: 0xd6ebfb, transparent: true, opacity: 0.55, roughness: 0.15, clearcoat: 1, side: THREE.DoubleSide, depthWrite: false }));
+      glass.position.set(o.x, H / 2, o.z); g.add(glass);
+      const col = new THREE.Color(rainbow ? new THREE.Color().setHSL((0.5 + i * 0.13) % 1, 0.8, 0.6) : 0x38bdf8);
+      for (const y of [0.02, H]) { const ring = new THREE.Mesh(new THREE.TorusGeometry(o.r, 0.012, 8, 40), new THREE.MeshBasicMaterial({ color: col, toneMapped: false })); ring.rotation.x = Math.PI / 2; ring.position.set(o.x, y, o.z); g.add(ring); }
+      const core = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, H, 6), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.6, toneMapped: false })); core.position.set(o.x, H / 2, o.z); g.add(core);
+      o.rings = g.children.slice(-3, -1);
+    });
+    this.scene.add(g);
+  }
   stepSwarm(dt) {
     const S = this.swarm, to = this.slots(this.formation, S.length, this.t), wn = 2.2, vmax = 1.1, R0 = this.R0 ?? 0.55;
     // moving slots (the wave): feed the slot's own velocity and acceleration to the guide so it does not lag
@@ -308,8 +336,16 @@ export class Drone3D {
       const j = b.slot, tgt = to[j], tv = tp[j].clone().sub(tm[j]).multiplyScalar(1 / (2 * h)), ta = tp[j].clone().add(tm[j]).sub(tgt.clone().multiplyScalar(2)).multiplyScalar(1 / (h * h));
       const acc = tgt.clone().sub(b.g).multiplyScalar(wn * wn).add(tv.sub(b.gv).multiplyScalar(2 * wn)).add(ta);
       for (const o of S) if (o !== b) { const d = b.g.clone().sub(o.g), L = d.length(); if (L < R0 && L > 1e-6) acc.addScaledVector(d, 9 * (R0 - L) / L / Math.max(L, 0.15)); }
+      if (this.poles && this.opts.poleAvoid !== false) for (const o of this.poles) { // radial push plus a sideways swirl, so a drone heading straight at a pole slides round it instead of stalling
+        const dx = b.g.x - o.x, dz = b.g.z - o.z, L = Math.hypot(dx, dz), m = o.r + 0.65; if (L >= m || L < 1e-6) continue;
+        const ux = dx / L, uz = dz / L, toT = [tgt.x - b.g.x, tgt.z - b.g.z], side = Math.sign(-uz * toT[0] + ux * toT[1]) || 1, k = (m - L) / (m - o.r);
+        acc.x += ux * 30 * k * k + -uz * side * 12 * k; acc.z += uz * 30 * k * k + ux * side * 12 * k;
+        const vr = b.gv.x * ux + b.gv.z * uz; if (vr < 0) { acc.x -= ux * vr * 6 * k; acc.z -= uz * vr * 6 * k; } }
       b.ga = acc; }
-    for (const b of S) { b.gv.addScaledVector(b.ga, dt); if (b.gv.length() > vmax) b.gv.setLength(vmax); b.g.addScaledVector(b.gv, dt); }
+    for (const b of S) { b.gv.addScaledVector(b.ga, dt); if (b.gv.length() > vmax) b.gv.setLength(vmax); b.g.addScaledVector(b.gv, dt);
+      if (this.poles && this.opts.poleAvoid !== false) for (const o of this.poles) { const dx = b.g.x - o.x, dz = b.g.z - o.z, L = Math.hypot(dx, dz), m = o.r + 0.38; if (L < m && L > 1e-6) { b.g.x = o.x + dx / L * m; b.g.z = o.z + dz / L * m; const vr = (b.gv.x * dx + b.gv.z * dz) / L; if (vr < 0) { b.gv.x -= vr * dx / L; b.gv.z -= vr * dz / L; } } } }
+    if (this.poles) { let c = Infinity; for (const b of S) for (const o of this.poles) { const cl = Math.hypot(b.p.x - o.x, b.p.z - o.z) - o.r - 0.15; c = Math.min(c, cl); if (cl < 0) { if (!b.hit) this.poleHits++; b.hit = o; } else if (b.hit === o && cl > 0.03) b.hit = null; } this.poleClrNow = c; if (this.tt > 2) this.poleClr = Math.min(this.poleClr, c);
+      for (const o of this.poles) if (o.rings) { const near = S.some(b => b.hit === o); o.rings.forEach(r => r.material.color.set(near ? 0xec4899 : (document.documentElement.dataset.theme === 'rainbow' ? r.material.color : 0x38bdf8))); } }
     for (const b of S) this.flyBody(b, { p: b.g.clone(), v: b.gv.clone(), a: b.ga.clone().clampLength(0, 6) });
     let ms = Infinity; for (let i = 0; i < S.length; i++) for (let j = i + 1; j < S.length; j++) ms = Math.min(ms, S[i].p.distanceTo(S[j].p));
     this.minSepNow = ms; if (this.tt > 2) this.minSep = Math.min(this.minSep, ms);
@@ -397,7 +433,7 @@ export class Drone3D {
   stats() {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
     return { lqr: this.opts.ctrl === 'lqr' && this.lqr ? { iters: this.lqr.iters, ms: this.lqr.ms, rho: this.lqr.rho, K: this.lqr.K } : null, err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
-      swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
+      swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, poles: this.poles ? this.poles.length : 0, poleHits: this.poleHits, poleClr: this.poleClr, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
       sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, task: this.opts.task };
   }
 }
