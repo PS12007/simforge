@@ -134,7 +134,7 @@ export class Mission {
     // Clear the robot's own footprint in the known map so it can always escape.
     const kx = Math.floor(this.pose.x), ky = Math.floor(this.pose.y);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.known.get(kx + dx, ky + dy) === 2) this.known.set(kx + dx, ky + dy, 0);
-    if (this.opts.planner === 'bug2' || this.opts.planner === 'bug1') {
+    if (this.isBug()) {
       if (!this.bug || first) this.bug = { mode: 'line', m0: [this.pose.x, this.pose.y], hitD: Infinity, hit: null, wallT: 0, leaves: 0 };
       this.path = [[this.pose.x, this.pose.y], g];
     } else if (this.opts.planner === 'dstar') {
@@ -210,7 +210,7 @@ export class Mission {
     const changed = this.integrate();
     if (this.si < this.stops.length - 1 && Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1.5) this.nextStop();
     let c;
-    if (this.opts.planner === 'bug2' || this.opts.planner === 'bug1') {
+    if (this.isBug()) {
       c = this.bug2Step(dt);
       if (c.arrived) { if (this.si < this.stops.length - 1) { this.nextStop(); return; } this.stopTimes.push(this.t); this.done = true; return; }
       if (c.gaveUp) { this.failed = true; this.done = true; return; }
@@ -264,19 +264,20 @@ export class Mission {
       const bx = this.pose.x - Math.cos(nth) * 0.15, by = this.pose.y - Math.sin(nth) * 0.15;
       if (footprintClear(this.truth, bx, by) > cur) { this.pose.x = bx; this.pose.y = by; }
       this.pose.th += (this.collisions % 2 ? 0.25 : -0.25);
-      if (this.t - (this.lastBump || -9) > 0.5) { this.lastBump = this.t; if (this.opts.planner !== 'bug2' && this.opts.planner !== 'bug1') this.replan(); }
+      if (this.t - (this.lastBump || -9) > 0.5) { this.lastBump = this.t; if (!this.isBug()) this.replan(); }
     }
     this.minClear = Math.min(this.minClear, footprintClear(this.truth, this.pose.x, this.pose.y));
     if (this.trail.length === 0 || Math.hypot(this.trail[this.trail.length - 1][0] - this.pose.x, this.trail[this.trail.length - 1][1] - this.pose.y) > 0.3) this.trail.push([this.pose.x, this.pose.y]);
     this.snapT = (this.snapT || 0) + dt;
     if (this.snapT >= 1 / 30) { this.snapT = 0; (this.snaps || (this.snaps = [])).push({ t: this.t, x: this.pose.x, y: this.pose.y, th: this.pose.th, tl: this.trail.length, mv: this.movers.map(m => [m.x, m.y]), path: this.path, r: Float32Array.from(this.lidar.ranges), rp: this.replans }); }
     if (record) this.log.push({ t: +this.t.toFixed(3), x: +this.pose.x.toFixed(3), y: +this.pose.y.toFixed(3), th: +this.pose.th.toFixed(4), v: +c.v.toFixed(3), w: +c.w.toFixed(3), ranges: Array.from(this.lidar.ranges, r => +r.toFixed(3)) });
-    if (this.t > (this.opts.planner === 'bug2' || this.opts.planner === 'bug1' ? 600 : 240)) { this.failed = true; this.done = true; }
+    if (this.t > (this.isBug() ? 600 : 240)) { this.failed = true; this.done = true; }
   }
   // Bug 2 (Lumelsky & Stepanov 1987) as a reactive LiDAR controller. No map, no planner.
   // line: drive along the m-line to the goal. wall: keep the obstacle on the robot's left at
   // ~1.4 cells, using the side, diagonal and front beams. Leave the wall when back on the m-line,
   // closer to the goal than where we hit it (a new hit point is taken at once if blocked). A full lap = unreachable.
+  isBug() { return ['bug1', 'bug2', 'tangent'].includes(this.opts.planner); }
   bug2Step(dt) {
     const B = this.bug, L = this.lidar, p = this.pose, vmax = this.opts.vmax;
     const R = rel => { let m = L.range; for (let i = 0; i < L.beams; i++) { const a = Math.atan2(Math.sin(L.angle(i) - rel), Math.cos(L.angle(i) - rel)); if (Math.abs(a) < 0.2 && L.ranges[i] < m) m = L.ranges[i]; } return m; };
@@ -287,13 +288,55 @@ export class Mission {
     // distance from the m-line (segment m0 → goal)
     const [ax, ay] = B.m0, lx = gx - ax, ly = gy - ay, ll = Math.hypot(lx, ly) || 1, offLine = Math.abs((p.x - ax) * ly - (p.y - ay) * lx) / ll;
     const SIDE = -Math.PI / 2, D0 = 1.15;
+    const toWall = () => { B.mode = 'wall'; B.hitD = dG; B.hit = [p.x, p.y]; B.wallT = 0; B.far = 0; B.hits = (B.hits || 0) + 1; B.ref = null; B.dFollow = Math.min(B.dFollow ?? Infinity, dG); B.target = null; };  // d_followed persists: every leave must beat all earlier ones
+    if (this.opts.planner === 'tangent' && B.mode === 'line') {
+      // TangentBug, motion to goal: if the goal direction is clear, go straight for it. Otherwise every
+      // jump in the LiDAR ranges marks an obstacle edge O; head for the one minimising |x−O| + |O−goal|.
+      const rG = R(toGoal);
+      let target = toGoal, h = dG, tp = null;
+      if (rG < Math.min(dG, L.range) - 0.5) {
+        h = Infinity;
+        for (let i = 0; i < L.beams; i++) {
+          const j = (i + 1) % L.beams, ri = L.ranges[i], rj = L.ranges[j];
+          if (Math.abs(ri - rj) < 1.2) continue;
+          const near = ri < rj ? i : j, far = near === i ? j : i, rn = L.ranges[near];
+          const side = Math.sign(wrap(L.angle(far) - L.angle(near)));
+          const a = wrap(L.angle(near) + side * Math.atan2(2, Math.max(rn, 0.5)));     // aim ~2 cells past the edge
+          if (R(a) < Math.min(rn, L.range) * 0.9 - 0.3) continue;                        // no clear line to that edge
+          const ox = p.x + Math.cos(p.th + a) * rn, oy = p.y + Math.sin(p.th + a) * rn, hh = rn + Math.hypot(gx - ox, gy - oy);
+          if (hh < h) { h = hh; target = a; tp = [ox, oy]; }
+        }
+      }
+      B.target = tp; B.h = h;
+      // the heuristic distance stopped shrinking (a local minimum), or a wall is right ahead: follow the boundary
+      B.hBest = Math.min(B.hBest ?? Infinity, h);
+      if (h > B.hBest + 3 || R(0) < 0.95 || (R(0) < 1.2 && Math.abs(target) < 0.5) || !isFinite(h)) toWall();
+      else return { v: Math.min(Math.abs(target) < 0.5 ? vmax * 0.7 : 0.4, Math.max(0.15, (R(0) - 0.8) * 0.9)), w: clamp(3 * target, 3) };
+    }
     if (B.mode === 'line') {
       if (R(0) < 1.5 && Math.abs(toGoal) < 0.6) { B.mode = 'wall'; B.hitD = dG; B.hit = [p.x, p.y]; B.wallT = 0; B.far = 0; B.hits = (B.hits || 0) + 1; B.phase = 'circle'; B.bestD = dG; B.best = [p.x, p.y]; }
       else return { v: Math.abs(toGoal) < 0.5 ? vmax * 0.6 : 0.4, w: clamp(3 * toGoal, 3) };
     }
     B.wallT += dt;
     const away = Math.hypot(p.x - B.hit[0], p.y - B.hit[1]); B.far = Math.max(B.far || 0, away);
-    if (this.opts.planner === 'bug1') {
+    if (this.opts.planner === 'tangent') {
+      // TangentBug can switch to boundary following at a distance (a local minimum seen through the LiDAR):
+      // first drive up to the nearest obstacle, or the wall follower below would just circle in open space
+      let mi = 0; for (let i = 1; i < L.beams; i++) if (L.ranges[i] < L.ranges[mi]) mi = i;
+      if (L.ranges[mi] > 2.2) { B.wallT = 0; const a = L.angle(mi); return { v: Math.abs(a) < 0.6 ? vmax * 0.6 : 0.3, w: clamp(3 * a, 3) }; }
+      // boundary following: leave as soon as some free point towards the goal is closer than the best
+      // distance seen while following (d_reach < d_followed)
+      B.dFollow = Math.min(B.dFollow, dG);
+      const dReach = dG - Math.min(R(toGoal), dG);
+      // never leave twice from (nearly) the same spot: that is how motion-to-goal and boundary following cycle
+      const fresh = !(B.leavePts || []).some(q => Math.hypot(q[0] - p.x, q[1] - p.y) < 1.5);
+      if (B.wallT > 2 && fresh && dReach < B.dFollow - 2) { B.mode = 'line'; B.leaves++; B.hBest = Infinity; (B.leavePts = B.leavePts || []).push([p.x, p.y]); return { v: 0.4, w: clamp(3 * toGoal, 3) }; }
+      // a full lap with no allowed exit: forget the leave memory and try again; give up after 3 laps
+      if (B.far > 4 && away < 1.6 && B.wallT > 8) {
+        B.laps = (B.laps || 0) + 1; if (B.laps >= 3) return { gaveUp: true, v: 0, w: 0 };
+        B.leavePts = []; B.dFollow = dG; B.hit = [p.x, p.y]; B.far = 0;
+      }
+    } else if (this.opts.planner === 'bug1') {
       // Bug 1: go all the way round, remembering the boundary point closest to the goal,
       // then keep following the wall back to that point and leave from there.
       if (B.phase === 'circle') {
