@@ -206,16 +206,115 @@ export class Arm3D {
   }
   eightAt(s) { return [0.55 * Math.sin(s), 0.75 + 0.25 * Math.sin(2 * s), 0.38 + 0.28 * Math.cos(s)]; }
   eightPts() { return this._e8 || (this._e8 = Array.from({ length: 48 }, (_, k) => this.eightAt(k / 48 * 6.2832))); } // obstacles keep off the traced curve
-  setTask(t) { this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach(); }
+  // ── joint-space motion planning ──
+  // collision: every link is a capsule (segment + radius); obstacles are spheres; joints must stay above the floor
+  collides(q) {
+    const P = this.fk(q), rad = this.def.r * 1.15; // the drawn joint balls are 1.12 r
+    for (let i = 1; i <= this.n; i++) if (P[i][1] < 0.03) return true;
+    for (let i = 0; i < this.n; i++) {
+      const a = P[i], b = P[i + 1], ab = sub(b, a), L2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
+      for (const o of this.obs) { const t = Math.max(0, Math.min(1, ((o.c[0] - a[0]) * ab[0] + (o.c[1] - a[1]) * ab[1] + (o.c[2] - a[2]) * ab[2]) / L2)); if (norm(sub(o.c, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])) < o.r + rad) return true; }
+    }
+    return false;
+  }
+  qdist(a, b) { let s = 0; for (let i = 0; i < this.n; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); }
+  edgeFree(a, b) { const k = Math.ceil(this.qdist(a, b) / 0.04); for (let j = 1; j <= k; j++) { const t = j / k, q = a.map((x, i) => x + (b[i] - x) * t); if (this.collides(q)) return false; } return true; }
+  // IK on a copy of the state: the goal configuration for a hand target, with null-space avoidance
+  solveIK(target, q0) {
+    const save = { q: this.q, P: this.P, A: this.A, tgt: this.target.position.clone() };
+    this.q = Float64Array.from(q0); this.fk(); this.target.position.set(...target);
+    for (let k = 0; k < 400; k++) if (this.ik() < 1e-3 && k > 60) break;
+    const out = { q: Array.from(this.q), err: this.err };
+    this.q = save.q; this.P = save.P; this.A = save.A; this.target.position.copy(save.tgt); this.fk();
+    return out;
+  }
+  // RRT-Connect (Kuffner & LaValle 2000) in n-dimensional joint space, then random shortcutting
+  rrtConnect(qs, qg, maxNodes = 6000) {
+    const t0 = performance.now(), STEP = 0.18, n = this.n, T = [[{ q: qs, p: -1 }], [{ q: qg, p: -1 }]];
+    const rand = () => Array.from({ length: n }, () => (this.rnd() * 2 - 1) * LIM);
+    const nearest = (tr, q) => { let b = 0, bd = Infinity; for (let i = 0; i < tr.length; i++) { const d = this.qdist(tr[i].q, q); if (d < bd) { bd = d; b = i; } } return b; };
+    const steer = (a, b) => { const d = this.qdist(a, b); if (d <= STEP) return b.slice(); return a.map((x, i) => x + (b[i] - x) * STEP / d); };
+    const extend = (tr, q) => { const i = nearest(tr, q), nq = steer(tr[i].q, q); if (this.collides(nq) || !this.edgeFree(tr[i].q, nq)) return -1; tr.push({ q: nq, p: i }); return tr.length - 1; };
+    let a = 0, joined = null;
+    while (T[0].length + T[1].length < maxNodes) {
+      const qr = this.rnd() < 0.1 ? T[1 - a][0].q : rand(), ia = extend(T[a], qr);
+      if (ia >= 0) { // greedily connect the other tree towards the new node
+        const qn = T[a][ia].q; let ib = -1;
+        for (let g = 0; g < 200; g++) {
+          const j = ib < 0 ? nearest(T[1 - a], qn) : ib, nq = steer(T[1 - a][j].q, qn);
+          if (this.collides(nq) || !this.edgeFree(T[1 - a][j].q, nq)) break;
+          T[1 - a].push({ q: nq, p: j }); ib = T[1 - a].length - 1;
+          if (this.qdist(nq, qn) < 1e-6) { joined = a === 0 ? [ia, ib] : [ib, ia]; break; }
+        }
+        if (joined) break;
+      }
+      a = 1 - a;
+    }
+    const trace = (tr, i) => { const out = []; for (; i >= 0; i = tr[i].p) out.push(tr[i].q); return out; };
+    let path = joined ? [...trace(T[0], joined[0]).reverse(), ...trace(T[1], joined[1])] : null;
+    const raw = path ? this.pathLen(path) : 0;
+    if (path) for (let k = 0; k < 150 && path.length > 2; k++) { const i = Math.floor(this.rnd() * (path.length - 2)), j = i + 2 + Math.floor(this.rnd() * (path.length - i - 2)); if (j < path.length && this.edgeFree(path[i], path[j])) path.splice(i + 1, j - i - 1); }
+    return { path, trees: T, nodes: T[0].length + T[1].length, ms: performance.now() - t0, raw, len: path ? this.pathLen(path) : 0 };
+  }
+  pathLen(p) { let L = 0; for (let i = 1; i < p.length; i++) L += this.qdist(p[i - 1], p[i]); return L; }
+  // pick a reachable, collision-free goal whose straight joint-space move from here collides, then plan
+  planMotion() {
+    const qs = Array.from(this.q); if (this.collides(qs)) { this.planStats = { msg: 'start pose collides: reset or move the target' }; return; }
+    let goal = null, tries = 0;
+    for (; tries < 40 && !goal; tries++) {
+      const th = this.rnd() * 6.283, r = 0.35 + this.rnd() * 0.55, tgt = [Math.cos(th) * r, 0.2 + this.rnd() * 0.9, Math.sin(th) * r];
+      if (!this.obs.every(o => norm(sub(tgt, o.c)) > o.r + 0.1)) continue;
+      const g = this.solveIK(tgt, qs.map(x => x + (this.rnd() - .5) * 0.6)); if (g.err > 0.005 || this.collides(g.q)) continue;
+      if (tries < 30 && this.edgeFree(qs, g.q)) continue; // prefer goals the straight move can't reach
+      goal = { tgt, q: g.q, straightBlocked: !this.edgeFree(qs, g.q) };
+    }
+    if (!goal) { this.planStats = { msg: 'no collision-free goal found: try new obstacles' }; return; }
+    this.target.position.set(...goal.tgt);
+    const r = this.rrtConnect(qs, goal.q);
+    this.planStats = { nodes: r.nodes, ms: r.ms, ok: !!r.path, len: r.len, raw: r.raw, straightBlocked: goal.straightBlocked, msg: r.path ? '' : 'RRT-Connect gave up (node budget)' };
+    this.drawTrees(r.trees, r.path);
+    this.exec = r.path ? { path: r.path, k: 0, f: 0 } : null; this.trailArr = []; this.trailK = 1;
+  }
+  drawTrees(T, path) {
+    if (this.treeObj) { this.scene.remove(this.treeObj); this.treeObj.traverse(o => o.geometry?.dispose()); }
+    this.treeObj = new THREE.Group();
+    T.forEach((tr, w) => {
+      const pos = new Float32Array(tr.length * 6); let m = 0; const hand = tr.map(nd => this.fk(nd.q)[this.n]);
+      for (let i = 1; i < tr.length; i++) { pos.set(hand[tr[i].p], m); pos.set(hand[i], m + 3); m += 6; }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos.subarray(0, m), 3));
+      this.treeObj.add(new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: w ? 0xd946ef : 0x0ea5e9, transparent: true, opacity: 0.35 })));
+    });
+    if (path) { // the smoothed path, densified, as a tube through the hand positions
+      const pts = []; for (let i = 1; i < path.length; i++) { const a = path[i - 1], b = path[i], k = Math.max(2, Math.ceil(this.qdist(a, b) / 0.05)); for (let j = 0; j < k; j++) pts.push(new THREE.Vector3(...this.fk(a.map((x, d) => x + (b[d] - x) * j / k))[this.n])); }
+      pts.push(new THREE.Vector3(...this.fk(path[path.length - 1])[this.n]));
+      const tube = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), Math.min(600, pts.length * 2), 0.006, 8), new THREE.MeshBasicMaterial({ color: 0x0284c7, toneMapped: false }));
+      this.treeObj.add(tube);
+    }
+    this.scene.add(this.treeObj); this.fk();
+  }
+  setTask(t) {
+    if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach(); }
   nextReach() { for (let g = 0; g < 80; g++) { const th = this.rnd() * 6.283, r = 0.3 + this.rnd() * 0.6, p = [Math.cos(th) * r, 0.15 + this.rnd() * 1.0, Math.sin(th) * r]; if (this.obs.every(o => norm(sub(p, o.c)) > o.r + 0.08) && norm(p) < this.def.len.reduce((a, b) => a + b) * 0.85) { this.target.position.set(...p); this.reachT = 0; return; } } }
   tick(dt) {
     this.t += dt;
     if (this.opts.task === 'eight') { this.target.position.set(...this.eightAt(this.t * 0.7)); }
     if (this.opts.task === 'reach' && ((this.err ?? 1) < 0.01 || (this.reachT = (this.reachT || 0) + dt) > 4)) { this.reached = (this.reached || 0) + ((this.err ?? 1) < 0.01 ? 1 : 0); this.nextReach(); }
+    if (this.opts.task === 'plan') { // execute the planned joint path at a fixed joint speed, then hold
+      const E = this.exec;
+      if (E && E.k < E.path.length - 1) {
+        let move = 1.6 * dt;
+        while (move > 0 && E.k < E.path.length - 1) { const a = E.path[E.k], b = E.path[E.k + 1], L = this.qdist(a, b), left = L * (1 - E.f); if (move >= left) { move -= left; E.k++; E.f = 0; } else { E.f += move / L; move = 0; } }
+        const a = E.path[E.k], b = E.path[Math.min(E.k + 1, E.path.length - 1)]; for (let i = 0; i < this.n; i++) this.q[i] = a[i] + (b[i] - a[i]) * E.f;
+        this.fk(); this.err = norm(sub([this.target.position.x, this.target.position.y, this.target.position.z], this.P[this.n]));
+        let mc = Infinity; for (let l = 0; l < this.n; l++) for (const o of this.obs) { const a2 = this.P[l], b2 = this.P[l + 1], m = [(a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2, (a2[2] + b2[2]) / 2]; mc = Math.min(mc, norm(sub(m, o.c)) - o.r - this.def.r); } this.minClr = mc;
+        const J = this.jac(); this.JJt = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => { let s = 0; for (let i = 0; i < this.n; i++) s += J[r][i] * J[c][i]; return s; }));
+      }
+      this.sync(); return;
+    }
     for (let k = 0; k < 4; k++) this.ik();
     this.sync();
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { return { plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }

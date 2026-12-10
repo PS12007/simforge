@@ -271,7 +271,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <p class="lede">A serial arm in 3D. With more joints than the 3 a hand position needs, the spare ones form a <b>null space</b>: motions that leave the hand still. Damped least-squares IK moves the hand; the null space is spent pushing links away from the glass spheres. The bubble at the hand is the <b>manipulability ellipsoid</b>: long where the hand moves easily, flat where it is close to a singularity.</p>
         <div class="row gap wrap">
           <label class="field inline"><span>Robot</span><select id="a3-robot"><option value="ind6">6-DOF industrial</option><option value="red7">7-DOF redundant</option><option value="snake12" selected>12-DOF snake</option><option value="tent20">20-DOF tentacle</option></select></label>
-          <label class="field inline"><span>Task</span><select id="a3-task"><option value="follow">Follow the target (drag it)</option><option value="eight" selected>Trace a figure-eight</option><option value="reach">Reach random points</option></select></label>
+          <label class="field inline"><span>Task</span><select id="a3-task"><option value="follow">Follow the target (drag it)</option><option value="eight" selected>Trace a figure-eight</option><option value="reach">Reach random points</option><option value="plan">Plan around obstacles (RRT-Connect)</option></select></label>
         </div>
         <div class="row gap wrap">
           <label class="check"><input type="checkbox" id="a3-avoid" checked> Null-space obstacle avoidance</label>
@@ -279,7 +279,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
           <label class="check"><input type="checkbox" id="a3-trail" checked> Hand trail</label>
           <label class="check"><input type="checkbox" id="a3-cloud"> Reachable workspace</label>
         </div>
-        <div class="row gap wrap"><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
+        <div class="row gap wrap"><button class="btn primary" id="a3-plan" title="Plan a collision-free joint-space motion to a new goal">Plan a motion</button><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
         <div class="telemetry" id="a3-tele"></div>
         <div class="scope-wrap"><canvas id="a3-joints" width="600" height="110"></canvas><div class="scope-cap">joint angles · bar = q / limit (±149°)</div></div>
       </div>

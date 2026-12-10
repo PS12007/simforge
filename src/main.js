@@ -1374,7 +1374,8 @@ async function setArmView(v) {
 $$('#arm-view button').forEach(b => b.onclick = () => setArmView(b.dataset.v));
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
-$('#a3-task').onchange = a3(A => A.setTask($('#a3-task').value));
+$('#a3-task').onchange = a3(A => { A.setTask($('#a3-task').value); if ($('#a3-task').value === 'plan') A.planMotion(); });
+$('#a3-plan').onclick = a3(A => { if ($('#a3-task').value !== 'plan') { $('#a3-task').value = 'plan'; A.setTask('plan'); } A.planMotion(); });
 $('#a3-avoid').onchange = a3(A => { A.opts.avoid = $('#a3-avoid').checked; });
 $('#a3-ell').onchange = a3(A => { A.opts.ellipsoid = $('#a3-ell').checked; });
 $('#a3-trail').onchange = a3(A => { A.opts.trail = $('#a3-trail').checked; A.trailK = 0; });
@@ -1390,6 +1391,7 @@ function arm3dTele() {
     cell('Clearance', s.clr != null && isFinite(s.clr) ? (s.clr * 100).toFixed(1) : '—', 'cm', s.clr != null && s.clr < 0.01 ? 'bad' : 'good'),
     cell('IK step', s.ms != null ? s.ms.toFixed(2) : '—', 'ms'),
     ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
+    ...($('#a3-task').value === 'plan' && s.plan ? (s.plan.msg && !s.plan.nodes ? [cell('Planner', s.plan.msg, '', 'bad')] : [cell('Tree nodes', s.plan.nodes.toLocaleString()), cell('Plan time', s.plan.ms.toFixed(0), 'ms'), cell('Joint path', s.plan.ok ? `${s.plan.raw.toFixed(1)} → ${s.plan.len.toFixed(1)}` : 'failed', s.plan.ok ? ' rad' : '', s.plan.ok ? 'good' : 'bad'), cell('Straight move', s.plan.straightBlocked ? 'collides' : 'clear', '', s.plan.straightBlocked ? 'bad' : '')]) : []),
   ].join('');
   const cv = $('#a3-joints'), c = cv.getContext('2d'), W = cv.width, H = cv.height, n = s.q.length, bw = (W - 20) / n, mid = H / 2, rainbow = document.documentElement.dataset.theme === 'rainbow';
   c.clearRect(0, 0, W, H); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(10, mid); c.lineTo(W - 10, mid); c.stroke();
