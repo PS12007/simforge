@@ -101,7 +101,7 @@ export class Localizer {
     // effective sample size
     let ess = 0; for (let i = 0; i < N; i++) ess += this.pw[i] * this.pw[i]; ess = 1 / ess;
     this.ess = ess;
-    if (ess < N * 0.6 || N !== this.target) this.resample();
+    if (this.opts.kld) this.resampleKLD(); else if (ess < N * 0.6 || N !== this.target) this.resample();
     this.estimate(); this.updates++;
   }
   resample() {
@@ -116,6 +116,32 @@ export class Localizer {
     this.px = nx; this.py = ny; this.pt = nt; this.N = N; if (this.pw.length !== N) this.pw = new Float64Array(N);
     this.scatter(N - nInj, N); this.injected = nInj;
     for (let k = 0; k < N; k++) this.pw[k] = 1 / N;
+  }
+  // KLD-sampling (Fox 2001): draw particles one by one until there are enough to keep the KL divergence
+  // between the sample set and the true posterior under ε with probability 1 − δ, given how many histogram
+  // bins (0.5 m × 0.5 m × 10°) the samples occupy. Lost → many bins → thousands; localized → a few → hundreds.
+  resampleKLD() {
+    const M = this.N, cdf = new Float64Array(M); let acc = 0;
+    for (let i = 0; i < M; i++) { acc += this.pw[i]; cdf[i] = acc; }
+    const eps = 0.02, z = 2.326, MIN = this.opts.kldMin ?? 1000, MAX = this.opts.kldMax ?? 8000, bins = new Set();
+    const injP = this.opts.inject ? Math.max(0, 1 - this.wFast / Math.max(1e-12, this.wSlow)) : 0;
+    const bound = k => { if (k < 2) return MIN; const a = 2 / (9 * (k - 1)); return Math.ceil((k - 1) / (2 * eps) * (1 - a + Math.sqrt(a) * z) ** 3); };
+    const nx = [], ny = [], nt = []; let need = MIN, inj = 0;
+    while (nx.length < need && nx.length < MAX) {
+      let x, y, t, isInj = false;
+      if (this.r() < Math.min(0.3, injP)) { const c = this.free[Math.floor(this.r() * this.free.length)]; x = c % this.W + this.r(); y = ((c / this.W) | 0) + this.r(); t = this.r() * Math.PI * 2; inj++; isInj = true; }
+      else {
+        const u = this.r() * acc; let lo = 0, hi = M - 1; while (lo < hi) { const m = (lo + hi) >> 1; if (cdf[m] < u) lo = m + 1; else hi = m; }
+        x = this.px[lo]; y = this.py[lo]; t = this.pt[lo];
+      }
+      nx.push(x); ny.push(y); nt.push(t);
+      if (isInj && !this.opts.kldCountInj) continue; // random restarts don't make the belief wider
+      const th = ((t % 6.2832) + 6.2832) % 6.2832, key = (Math.floor(x / 2) * 4096 + Math.floor(y / 2)) * 36 + Math.floor(th / 0.17453);
+      if (!bins.has(key)) { bins.add(key); need = Math.max(MIN, bound(bins.size)); }
+    }
+    const N = nx.length;
+    this.px = Float32Array.from(nx); this.py = Float32Array.from(ny); this.pt = Float32Array.from(nt); this.pw = new Float64Array(N).fill(1 / N);
+    this.N = this.target = N; this.injected = inj; this.kBins = bins.size;
   }
   estimate() {
     // weighted mean around the best particle's neighbourhood (largest mode)
@@ -153,6 +179,6 @@ export class Localizer {
     this.lidar.scan(this.map, this.pose, this.r);
     // filter updates every ~0.15 s or after enough motion (like amcl's update_min_d/a)
     this.sinceUpd = (this.sinceUpd || 0) + dt;
-    if (this.sinceUpd > 0.1 && (this.odoAcc.d > 0.4 || Math.abs(this.odoAcc.a) > 0.2)) { this.sinceUpd = 0; this.update(); this.history.push([this.t, this.err, this.spread]); if (this.history.length > 600) this.history.shift(); }
+    if (this.sinceUpd > 0.1 && (this.odoAcc.d > 0.4 || Math.abs(this.odoAcc.a) > 0.2)) { this.sinceUpd = 0; this.update(); this.history.push([this.t, this.err, this.spread, this.N]); if (this.history.length > 600) this.history.shift(); }
   }
 }

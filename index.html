@@ -294,10 +294,11 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       </div>
       <div class="row gap wrap">
         <label class="check"><input type="checkbox" id="loc-inject" checked> Random-particle injection</label>
+        <label class="check" title="KLD-sampling (Fox 2001): the particle count adapts to how spread out the belief is"><input type="checkbox" id="loc-kld"> Adaptive count (KLD)</label>
         <label class="check"><input type="checkbox" id="loc-scan" checked> Scan at estimate</label>
       </div>
       <div class="telemetry" id="loc-tele"></div>
-      <div class="scope-wrap"><canvas id="loc-chart" width="600" height="180"></canvas><div class="scope-cap">position error (m) ━ · particle spread ┄ · time →</div></div>
+      <div class="scope-wrap"><canvas id="loc-chart" width="600" height="180"></canvas><div class="scope-cap">position error (m) ━ · particle spread ┄ · <span style="color:#d946ef">particle count (KLD) ━</span> · time →</div></div>
       <p class="note">Try the Warehouse or Needle Gap: symmetric layouts can make the cloud lock onto a mirror-image pose until a distinctive feature comes into view. Injection lets it recover from a kidnap.</p>
     </section>
 

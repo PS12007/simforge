@@ -955,7 +955,7 @@ $$('[data-export]').forEach(b => b.onclick = () => {
 S.loc = null; S.locRunning = false;
 function resetLoc() { S.locRunning = false; S.loc = null; if ($('#loc-go')) { setBtn('#loc-go', 'Start', false); updateLocTele(); drawLocChart(); } }
 function startLoc() {
-  if (!S.loc) S.loc = new Localizer(S.world, { n: +$('#loc-n').value, inject: $('#loc-inject').checked, seed: S.seed });
+  if (!S.loc) S.loc = new Localizer(S.world, { n: +$('#loc-n').value, inject: $('#loc-inject').checked, kld: $('#loc-kld').checked, seed: S.seed });
   S.locRunning = !S.locRunning; setBtn('#loc-go', S.locRunning ? 'Pause' : 'Resume', S.locRunning);
 }
 $('#loc-go').onclick = startLoc; $('#loc-reset').onclick = resetLoc;
@@ -963,6 +963,7 @@ $('#loc-kidnap').onclick = () => { if (!S.loc) startLoc(); (S.loc.kidnaps = S.lo
 $('#loc-n').oninput = () => { $('#loc-n-v').textContent = $('#loc-n').value; };
 $('#loc-n').onchange = () => { const run = S.locRunning; resetLoc(); if (run) startLoc(); };
 $('#loc-inject').onchange = () => { if (S.loc) S.loc.opts.inject = $('#loc-inject').checked; };
+$('#loc-kld').onchange = () => { const on = $('#loc-kld').checked; if (S.loc) S.loc.opts.kld = on; $('#loc-n').disabled = on; $('#loc-n-v').textContent = on ? 'auto (KLD)' : $('#loc-n').value; if (on) toast('KLD-sampling: after each update the filter draws particles until the count bounds its error for the number of occupied pose bins. Watch it shrink as the robot localizes and jump after a kidnapping'); };
 function updateLocTele() {
   const L = S.loc, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   $('#loc-tele').innerHTML = [
@@ -972,11 +973,12 @@ function updateLocTele() {
     cell('Spread', L ? (L.spread * CELL_M).toFixed(2) : '—', 'm'),
     cell('Eff. sample', L && L.ess ? Math.round(L.ess) : '—', L ? ` / ${L.N}` : ''),
     cell('Injected', L ? L.injected : '—'),
+    ...(L && L.opts.kld ? [cell('Particles', L.N.toLocaleString(), '', 'good'), cell('Pose bins', L.kBins != null ? L.kBins.toLocaleString() : '—')] : []),
   ].join('');
 }
 function drawLocChart() {
   const cv = $('#loc-chart'); if (!cv) return; const c = cv.getContext('2d'), W = cv.width, H = cv.height;
-  c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, H);
+  c.fillStyle = '#ffffff'; c.fillRect(0, 0, W, H);
   c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 16px "Martian Mono", monospace'; c.fillStyle = '#8a8f96';
   const ymax = 6; // metres (log-ish clamp)
   for (const m of [0.5, 1, 2, 4]) { const y = H - 8 - Math.log1p(m) / Math.log1p(ymax) * (H - 20); c.beginPath(); c.moveTo(40, y); c.lineTo(W, y); c.stroke(); c.fillText(m + 'm', 2, y + 5); }
@@ -985,6 +987,11 @@ function drawLocChart() {
   const X = t => 40 + (t - t0) / (t1 - t0) * (W - 44), Y = v => H - 8 - Math.min(1, Math.log1p(v * CELL_M) / Math.log1p(ymax)) * (H - 20);
   c.setLineDash([4, 4]); c.strokeStyle = '#1f4e8c'; c.lineWidth = 2; c.beginPath(); h.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[2])) : c.moveTo(X(p[0]), Y(p[2]))); c.stroke(); c.setLineDash([]);
   c.strokeStyle = ACC; c.lineWidth = 3; c.beginPath(); h.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke();
+  if (L.opts.kld) { // particle count on its own log axis (1 000 … 12 000), right-hand labels
+    const YN = n => H - 8 - Math.max(0, Math.log(n / 1000)) / Math.log(12) * (H - 20) * .9;
+    c.strokeStyle = '#d946ef'; c.lineWidth = 2; c.beginPath(); h.forEach((p, i) => i ? c.lineTo(X(p[0]), YN(p[3])) : c.moveTo(X(p[0]), YN(p[3]))); c.stroke();
+    c.fillStyle = '#d946ef'; c.textAlign = 'right'; c.fillText(h.at(-1)[3].toLocaleString() + ' particles', W - 6, Math.max(18, YN(h.at(-1)[3]) - 6)); c.textAlign = 'left';
+  }
   for (const k of L.kidnaps || []) { if (k < t0) continue; c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.moveTo(X(k), 4); c.lineTo(X(k), H - 4); c.stroke(); c.fillStyle = INK; c.fillText('kidnap', X(k) + 4, 18); }
 }
 
