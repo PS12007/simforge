@@ -236,7 +236,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="mini-h">Lifelong warehouse</div>
       <p class="note">The robots never stop. Each arrival completes a pick job and gets a new station (◇). <b>Token passing</b> replans the arriving robot around every other robot's committed route, so the fleet stays collision-free by construction.</p>
       <div class="row gap wrap">
-        <label class="field inline"><span>Coordination</span><select id="life-mode"><option value="tp">Token passing</option><option value="ind">None (independent)</option></select></label>
+        <label class="field inline"><span>Coordination</span><select id="life-mode"><option value="tp">Token passing</option><option value="pibt">PIBT (priority inheritance)</option><option value="ind">None (independent)</option></select></label>
         <button class="btn" id="life-go">Run lifelong</button>
         <button class="btn" id="life-scale" title="Run both coordination modes for 2–16 robots in a background worker and plot throughput">Scale test</button>
       </div>

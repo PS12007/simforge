@@ -302,6 +302,7 @@ export class Lifelong {
     this.plan(i);
   }
   plan(i) {
+    if (this.mode === 'pibt') { this.path[i] = [this.pos[i].slice()]; this.t0[i] = this.t; this.fail[i] = 0; this.since = this.since || new Array(this.n).fill(0); this.since[i] = 0; return true; }
     const t0 = performance.now(); let res = null;
     if (this.mode === 'tp') {
       res = new Reservations(this.g.w);
@@ -312,8 +313,40 @@ export class Lifelong {
     if (out.path) { this.path[i] = out.path; this.t0[i] = this.t; this.fail[i] = 0; return true; }
     this.path[i] = [this.pos[i].slice()]; this.t0[i] = this.t; this.fail[i]++; this.failed++; return false;
   }
+  // PIBT (Okumura et al. 2019), one tick at a time. Agents go in priority order (longest since their last
+  // delivery first); each tries its neighbours by distance-to-goal. A cell is taken if a decided agent ends
+  // within 1 of it (robots need Chebyshev ≥ 2); undecided agents within 1 of it must move away first, and
+  // inherit the asker's priority (recursion). If they can't, everything they decided is rolled back.
+  pibtStep() {
+    const t0 = performance.now(), n = this.n, W = this.g.w, nxt = new Array(n).fill(null), stack = [], near = (a, b) => Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= 1;
+    this.since = this.since || new Array(n).fill(0);
+    let budget = 20000;
+    const go = (i) => {
+      const [x, y] = this.pos[i], h = this.h(this.goal[i]);
+      const cand = moves(this.g, x, y).map(c => [c, h[c[1] * W + c[0]], this.r()]).filter(c => c[1] >= 0).sort((a, b) => a[1] - b[1] || a[2] - b[2]);
+      for (const [v] of cand) {
+        if (--budget < 0) break;
+        if (nxt.some((q, j) => q && j !== i && near(q, v))) continue;
+        const mark = stack.length; nxt[i] = v; stack.push(i); let ok = true;
+        for (let k = 0; k < n && ok; k++) if (k !== i && !nxt[k] && near(this.pos[k], v)) ok = go(k);
+        if (ok) return true;
+        while (stack.length > mark) nxt[stack.pop()] = null;
+      }
+      return false;
+    };
+    const order = [...Array(n).keys()].sort((a, b) => this.since[b] - this.since[a] || a - b);
+    for (const i of order) if (!nxt[i] && !go(i)) { nxt[i] = this.pos[i].slice(); stack.push(i); }
+    for (let i = 0; i < n; i++) { if (nxt[i][0] === this.pos[i][0] && nxt[i][1] === this.pos[i][1]) this.waitTicks++; this.pos[i] = nxt[i].slice(); this.path[i] = [this.pos[i].slice()]; this.t0[i] = this.t; this.since[i]++; }
+    this.ms += performance.now() - t0; this.replans++;
+  }
   step() {
     this.t++;
+    if (this.mode === 'pibt') {
+      this.pibtStep();
+      for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (Math.max(Math.abs(this.pos[i][0] - this.pos[j][0]), Math.abs(this.pos[i][1] - this.pos[j][1])) <= 1) this.crashes++;
+      for (let i = 0; i < this.n; i++) if (this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.jobs++; this.done[i]++; this.assign(i); }
+      this.log.push(this.jobs); return;
+    }
     for (let i = 0; i < this.n; i++) this.pos[i] = this.at(i, this.t).slice();
     for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (Math.max(Math.abs(this.pos[i][0] - this.pos[j][0]), Math.abs(this.pos[i][1] - this.pos[j][1])) <= 1) this.crashes++;
     for (let i = 0; i < this.n; i++) {

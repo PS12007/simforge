@@ -33,7 +33,7 @@ self.onmessage = (e) => {
   if (m.type === 'lifesweep') {
     // throughput vs fleet size, both coordination modes, streamed point by point
     const g = Grid.fromJSON(m.grid);
-    for (const n of m.ns) for (const mode of ['tp', 'ind']) {
+    for (const n of m.ns) for (const mode of ['tp', 'pibt', 'ind']) {
       const t0 = performance.now(), L = new Lifelong(g, n, m.seed, mode);
       for (let k = 0; k < m.ticks; k++) L.step();
       self.postMessage({ type: 'lifesweep-point', key: m.key, n: L.n, asked: n, mode, rate: L.jobs * 100 / m.ticks, crashes: L.crashes, waits: L.waitTicks, ms: performance.now() - t0 });

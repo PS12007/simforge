@@ -1154,7 +1154,7 @@ function toggleLife() {
   S.life.running = true; $('#life-go').textContent = 'Pause'; $('#life-go').classList.add('running'); $('#life-tele').hidden = false; lifeTele();
 }
 $('#life-go').onclick = toggleLife;
-$('#life-mode').onchange = () => { if (S.life) { stopLife(true); toggleLife(); } };
+$('#life-mode').onchange = () => { if ($('#life-mode').value === 'pibt') toast('PIBT: no paths at all. Every tick each robot steps toward its goal in priority order, and a blocked robot asks the ones in its way to move, lending them its priority'); if (S.life) { stopLife(true); toggleLife(); } };
 function lifeTele() {
   const L = S.life && S.life.sim; if (!L) return;
   const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -1167,12 +1167,12 @@ function lifeTele() {
 let lifeWorker = null;
 $('#life-scale').onclick = () => {
   if (lifeWorker) { lifeWorker.terminate(); lifeWorker = null; $('#life-scale').textContent = 'Scale test'; $('#life-scale-cap').textContent = 'cancelled'; return; }
-  const key = Date.now(), pts = { key, tp: [], ind: [], map: $('#tb-name').textContent }; S.lifeScale = pts;
+  const key = Date.now(), pts = { key, tp: [], pibt: [], ind: [], map: $('#tb-name').textContent }; S.lifeScale = pts;
   $('#life-scale-box').hidden = false; $('#life-scale').textContent = 'Cancel';
   lifeWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
   lifeWorker.onmessage = e => {
     const d = e.data; if (d.key !== key) return;
-    if (d.type === 'lifesweep-point') { pts[d.mode].push(d); $('#life-scale-cap').textContent = `running… ${d.n} robots, ${d.mode === 'tp' ? 'token passing' : 'no coordination'} · ${(d.ms / 1000).toFixed(1)} s`; drawLifeChart(); }
+    if (d.type === 'lifesweep-point') { pts[d.mode].push(d); $('#life-scale-cap').textContent = `running… ${d.n} robots, ${({ tp: 'token passing', pibt: 'PIBT', ind: 'no coordination' })[d.mode]} · ${(d.ms / 1000).toFixed(1)} s`; drawLifeChart(); }
     if (d.type === 'lifesweep-done') {
       lifeWorker.terminate(); lifeWorker = null; $('#life-scale').textContent = 'Scale test';
       const best = pts.tp.reduce((a, b) => b.rate > a.rate ? b : a, pts.tp[0]), crash = pts.ind.reduce((a, b) => a + b.crashes, 0);
@@ -1186,7 +1186,7 @@ function drawLifeChart() {
   const cv = $('#life-chart'), P = S.lifeScale; if (!cv || !cv.clientWidth || !P) return;
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 190, L = 34, B = 24, T = 14, Rr = 12;
   cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
-  const all = [...P.tp, ...P.ind], ymax = Math.max(5, ...all.map(p => p.rate)) * 1.1, X = n => L + (W - L - Rr) * (n - 2) / 14, Y = v => H - B - (H - B - T) * v / ymax;
+  const all = [...P.tp, ...(P.pibt || []), ...P.ind], ymax = Math.max(5, ...all.map(p => p.rate)) * 1.1, X = n => L + (W - L - Rr) * (n - 2) / 14, Y = v => H - B - (H - B - T) * v / ymax;
   c.strokeStyle = 'rgba(27,36,48,.25)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
   c.fillStyle = '#4a5563'; c.font = '10px Martian Mono'; c.textAlign = 'center';
   for (let n = 2; n <= 16; n += 2) c.fillText(n, X(n), H - B + 13);
@@ -1195,9 +1195,9 @@ function drawLifeChart() {
     if (!pts.length) return; c.save(); c.strokeStyle = col; c.lineWidth = 2; c.setLineDash(dash); c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p.n), Y(p.rate)) : c.moveTo(X(p.n), Y(p.rate))); c.stroke(); c.restore();
     for (const p of pts) { c.fillStyle = col; c.beginPath(); c.arc(X(p.n), Y(p.rate), 3, 0, 7); c.fill(); }
   };
-  line(P.ind, '#e11d48', [4, 3]); line(P.tp, COBALT, []);
+  line(P.ind, '#e11d48', [4, 3]); line(P.tp, COBALT, []); line(P.pibt || [], '#14b8a6', []);
   c.fillStyle = '#e11d48'; c.font = '9px Martian Mono'; c.textAlign = 'center'; for (const p of P.ind) if (p.crashes) c.fillText(`✕${p.crashes}`, X(p.n), Y(p.rate) - 7);
-  c.textAlign = 'left'; c.font = '10px Martian Mono'; c.fillStyle = COBALT; c.fillText('— token passing', L + 6, T + 2); c.fillStyle = '#e11d48'; c.fillText('- - none (✕ = crashes)', L + 6, T + 14);
+  c.textAlign = 'left'; c.font = '10px Martian Mono'; c.fillStyle = COBALT; c.fillText('— token passing', L + 6, T + 2); c.fillStyle = '#e11d48'; c.fillText('- - none (✕ = crashes)', L + 6, T + 14); c.fillStyle = '#14b8a6'; c.fillText('— PIBT', L + 6, T + 26);
 }
 function drawLifelong(c) {
   const L = S.life.sim, cp = sheet.cp, f = S.life.running ? Math.min(1, S.life.acc) : 0;
@@ -1221,7 +1221,7 @@ function drawLifelong(c) {
     c.save(); c.fillStyle = col; c.strokeStyle = L.fail[i] ? '#e11d48' : '#1b2430'; c.lineWidth = L.fail[i] ? 2 : 1.2; c.beginPath(); c.arc(X, Y, rr, 0, 7); c.fill(); c.stroke();
     c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px Martian Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(L.done[i], X, Y + .5); c.restore();
   });
-  hud([[`lifelong · ${L.mode === 'tp' ? 'token passing' : 'no coordination'} · tick ${L.t}`], [`${L.jobs} jobs · ${L.rate().toFixed(1)}/100 ticks`, 'acc'], ...(L.crashes ? [[`${L.crashes} crashes`]] : [])]);
+  hud([[`lifelong · ${({ tp: 'token passing', pibt: 'PIBT', ind: 'no coordination' })[L.mode]} · tick ${L.t}`], [`${L.jobs} jobs · ${L.rate().toFixed(1)}/100 ticks`, 'acc'], ...(L.crashes ? [[`${L.crashes} crashes`]] : [])]);
 }
 function drawFleetChart() {
   const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
