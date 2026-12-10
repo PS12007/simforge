@@ -82,7 +82,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
-    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="quad3d" hidden><div class="a3-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="drone3d" hidden><div class="a3-cap">drag to orbit · scroll to zoom · in Hover, drag the pink target</div></div><div id="quad3d" hidden><div class="a3-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -246,7 +246,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
 
     <section data-for="arm" hidden>
       <h2>Arm <em>configuration space</em></h2>
-      <div class="seg arm-view" id="arm-view"><button data-v="2d" class="on">Planar · C-space</button><button data-v="3d">3D arm</button><button data-v="quad">Walker · 12 DOF</button></div>
+      <div class="seg arm-view" id="arm-view"><button data-v="2d" class="on" title="2-link arm in configuration space">Planar</button><button data-v="3d" title="6–20 DOF serial arm">3D arm</button><button data-v="quad" title="12-DOF quadruped">Walker</button><button data-v="drone" title="Quadcopter with cascaded flight control">Drone</button></div>
       <div id="arm2d-ui">
       <p class="lede">A two-joint arm (1.0 m + 0.8 m). Its pose is just two angles, so <b>every pose is one point</b> in the square on the right. The coloured blobs there are all the poses where the arm would hit the matching disc. Planning the arm's motion becomes plain path-finding through that picture.</p>
       <div class="row gap wrap">
@@ -309,6 +309,24 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         </div>
         <div class="telemetry" id="q-tele"></div>
         <div class="scope-wrap"><canvas id="q-joints" width="320" height="110"></canvas><div class="scope-cap">12 joints · hip out / pitch / knee per leg</div></div>
+      </div>
+      <div id="drone-ui" hidden>
+        <p class="lede">A quadcopter with real rigid-body physics: four motors with lag and a thrust ceiling, drag, and gusty wind. Control is <b>cascaded</b>: a PID on position decides which way to push (that sets the tilt, capped at 35°), and a fast attitude loop turns that into four motor thrusts. The pink arrow is the commanded thrust; the plumes are each motor's actual thrust.</p>
+        <div class="row gap wrap"><div class="seg" id="d-task"><button data-t="hover">Hover</button><button data-t="eight" class="on">Figure-eight</button><button data-t="race">Ring race</button></div></div>
+        <label class="field"><span>Speed <b id="d-speed-v">0.70</b></span><input type="range" id="d-speed" min="0.2" max="1.6" step="0.05" value="0.7"></label>
+        <label class="field" title="Natural frequency of the position loop: kp = ω², kd = 1.7ω, ki = ω²/2"><span>Stiffness <b id="d-bw-v">4.5 rad/s</b></span><input type="range" id="d-bw" min="1.5" max="6" step="0.25" value="4.5"></label>
+        <div class="row gap wrap">
+          <label class="check" title="1.5 m/s breeze plus random gusts the controller does not know about"><input type="checkbox" id="d-wind"> Wind gusts</label>
+          <label class="check" title="The I in PID: cancels steady pushes such as a breeze"><input type="checkbox" id="d-int" checked> Integral term</label>
+          <label class="check" title="Add the reference trajectory's acceleration to the command instead of waiting for an error"><input type="checkbox" id="d-ff" checked> Feed-forward</label>
+        </div>
+        <div class="row gap wrap">
+          <label class="check"><input type="checkbox" id="d-trail" checked> Trail</label>
+          <label class="check"><input type="checkbox" id="d-vec" checked> Thrust arrow</label>
+          <button class="btn" id="d-reset">Reset</button>
+        </div>
+        <div class="telemetry" id="d-tele"></div>
+        <div class="scope-wrap"><canvas id="d-motors" width="320" height="110"></canvas><div class="scope-cap">motor thrust · dashed = hover · top = limit</div></div>
       </div>
     </section>
 

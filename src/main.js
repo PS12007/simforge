@@ -1363,8 +1363,9 @@ async function setArmView(v) {
   S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v !== '2d'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  $('#armcv').hidden = v !== '2d'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === 'quad') return setQuad();
+  if (v === 'drone') return setDrone();
   if (v === '3d' && !arm3d) {
     $('#a3-cap').textContent = 'loading three.js…';
     arm3dLoading = arm3dLoading || import('./arm3d.js').then(mod => { arm3d = new mod.Arm3D($('#arm3d')); arm3d.setTask($('#a3-task').value); $('#a3-cap').textContent = 'click a sphere to move it · click the target to grab it back · orbit · scroll to zoom'; });
@@ -1373,6 +1374,35 @@ async function setArmView(v) {
   if (arm3d) arm3d.resize();
 }
 $$('#arm-view button').forEach(b => b.onclick = () => setArmView(b.dataset.v));
+// ── quadcopter ──
+let drone = null, droneLoading = null;
+async function setDrone() {
+  document.querySelector('section[data-for="arm"] h2').innerHTML = 'Drone <em>cascaded flight control</em>';
+  status('Arm · quadrotor rigid body, position PID → attitude PD → motor mixer');
+  if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
+  drone.resize();
+}
+$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); if (drone) drone.setTask(b.dataset.t); });
+$('#d-speed').oninput = () => { $('#d-speed-v').textContent = (+$('#d-speed').value).toFixed(2); if (drone) { drone.opts.speed = +$('#d-speed').value; drone.reset(); } };
+for (const [id, k] of [['#d-wind', 'wind'], ['#d-int', 'integral'], ['#d-ff', 'ff'], ['#d-trail', 'trail'], ['#d-vec', 'vectors']]) $(id).onchange = () => { if (drone) { drone.opts[k] = $(id).checked; drone.errs = []; drone.maxErr = 0; } };
+$('#d-reset').onclick = () => drone && drone.reset();
+$('#d-bw').oninput = () => { $('#d-bw-v').textContent = (+$('#d-bw').value).toFixed(2).replace(/0$/, '') + ' rad/s'; if (drone) { drone.opts.bw = +$('#d-bw').value; drone.errs = []; drone.maxErr = 0; } };
+function droneTele() {
+  const s = drone.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#d-tele').innerHTML = [
+    cell('Tracking error', (s.err * 100).toFixed(1), ' cm', s.err < 0.1 ? 'good' : 'bad'), cell('RMS (10 s)', (s.rms * 100).toFixed(1), ' cm'), cell('Worst', (s.maxErr * 100).toFixed(1), ' cm'),
+    cell('Tilt', (s.tilt * 180 / Math.PI).toFixed(1), '°'), cell('Thrust / weight', s.tw.toFixed(2)), cell('Motors at limit', (s.sat * 100).toFixed(1), '%', s.sat > 0.05 ? 'bad' : ''),
+    cell('Speed', s.speed.toFixed(2), ' m/s'), cell('Wind', s.wind.toFixed(1), ' m/s'),
+    ...(s.task === 'race' ? [cell('Rings', s.hits, ` hit · ${s.misses} missed`, s.misses ? 'bad' : 'good')] : []),
+  ].join('');
+  const cv = $('#d-motors'), c = cv.getContext('2d'), W = cv.width, Hh = cv.height - 16, rainbow = document.documentElement.dataset.theme === 'rainbow';
+  c.clearRect(0, 0, W, cv.height); const bw = (W - 40) / 4, hov = 0.5 * 9.81 / 4 / s.fmax;
+  c.strokeStyle = '#dbe5f0'; c.strokeRect(10.5, 4.5, W - 21, Hh - 4);
+  s.f.forEach((f, i) => { const x = 20 + i * bw, hgt = (Hh - 8) * Math.min(1, f / s.fmax);
+    c.fillStyle = rainbow ? `hsl(${[190, 262, 318, 150][i]} 80% 55%)` : (i < 2 ? '#38bdf8' : '#ec4899'); c.beginPath(); c.roundRect(x + bw * 0.15, Hh - hgt, bw * 0.7, Math.max(1, hgt), 3); c.fill(); });
+  c.setLineDash([4, 3]); c.strokeStyle = '#64748b'; c.beginPath(); const yh = Hh - (Hh - 8) * hov; c.moveTo(12, yh); c.lineTo(W - 12, yh); c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#7b8aa0'; c.font = '500 11px "Martian Mono", monospace'; c.textAlign = 'center'; ['front', 'back', 'left', 'right'].forEach((n, i) => c.fillText(n, 20 + (i + 0.5) * bw, cv.height - 3));
+}
 // ── 12-DOF quadruped ──
 let quad = null, quadLoading = null;
 async function setQuad() {
@@ -1503,7 +1533,7 @@ function frame(now) {
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
-    if (S.mode === 'arm') { if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
+    if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
@@ -1658,7 +1688,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
@@ -1667,6 +1697,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
   { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
   { group: 'Actions', icon: '⤓', label: 'Save figure: map + results as PNG', keys: 'export image png report download', run: () => { setMode('plan'); saveFigure(); } },
+  { group: 'Actions', icon: '⟁', label: 'Drone: quadcopter physics with cascaded PID, wind gusts and a ring race', keys: 'quadcopter drone uav fly pid flight 3d', run: () => { setMode('arm'); setArmView('drone'); } },
   { group: 'Actions', icon: '⟁', label: 'Walker: 12-DOF quadruped with walk, trot, pace and bound gaits', keys: 'quadruped legs dog gait walking robot 3d', run: () => { setMode('arm'); setArmView('quad'); } },
   { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
   { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
