@@ -252,6 +252,53 @@ function stepSBS() {
 }
 $('#sbs-open').onclick = openSBS;
 $('#sbs-again').onclick = () => { if (SBS) { SBS.c = 0; SBS.rank = 0; SBS.cards.forEach(k => { k.done = false; k.el.classList.remove('fin'); k.el.querySelector('.sbs-st').textContent = 'searching…'; }); } };
+// ── the potential field's landscape on the known map: U = distance to goal + Khatib repulsion
+// k·(1/d − 1/D0)² inside D0 of a wall. Cells lower than all 8 neighbours (away from the goal) are local minima.
+function potentialField() {
+  const w = S.world, g = w.grid, W = g.w, H = g.h, key = S.mapRev + '|' + w.goal;
+  if (S.pot && S.pot.key === key) return S.pot;
+  const d = new Float32Array(W * H).fill(1e9);
+  for (let i = 0; i < W * H; i++) if (g.c[i] === 1) d[i] = 0;
+  const R2 = Math.SQRT2, pass = (y0, y1, dy, x0, x1, dx, nb) => {
+    for (let y = y0; y !== y1; y += dy) for (let x = x0; x !== x1; x += dx) {
+      const i = y * W + x; let v = d[i];
+      for (const [ox, oy, c] of nb) { const X = x + ox, Y = y + oy; if (X >= 0 && Y >= 0 && X < W && Y < H) v = Math.min(v, d[Y * W + X] + c); }
+      d[i] = v;
+    }
+  };
+  pass(0, H, 1, 0, W, 1, [[-1, 0, 1], [0, -1, 1], [-1, -1, R2], [1, -1, R2]]);
+  pass(H - 1, -1, -1, W - 1, -1, -1, [[1, 0, 1], [0, 1, 1], [1, 1, R2], [-1, 1, R2]]);
+  const D0 = 3.2, k = 9, U = new Float32Array(W * H), [gx, gy] = w.goal;
+  let lo = Infinity, hi = -Infinity;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x; if (g.c[i] === 1) { U[i] = NaN; continue; }
+    const r = Math.max(0.5, d[i]), rep = r < D0 ? k * (1 / r - 1 / D0) ** 2 : 0;
+    U[i] = Math.hypot(x - gx, y - gy) + rep; lo = Math.min(lo, U[i]); hi = Math.max(hi, U[i]);
+  }
+  const minima = [];
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    const i = y * W + x; if (Number.isNaN(U[i]) || Math.hypot(x - gx, y - gy) < 2) continue;
+    let low = true;
+    for (let oy = -1; oy <= 1 && low; oy++) for (let ox = -1; ox <= 1; ox++) { if (!ox && !oy) continue; const v = U[i + oy * W + ox]; if (!Number.isNaN(v) && v < U[i]) { low = false; break; } }
+    if (low) minima.push([x, y]);
+  }
+  return (S.pot = { key, U, lo, hi, minima });
+}
+function drawPotential(c) {
+  const P = potentialField(), g = S.world.grid, cp = sheet.cp, span = Math.max(1e-6, Math.min(P.hi, P.lo + Math.hypot(g.w, g.h)) - P.lo);
+  c.save();
+  for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) {
+    const u = P.U[y * g.w + x]; if (Number.isNaN(u)) continue;
+    const f = Math.min(1, (u - P.lo) / span), band = Math.floor(u / 2.5) % 2; // contour bands every 2.5 units
+    c.fillStyle = `rgba(${Math.round(14 + f * 125)},${Math.round(165 - f * 73)},${Math.round(233 + f * 13)},${0.03 + f * 0.16 + band * 0.07})`;
+    c.fillRect(sheet.X(x), sheet.Y(y), cp, cp);
+  }
+  c.strokeStyle = '#d946ef'; c.fillStyle = 'rgba(217,70,239,0.25)'; c.lineWidth = 2;
+  for (const [x, y] of P.minima) { c.beginPath(); c.arc(sheet.X(x + .5), sheet.Y(y + .5), cp * 0.75, 0, 7); c.fill(); c.stroke(); }
+  c.restore();
+  if (P.minima.length) { const [x, y] = P.minima[0]; sheet.leader(sheet.X(x + .5), sheet.Y(y + .5), `${P.minima.length} local minim${P.minima.length > 1 ? 'a' : 'um'}`); }
+}
+$('#drive-pot').onchange = () => { if ($('#drive-pot').checked && $('#drive-planner').value !== 'apf') toast('The shading is what the Potential field planner descends: darker = higher. Pink rings are local minima where it can get stuck'); sheet.dirty = true; };
 function stepAnim() {
   const a = S.anim; if (!a || a.done) return;
   const r = a.res.r, sp = +$('#anim-speed').value, rate = Math.pow(1.9, sp) * 1.2;
@@ -1338,6 +1385,7 @@ function draw() {
     for (const r of S.race) { sheet.robot(r.m.pose, { color: r.p.color }); if (r.m.done && !r.m.failed) sheet.leader(sheet.X(r.m.pose.x), sheet.Y(r.m.pose.y), `${r.p.name} ${r.m.t.toFixed(1)}s`, r.p.color); }
     hud([[`race · ${S.race.length} robots`], [`t ${Math.max(...S.race.map(r => r.m.t)).toFixed(1)} s`, 'acc']]);
   } else if (S.mode === 'drive') {
+    if ($('#drive-pot').checked) drawPotential(c);
     const m = S.mission, sn = m && S.scrub != null && m.snaps ? m.snaps[S.scrub] : null;
     if (sn) {
       if ($('#drive-movers').checked) sheet.movers(m.movers.map((q, i) => ({ ...q, x: sn.mv[i][0], y: sn.mv[i][1] })));
