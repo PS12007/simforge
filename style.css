@@ -730,6 +730,6 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 [data-theme="rainbow"] .sbs-card.fin { border: 1.5px solid transparent; background: linear-gradient(#fff, #fff) padding-box, var(--iri) border-box; animation: led-turn 7s linear infinite; }
 
 /* results: a thin bar under each number, scaled to the column's worst planner */
-.results td.bar { background: linear-gradient(90deg, rgba(14, 165, 233, .45) calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0) no-repeat 5px calc(100% - 3px) / calc(100% - 10px) 2px; }
-.results td.bar.best { background-image: linear-gradient(90deg, #0284c7 calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0); }
-[data-theme="rainbow"] .results td.bar { background-image: linear-gradient(90deg, #38bdf8, #a78bfa calc(var(--f) * 50%), #f472b6 calc(var(--f) * 100%), rgba(167, 139, 250, .1) 0); }
+.results td.vbar { background: linear-gradient(90deg, rgba(14, 165, 233, .45) calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0) no-repeat 5px calc(100% - 3px) / calc(100% - 10px) 2px; }
+.results td.vbar.best { background-image: linear-gradient(90deg, #0284c7 calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0); }
+[data-theme="rainbow"] .results td.vbar { background-image: linear-gradient(90deg, #38bdf8, #a78bfa calc(var(--f) * 50%), #f472b6 calc(var(--f) * 100%), rgba(167, 139, 250, .1) 0); }

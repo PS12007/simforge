@@ -364,7 +364,7 @@ function renderResults() {
   // a thin bar under each number, relative to the worst planner in that column
   const rows = [...tb.querySelectorAll('tr')], mx = f => Math.max(1e-9, ...ok.filter(x => x.p.id !== 'hand').map(f));
   const mM = Math.max(1e-9, ...ok.map(M)), mE = mx(x => x.r.expanded), mT = mx(x => x.r.ms);
-  const bar = (td, f) => { if (!td) return; td.classList.add('bar'); td.style.setProperty('--f', Math.max(0.02, Math.min(1, f)).toFixed(3)); };
+  const bar = (td, f) => { if (!td) return; td.classList.add('vbar'); td.style.setProperty('--f', Math.max(0.02, Math.min(1, f)).toFixed(3)); };
   S.results.forEach((x, i) => { if (!x.r.ok || !rows[i]) return; const td = rows[i].children; bar(td[2], M(x) / mM); if (x.p.id !== 'hand') { bar(td[3], x.r.expanded / mE); bar(td[4], x.r.ms / mT); } });
 }
 // one PNG for a report: the sheet with every route, and the results table typeset beside it
