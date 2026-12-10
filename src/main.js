@@ -1475,8 +1475,11 @@ function quadTele() {
 }
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
-$('#a3-task').onchange = a3(A => { A.setTask($('#a3-task').value); if ($('#a3-task').value === 'plan') A.planMotion(); });
-$('#a3-plan').onclick = a3(A => { if ($('#a3-task').value !== 'plan') { $('#a3-task').value = 'plan'; A.setTask('plan'); } A.planMotion(); });
+$('#a3-task').onchange = a3(A => { A.setTask($('#a3-task').value); a3cap(); if ($('#a3-task').value === 'plan') A.planMotion('random'); });
+const toPlan = A => { if ($('#a3-task').value !== 'plan') { $('#a3-task').value = 'plan'; A.setTask('plan'); a3cap(); } };
+const a3cap = () => { $('#a3-cap').textContent = $('#a3-task').value === 'plan' ? 'drag the pink goal (replans on release) · click the blue marker to move the start · click a sphere to move it' : 'click a sphere to move it · click the target to grab it back · orbit · scroll to zoom'; };
+$('#a3-plan').onclick = a3(A => { toPlan(A); A.planMotion('target'); });
+$('#a3-rand').onclick = a3(A => { toPlan(A); A.planMotion('random'); });
 $('#a3-avoid').onchange = a3(A => { A.opts.avoid = $('#a3-avoid').checked; });
 $('#a3-down').onchange = a3(A => { A.opts.down = $('#a3-down').checked; if (A.opts.down) toast(`Orientation adds 3 rows to the Jacobian: ${A.n} joints − 6 = ${Math.max(0, A.n - 6)} spare. The bubble is where hand-down is reachable: the last ${A.reach.hang.toFixed(2)} m hangs straight down, leaving ${A.reach.arm.toFixed(2)} m of reach`); });
 $('#a3-ell').onchange = a3(A => { A.opts.ellipsoid = $('#a3-ell').checked; });

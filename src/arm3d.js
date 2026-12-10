@@ -99,13 +99,15 @@ export class Arm3D {
     this.reachMesh.visible = false; S.add(this.reachMesh);
     this.obsGroup = new THREE.Group(); S.add(this.obsGroup); this.armGroup = new THREE.Group(); S.add(this.armGroup);
     this.cloud = null; this.t = 0; this.seed = 3;
+    this.startMarker = new THREE.Mesh(new THREE.OctahedronGeometry(0.04), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0ea5e9, emissiveIntensity: 0.8 })); this.startMarker.visible = false; S.add(this.startMarker);
+    this.tc.addEventListener('dragging-changed', e => { if (!e.value && this.opts.task === 'plan' && this.tc.object === this.target) this.planMotion('target'); });
     const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let down = null;
     R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
     R.domElement.addEventListener('pointerup', e => {
       if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || this.tc.dragging) return;
       const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
-      const hit = ray.intersectObjects([this.target, ...this.obsGroup.children.filter(o => o.userData.k != null)])[0];
-      this.grab(hit && hit.object.userData.k != null ? hit.object : this.target);
+      const hit = ray.intersectObjects([this.target, ...(this.startMarker.visible ? [this.startMarker] : []), ...this.obsGroup.children.filter(o => o.userData.k != null)])[0];
+      this.grab(hit && (hit.object.userData.k != null || hit.object === this.startMarker) ? hit.object : this.target);
     });
     this.tc.addEventListener('objectChange', () => { const o = this.tc.object; if (o && o.userData.k != null) { const ob = this.obs[o.userData.k]; ob.c = [o.position.x, Math.max(ob.r, o.position.y), o.position.z]; o.position.y = ob.c[1]; o.userData.halo.position.copy(o.position); this.moved = true; } });
     this.newObstacles(); this.setRobot('snake12');
@@ -177,8 +179,8 @@ export class Arm3D {
     this.cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.012, vertexColors: true, transparent: true, opacity: 0.55, depthWrite: false })); this.scene.add(this.cloud);
   }
   // one IK iteration towards the target; returns the hand error
-  ik() {
-    const t0 = performance.now(), n = this.n, tgt = this.target.position, P = this.P, e = [tgt.x - P[n][0], tgt.y - P[n][1], tgt.z - P[n][2]];
+  ik(tgt = this.target.position) {
+    const t0 = performance.now(), n = this.n, P = this.P, e = [tgt.x - P[n][0], tgt.y - P[n][1], tgt.z - P[n][2]];
     const en = norm(e), step = Math.min(1, 0.06 / Math.max(en, 1e-9)); for (let k = 0; k < 3; k++) e[k] *= step; // cap the Cartesian step
     const J = this.jac(), lam = 0.06;
     // optional orientation task: the last link should point straight down. Its direction changes as ω × d,
@@ -304,9 +306,22 @@ export class Arm3D {
   }
   pathLen(p) { let L = 0; for (let i = 1; i < p.length; i++) L += this.qdist(p[i - 1], p[i]); return L; }
   // pick a reachable, collision-free goal whose straight joint-space move from here collides, then plan
-  planMotion() {
-    const qs = Array.from(this.q); if (this.collides(qs)) { this.planStats = { msg: 'start pose collides: reset or move the target' }; return; }
+  planMotion(mode = 'target') {
+    let qs = Array.from(this.q), pre = null;
+    if (this.collides(qs)) { // the start grazes an obstacle: nudge out to the nearest clear pose first (growing random search)
+      for (let k = 0; k < 400 && !pre; k++) { const sig = 0.03 + k * 0.002, q2 = qs.map(x => Math.max(-LIM, Math.min(LIM, x + (this.rnd() - .5) * 2 * sig))); if (!this.collides(q2)) pre = q2; }
+      if (!pre) { this.planStats = { msg: 'start pose is stuck in an obstacle: move the start marker' }; return; }
+      const from = qs; qs = pre; pre = from;
+    }
     let goal = null, tries = 0;
+    if (mode === 'target') {
+      // goal = the pink target: try IK from the current pose and from perturbed seeds, keep the best collision-free fit
+      const tgt = [this.target.position.x, this.target.position.y, this.target.position.z];
+      let best = null;
+      for (let k = 0; k < 40; k++) { const g = this.solveIK(tgt, k < 12 ? qs.map(x => x + (k ? (this.rnd() - .5) * 1.2 : 0)) : qs.map(() => (this.rnd() * 2 - 1) * LIM * 0.9)); if (g.err < 0.01 && !this.collides(g.q) && (!best || this.qdist(qs, g.q) < this.qdist(qs, best.q))) best = g; }
+      if (!best) { this.planStats = { msg: this.obs.some(o => norm(sub(tgt, o.c)) < o.r + 0.02) ? 'target is inside an obstacle' : 'target unreachable without a collision' }; this.drawTrees([], null); return; }
+      goal = { tgt, q: best.q, straightBlocked: !this.edgeFree(qs, best.q) }; tries = 40;
+    }
     for (; tries < 40 && !goal; tries++) {
       const th = this.rnd() * 6.283, r = 0.35 + this.rnd() * 0.55, tgt = [Math.cos(th) * r, 0.2 + this.rnd() * 0.9, Math.sin(th) * r];
       if (!this.obs.every(o => norm(sub(tgt, o.c)) > o.r + 0.1)) continue;
@@ -318,8 +333,20 @@ export class Arm3D {
     this.target.position.set(...goal.tgt);
     const r = this.rrtConnect(qs, goal.q);
     this.planStats = { nodes: r.nodes, ms: r.ms, ok: !!r.path, len: r.len, raw: r.raw, straightBlocked: goal.straightBlocked, msg: r.path ? '' : 'RRT-Connect gave up (node budget)' };
-    this.drawTrees(r.trees, r.path);
+    if (pre && r.path) { r.path.unshift(pre); this.planStats.nudged = true; }
+    this.drawTrees(r.trees, r.path); this.drawGhost(goal.q);
+    this.startMarker.position.set(...this.P[this.n]); this.holdStart = false;
     this.exec = r.path ? { path: r.path, k: 0, f: 0 } : null; this.trailArr = []; this.trailK = 1;
+  }
+  drawGhost(q) {
+    if (this.ghost) { this.scene.remove(this.ghost); this.ghost.traverse(o => o.geometry?.dispose()); }
+    const P = this.fk(q), g = this.ghost = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xec4899, transparent: true, opacity: 0.18, depthWrite: false }), up = new THREE.Vector3(0, 1, 0);
+    for (let i = 0; i < this.n; i++) {
+      const a = new THREE.Vector3(...P[i]), b = new THREE.Vector3(...P[i + 1]), d = b.clone().sub(a), L = d.length(); if (L < 1e-4) continue;
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(this.def.r * 0.8, this.def.r * 0.8, L, 14), mat); m.position.copy(a).addScaledVector(d, 0.5); m.quaternion.setFromUnitVectors(up, d.normalize()); g.add(m);
+      const j = new THREE.Mesh(new THREE.SphereGeometry(this.def.r * 1.0, 14, 10), mat); j.position.copy(b); g.add(j);
+    }
+    this.scene.add(g); this.fk();
   }
   drawTrees(T, path) {
     if (this.treeObj) { this.scene.remove(this.treeObj); this.treeObj.traverse(o => o.geometry?.dispose()); }
@@ -340,11 +367,14 @@ export class Arm3D {
   }
   grab(obj) {
     this.tc.attach(obj); const h = this.tc.getHelper ? this.tc.getHelper() : this.tc;
-    const on = obj !== this.target || this.opts.task === 'follow'; h.visible = on; this.tc.enabled = on;
+    const on = obj !== this.target || this.opts.task === 'follow' || this.opts.task === 'plan'; h.visible = on; this.tc.enabled = on;
+    if (obj === this.startMarker) { this.exec = null; this.holdStart = true; }
     this.obsGroup.children.forEach(o => { if (o.userData.k != null) o.material.emissiveIntensity = o === obj ? 0.5 : 0; });
   }
   setTask(t) {
-    if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach(); }
+    if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach();
+    this.startMarker.visible = t === 'plan'; if (this.ghost) this.ghost.visible = t === 'plan';
+    if (t === 'plan') { this.startMarker.position.set(...this.P[this.n]); this.holdStart = false; this.grab(this.target); } }
   nextReach() { for (let g = 0; g < 80; g++) { const th = this.rnd() * 6.283, r = 0.3 + this.rnd() * 0.6, p = [Math.cos(th) * r, 0.15 + this.rnd() * 1.0, Math.sin(th) * r]; if (this.obs.every(o => norm(sub(p, o.c)) > o.r + 0.08) && norm(p) < this.def.len.reduce((a, b) => a + b) * 0.85) { this.target.position.set(...p); this.reachT = 0; return; } } }
   tick(dt) {
     this.t += dt;
@@ -360,6 +390,8 @@ export class Arm3D {
         let mc = Infinity; for (let l = 0; l < this.n; l++) for (const o of this.obs) { const a2 = this.P[l], b2 = this.P[l + 1], m = [(a2[0] + b2[0]) / 2, (a2[1] + b2[1]) / 2, (a2[2] + b2[2]) / 2]; mc = Math.min(mc, norm(sub(m, o.c)) - o.r - this.def.r); } this.minClr = mc;
         const J = this.jac(); this.JJt = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => { let s = 0; for (let i = 0; i < this.n; i++) s += J[r][i] * J[c][i]; return s; }));
       }
+      else if (this.holdStart) { for (let k = 0; k < 4; k++) this.ik(this.startMarker.position); }
+      else if (E && this.tc.object !== this.startMarker) this.startMarker.position.set(...this.P[this.n]);
       this.sync(); return;
     }
     for (let k = 0; k < 4; k++) this.ik();
@@ -367,5 +399,5 @@ export class Arm3D {
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { return { holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }

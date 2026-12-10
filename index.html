@@ -280,7 +280,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
           <label class="check"><input type="checkbox" id="a3-trail" checked> Hand trail</label>
           <label class="check"><input type="checkbox" id="a3-cloud"> Reachable workspace</label>
         </div>
-        <div class="row gap wrap"><button class="btn primary" id="a3-plan" title="Plan a collision-free joint-space motion to a new goal">Plan a motion</button><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
+        <div class="row gap wrap"><button class="btn primary" id="a3-plan" title="Plan from the current pose (blue marker) to the pink target">Plan to target</button><button class="btn" id="a3-rand" title="Pick a random reachable goal that the straight move cannot reach">Random goal</button><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
         <div class="telemetry" id="a3-tele"></div>
         <div class="scope-wrap"><canvas id="a3-joints" width="600" height="110"></canvas><div class="scope-cap">joint angles · bar = q / limit (±149°)</div></div>
       </div>
