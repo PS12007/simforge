@@ -1357,6 +1357,48 @@ function armTele(lab = armLab) {
   const best = Math.min(...rows.map(([, r]) => r.len));
   $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Clearance</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td class="${r.clr != null && r.clr === Math.max(...rows.map(([, q]) => q.clr ?? -1)) ? 'best' : ''}">${r.clr != null ? r.clr.toFixed(0) + '°' : '—'}</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
+// ── 3D arm (lazy-loaded three.js scene) ──
+S.armView = '2d'; let arm3d = null, arm3dLoading = null;
+async function setArmView(v) {
+  S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
+  status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
+  $('#armcv').hidden = v === '3d'; $('#arm3d').hidden = v !== '3d'; $('#arm2d-ui').hidden = v === '3d'; $('#arm3d-ui').hidden = v !== '3d';
+  if (v === '3d' && !arm3d) {
+    $('#a3-cap').textContent = 'loading three.js…';
+    arm3dLoading = arm3dLoading || import('./arm3d.js').then(mod => { arm3d = new mod.Arm3D($('#arm3d')); arm3d.setTask($('#a3-task').value); $('#a3-cap').textContent = 'drag the pink target · orbit with the mouse · scroll to zoom'; });
+    await arm3dLoading;
+  }
+  if (arm3d) arm3d.resize();
+}
+$$('#arm-view button').forEach(b => b.onclick = () => setArmView(b.dataset.v));
+const a3 = f => () => arm3d && f(arm3d);
+$('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
+$('#a3-task').onchange = a3(A => A.setTask($('#a3-task').value));
+$('#a3-avoid').onchange = a3(A => { A.opts.avoid = $('#a3-avoid').checked; });
+$('#a3-ell').onchange = a3(A => { A.opts.ellipsoid = $('#a3-ell').checked; });
+$('#a3-trail').onchange = a3(A => { A.opts.trail = $('#a3-trail').checked; A.trailK = 0; });
+$('#a3-cloud').onchange = a3(A => { A.opts.cloud = $('#a3-cloud').checked; if (A.cloud) { A.scene.remove(A.cloud); A.cloud = null; } if (A.opts.cloud) A.buildCloud(); });
+$('#a3-obs').onclick = a3(A => A.newObstacles());
+$('#a3-reset').onclick = a3(A => { A.setRobot(A.robot); A.setTask($('#a3-task').value); });
+function arm3dTele() {
+  const s = arm3d.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#a3-tele').innerHTML = [
+    cell('Joints', s.n, ' DOF'), cell('Redundant', s.n - 3, ' spare'),
+    cell('Hand error', s.err != null ? (s.err * 1000).toFixed(1) : '—', 'mm', s.err != null && s.err < 0.005 ? 'good' : ''),
+    cell('Manipulability', s.manip != null ? s.manip.toFixed(3) : '—', '', s.manip != null && s.manip < 0.005 ? 'bad' : ''),
+    cell('Clearance', s.clr != null && isFinite(s.clr) ? (s.clr * 100).toFixed(1) : '—', 'cm', s.clr != null && s.clr < 0.01 ? 'bad' : 'good'),
+    cell('IK step', s.ms != null ? s.ms.toFixed(2) : '—', 'ms'),
+    ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
+  ].join('');
+  const cv = $('#a3-joints'), c = cv.getContext('2d'), W = cv.width, H = cv.height, n = s.q.length, bw = (W - 20) / n, mid = H / 2, rainbow = document.documentElement.dataset.theme === 'rainbow';
+  c.clearRect(0, 0, W, H); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(10, mid); c.lineTo(W - 10, mid); c.stroke();
+  s.q.forEach((q, i) => {
+    const f = q / 2.6, x = 10 + i * bw + bw * 0.18, w = bw * 0.64, h = f * (mid - 8);
+    c.fillStyle = rainbow ? `hsl(${(200 + i / n * 340) % 360} 85% 58%)` : Math.abs(f) > 0.9 ? '#d946ef' : `hsl(${200 + 12 * Math.sin(i)} 85% ${48 + 10 * (i % 2)}%)`;
+    c.beginPath(); c.roundRect(x, h > 0 ? mid - h : mid, w, Math.max(1.5, Math.abs(h)), 3); c.fill();
+  });
+}
 $('#arm-plan').onclick = () => { armLab.seed = (armLab.seed || 0) + 1; armLab.plan(); };
 $('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'safe') toast('Safest motion: A* where every step costs 1 + 6 / clearance, so the arm keeps its distance from collisions at the price of more joint travel'); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
 $('#arm-smooth').onchange = e => { armLab.smooth = e.target.checked; armLab.plan(); };
@@ -1411,7 +1453,7 @@ function frame(now) {
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
-    if (S.mode === 'arm') { armLab.tick(1 / 60); armLab.draw(); } else { draw(); draw3d(); }
+    if (S.mode === 'arm') { if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
@@ -1566,7 +1608,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
@@ -1575,6 +1617,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
   { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
   { group: 'Actions', icon: '⤓', label: 'Save figure: map + results as PNG', keys: 'export image png report download', run: () => { setMode('plan'); saveFigure(); } },
+  { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
   { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },

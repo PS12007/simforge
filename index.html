@@ -82,7 +82,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
-    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">drag the pink target · orbit with the mouse · scroll to zoom</div></div></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -246,6 +246,8 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
 
     <section data-for="arm" hidden>
       <h2>Arm <em>configuration space</em></h2>
+      <div class="seg arm-view" id="arm-view"><button data-v="2d" class="on">Planar · C-space</button><button data-v="3d">3D · up to 20 DOF</button></div>
+      <div id="arm2d-ui">
       <p class="lede">A two-joint arm (1.0 m + 0.8 m). Its pose is just two angles, so <b>every pose is one point</b> in the square on the right. The coloured blobs there are all the poses where the arm would hit the matching disc. Planning the arm's motion becomes plain path-finding through that picture.</p>
       <div class="row gap wrap">
         <button class="btn primary" id="arm-plan">Plan &amp; move <kbd>Space</kbd></button>
@@ -264,6 +266,23 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <li><b>Drag a disc</b> and watch its C-space blob warp. A small disc near the base can block a huge band of poses.</li>
         <li>The square wraps around at its edges (θ = −π is the same as π), so the shortest path may leave on one side and come back on the other.</li>
       </ul>
+      </div>
+      <div id="arm3d-ui" hidden>
+        <p class="lede">A serial arm in 3D. With more joints than the 3 a hand position needs, the spare ones form a <b>null space</b>: motions that leave the hand still. Damped least-squares IK moves the hand; the null space is spent pushing links away from the glass spheres. The bubble at the hand is the <b>manipulability ellipsoid</b>: long where the hand moves easily, flat where it is close to a singularity.</p>
+        <div class="row gap wrap">
+          <label class="field inline"><span>Robot</span><select id="a3-robot"><option value="ind6">6-DOF industrial</option><option value="red7">7-DOF redundant</option><option value="snake12" selected>12-DOF snake</option><option value="tent20">20-DOF tentacle</option></select></label>
+          <label class="field inline"><span>Task</span><select id="a3-task"><option value="follow">Follow the target (drag it)</option><option value="eight" selected>Trace a figure-eight</option><option value="reach">Reach random points</option></select></label>
+        </div>
+        <div class="row gap wrap">
+          <label class="check"><input type="checkbox" id="a3-avoid" checked> Null-space obstacle avoidance</label>
+          <label class="check"><input type="checkbox" id="a3-ell" checked> Manipulability ellipsoid</label>
+          <label class="check"><input type="checkbox" id="a3-trail" checked> Hand trail</label>
+          <label class="check"><input type="checkbox" id="a3-cloud"> Reachable workspace</label>
+        </div>
+        <div class="row gap wrap"><button class="btn" id="a3-obs">New obstacles</button><button class="btn" id="a3-reset">Reset pose</button></div>
+        <div class="telemetry" id="a3-tele"></div>
+        <div class="scope-wrap"><canvas id="a3-joints" width="600" height="110"></canvas><div class="scope-cap">joint angles · bar = q / limit (±149°)</div></div>
+      </div>
     </section>
 
     <section data-for="cover" hidden>
