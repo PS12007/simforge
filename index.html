@@ -196,6 +196,9 @@
         <label class="field"><span>Seeds</span><select id="bench-seeds"><option>1</option><option selected>3</option><option>5</option><option>10</option></select></label>
         <label class="check"><input type="checkbox" id="bench-custom" checked> Include my algorithms</label>
       </div>
+      <div class="field"><span>Rank by</span>
+        <div class="seg" id="bench-metric"><button data-m="len" class="on">Path length</button><button data-m="drive" title="Time for a robot to drive the path: 1.5 m/s top speed, slowing for corners">Drive time</button></div>
+      </div>
       <button class="btn primary wide" id="bench-run">Run benchmark</button>
       <div class="progress" id="bench-prog" hidden><div></div><span></span></div>
     </section>

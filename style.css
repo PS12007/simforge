@@ -373,3 +373,10 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 @media (max-width: 820px) { .app[data-mode="arm"] .stage { height: calc(200vw + 40px); } }
 #armcv { touch-action: none; }
 .results td small.tt { color: var(--ink3); } .results td small.tt.q { color: var(--acc); font-weight: 700; }
+
+.seg { display: inline-flex; border: 1px solid var(--ink); margin-top: 4px; }
+.seg button { border: 0; background: none; padding: 6px 12px; font: 500 12.5px var(--sans); cursor: pointer; color: var(--ink2); }
+.seg button + button { border-left: 1px solid var(--ink); }
+.seg button.on { background: var(--ink); color: var(--sheet); }
+.board .mv { font: 600 10px var(--mono); margin-left: 6px; } .board .mv.up { color: var(--ok); } .board .mv.dn { color: var(--acc); }
+.seg { align-self: flex-start; width: fit-content; }

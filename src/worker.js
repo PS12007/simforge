@@ -2,9 +2,10 @@
 import { Grid, buildChallenge } from './grid.js';
 import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance } from './planners.js';
 import { compile, runCustom } from './custom.js';
+import { speedProfile } from './profile.js';
 
 function metrics(raw, r) {
-  return r.ok ? { ok: true, len: pathLength(r.path), turn: pathTurning(r.path), clear: pathClearance(raw, r.path), exp: r.expanded, ms: r.ms } : { ok: false, exp: r.expanded, ms: r.ms, error: r.error };
+  return r.ok ? { ok: true, drive: speedProfile(r.path).T, len: pathLength(r.path), turn: pathTurning(r.path), clear: pathClearance(raw, r.path), exp: r.expanded, ms: r.ms } : { ok: false, exp: r.expanded, ms: r.ms, error: r.error };
 }
 
 self.onmessage = (e) => {

@@ -331,25 +331,29 @@ $('#bench-run').onclick = () => {
   benchWorker.onerror = err => { toast('Benchmark error: ' + err.message); benchWorker.terminate(); benchWorker = null; $('#bench-run').textContent = 'Run benchmark'; };
   benchWorker.postMessage({ type: 'bench', challenges: [...benchSel.ch], seeds, planners: [...benchSel.pl], custom });
 };
-function scoreRows(rows) {
+function scoreRows(rows, metric = S.benchMetric || 'len') {
+  const val = r => metric === 'drive' && r.drive != null ? r.drive : r.len;
   const groups = new Map();
   for (const r of rows) { const k = r.ch + '#' + r.seed; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
   for (const g of groups.values()) {
-    const ok = g.filter(r => r.ok); const bl = Math.min(...ok.map(r => r.len)), bm = Math.min(...ok.map(r => r.ms));
-    for (const r of g) { r.opt = r.ok ? bl / r.len : 0; r.score = r.ok ? 70 * r.opt + 20 * Math.min(1, (bm + 1) / (r.ms + 1)) + 10 * Math.min(1, r.clear / 2) : 0; }
+    const ok = g.filter(r => r.ok); const bl = Math.min(...ok.map(val)), bm = Math.min(...ok.map(r => r.ms));
+    for (const r of g) { r.opt = r.ok ? bl / val(r) : 0; r.score = r.ok ? 70 * r.opt + 20 * Math.min(1, (bm + 1) / (r.ms + 1)) + 10 * Math.min(1, r.clear / 2) : 0; }
   }
   const by = new Map();
   for (const r of rows) { if (!by.has(r.algo)) by.set(r.algo, { algo: r.algo, name: r.name, runs: [] }); by.get(r.algo).runs.push(r); }
   const board = [...by.values()].map(a => {
     const n = a.runs.length, ok = a.runs.filter(r => r.ok);
-    return { ...a, score: a.runs.reduce((s, r) => s + r.score, 0) / n, success: ok.length / n, opt: ok.length ? ok.reduce((s, r) => s + r.opt, 0) / ok.length : 0, ms: ok.length ? ok.reduce((s, r) => s + r.ms, 0) / ok.length : 0, exp: ok.length ? ok.reduce((s, r) => s + r.exp, 0) / ok.length : 0 };
+    return { ...a, score: a.runs.reduce((s, r) => s + r.score, 0) / n, success: ok.length / n, opt: ok.length ? ok.reduce((s, r) => s + r.opt, 0) / ok.length : 0, ms: ok.length ? ok.reduce((s, r) => s + r.ms, 0) / ok.length : 0, drive: ok.length && ok[0].drive != null ? ok.reduce((s, r) => s + r.drive, 0) / ok.length : null, exp: ok.length ? ok.reduce((s, r) => s + r.exp, 0) / ok.length : 0 };
   }).sort((a, b) => b.score - a.score);
   return board;
 }
+$('#bench-metric').addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (!b) return; S.benchMetric = b.dataset.m; $$('#bench-metric button').forEach(x => x.classList.toggle('on', x === b)); if (S.bench && !S.bench.rows.some(r => r.drive != null) && b.dataset.m === 'drive') toast('These results predate drive time: run the benchmark again'); renderReport(); });
 function renderReport() {
   const el = $('#report');
   if (!S.bench) { el.innerHTML = `<div class="empty"><div><div class="big">No runs <em>yet</em></div>Pick challenges and planners on the right, then press <b>Run benchmark</b>.<br>Everything runs locally in a background worker.</div></div>`; return; }
-  const rows = S.bench.rows, board = scoreRows(rows), chs = [...new Set(rows.map(r => r.ch))];
+  const rows = S.bench.rows, drv = S.benchMetric === 'drive' && rows.some(r => r.drive != null);
+  const lenRank = new Map(scoreRows(rows, 'len').map((b, i) => [b.algo, i]));
+  const board = scoreRows(rows), chs = [...new Set(rows.map(r => r.ch))];
   const color = id => (plannerById(id) || { color: ACC }).color;
   const cellScore = (algo, ch) => { const rs = rows.filter(r => r.algo === algo && r.ch === ch); return rs.reduce((s, r) => s + r.score, 0) / rs.length; };
   const heat = v => `background:rgba(${v > 60 ? '47,125,79' : v > 30 ? '183,121,31' : '226,85,44'},${0.12 + (v > 60 ? (v - 60) / 40 : v > 30 ? 0.3 : 0.45) * 0.45})`;
@@ -360,11 +364,11 @@ function renderReport() {
   const chName = id => (CHALLENGES.find(c => c.id === id) || { name: id }).name;
   el.innerHTML = `
     <h3>Leaderboard <em>${board.length} planners</em></h3>
-    <div class="sub">${chs.length} challenges × ${S.bench.seeds} seeds · ${rows.length} runs · ${S.bench.secs.toFixed(1)} s · inflated 1 cell</div>
-    <table class="board"><thead><tr><th>#</th><th>Planner</th><th>Score</th><th>Success</th><th>Optimality</th><th>Avg time</th><th>Expanded</th></tr></thead><tbody>
-    ${board.map((b, i) => `<tr><td class="rk">${i + 1}</td><td class="nm"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${color(b.algo)};vertical-align:middle;margin-right:8px"></span>${b.name}${b.algo.startsWith('custom:') ? '<span class="tagc you">you</span>' : `<span class="tagc">${plannerById(b.algo).fam}</span>`}</td>
+    <div class="sub">${drv ? 'RANKED BY DRIVE TIME · ▲▼ = places gained/lost vs path length · ' : ''}${chs.length} challenges × ${S.bench.seeds} seeds · ${rows.length} runs · ${S.bench.secs.toFixed(1)} s · inflated 1 cell</div>
+    <table class="board"><thead><tr><th>#</th><th>Planner</th><th>Score</th><th>Success</th><th>${drv ? 'Time-optimality' : 'Optimality'}</th><th>Avg drive</th><th>Avg CPU</th><th>Expanded</th></tr></thead><tbody>
+    ${board.map((b, i) => `<tr><td class="rk">${i + 1}</td><td class="nm"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${color(b.algo)};vertical-align:middle;margin-right:8px"></span>${b.name}${b.algo.startsWith('custom:') ? '<span class="tagc you">you</span>' : `<span class="tagc">${plannerById(b.algo).fam}</span>`}${drv && lenRank.get(b.algo) !== i ? `<span class="mv ${lenRank.get(b.algo) > i ? 'up' : 'dn'}">${lenRank.get(b.algo) > i ? '▲' : '▼'}${Math.abs(lenRank.get(b.algo) - i)}</span>` : ''}</td>
       <td><div class="barw"><div class="bar"><i style="width:${b.score}%;background:${i === 0 ? 'var(--acc)' : 'var(--ink)'}"></i></div><b>${b.score.toFixed(1)}</b></div></td>
-      <td>${(b.success * 100).toFixed(0)}%</td><td>${b.success ? (b.opt * 100).toFixed(1) + '%' : '—'}</td><td>${b.success ? b.ms.toFixed(1) + ' ms' : '—'}</td><td>${b.success ? Math.round(b.exp).toLocaleString() : '—'}</td></tr>`).join('')}
+      <td>${(b.success * 100).toFixed(0)}%</td><td>${b.success ? (b.opt * 100).toFixed(1) + '%' : '—'}</td><td>${b.success && b.drive != null ? b.drive.toFixed(1) + ' s' : '—'}</td><td>${b.success ? b.ms.toFixed(1) + ' ms' : '—'}</td><td>${b.success ? Math.round(b.exp).toLocaleString() : '—'}</td></tr>`).join('')}
     </tbody></table>
     <div class="h4">Findings</div>
     <div class="insights">
