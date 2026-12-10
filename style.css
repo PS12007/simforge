@@ -380,3 +380,7 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .seg button.on { background: var(--ink); color: var(--sheet); }
 .board .mv { font: 600 10px var(--mono); margin-left: 6px; } .board .mv.up { color: var(--ok); } .board .mv.dn { color: var(--acc); }
 .seg { align-self: flex-start; width: fit-content; }
+
+.shared-banner { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; border: 1.5px dashed var(--acc); background: var(--acc-soft); padding: 10px 14px; margin-bottom: 18px; font-size: 13px; color: var(--ink2); }
+.shared-banner b { color: var(--ink); font: italic 400 19px var(--serif); }
+.shared-banner .btn:first-of-type { margin-left: auto; }

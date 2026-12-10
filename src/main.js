@@ -348,7 +348,29 @@ function scoreRows(rows, metric = S.benchMetric || 'len') {
   return board;
 }
 $('#bench-metric').addEventListener('click', e => { const b = e.target.closest('button[data-m]'); if (!b) return; S.benchMetric = b.dataset.m; $$('#bench-metric button').forEach(x => x.classList.toggle('on', x === b)); if (S.bench && !S.bench.rows.some(r => r.drive != null) && b.dataset.m === 'drive') toast('These results predate drive time: run the benchmark again'); renderReport(); });
+// read-only view of a leaderboard someone shared by link
+function renderShared(o) {
+  const el = $('#report'), chName = id => (CHALLENGES.find(c => c.id === id) || { code: '', name: id });
+  const pl = id => plannerById(id) || { name: id, color: '#7c3aed', fam: 'custom' };
+  el.innerHTML = `
+    <div class="shared-banner"><b>Shared leaderboard</b> · run on ${o.d} · ranked by ${o.m === 'drive' ? 'drive time' : 'path length'} · ${o.c.length} maps × ${o.s} seed${o.s > 1 ? 's' : ''} (${o.n} runs)
+      <button class="btn sm primary" id="shared-run">Run it yourself</button><button class="btn sm" id="shared-close">Close</button></div>
+    <h3>Leaderboard <em>${o.b.length} planners</em></h3>
+    <div class="sub">${o.c.map(c => chName(c).code + ' ' + chName(c).name).join(' · ')}</div>
+    <table class="board"><thead><tr><th>#</th><th>Planner</th><th>Score</th><th>Success</th><th>${o.m === 'drive' ? 'Time-optimality' : 'Optimality'}</th><th>Avg drive</th><th>Avg CPU</th></tr></thead><tbody>
+    ${o.b.map(([id, sc, su, op, ms, dr], i) => { const p = pl(id); return `<tr><td class="rk">${i + 1}</td><td class="nm"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${p.color};vertical-align:middle;margin-right:8px"></span>${escapeHtml(plannerById(id) ? p.name : id)}<span class="tagc ${plannerById(id) ? '' : 'you'}">${plannerById(id) ? p.fam : 'custom'}</span></td>
+      <td><div class="barw"><div class="bar"><i style="width:${sc}%;background:${i === 0 ? 'var(--acc)' : 'var(--ink)'}"></i></div><b>${sc.toFixed(1)}</b></div></td>
+      <td>${(su * 100).toFixed(0)}%</td><td>${su ? (op * 100).toFixed(1) + '%' : '—'}</td><td>${dr != null && su ? dr.toFixed(1) + ' s' : '—'}</td><td>${su ? ms.toFixed(1) + ' ms' : '—'}</td></tr>`; }).join('')}
+    </tbody></table>`;
+  $('#shared-close').onclick = () => { S.shared = null; history.replaceState(null, '', '#'); renderReport(); };
+  $('#shared-run').onclick = () => {
+    benchSel.ch = new Set(o.c.filter(c => CHALLENGES.some(x => x.id === c))); benchSel.pl = new Set(o.b.map(b => b[0]).filter(id => plannerById(id)));
+    $('#bench-seeds').value = String(o.s); S.benchMetric = o.m; $$('#bench-metric button').forEach(x => x.classList.toggle('on', x.dataset.m === o.m));
+    renderBenchPickers(); S.shared = null; history.replaceState(null, '', '#'); $('#bench-run').click();
+  };
+}
 function renderReport() {
+  if (S.shared) return renderShared(S.shared);
   const el = $('#report');
   if (!S.bench) { el.innerHTML = `<div class="empty"><div><div class="big">No runs <em>yet</em></div>Pick challenges and planners on the right, then press <b>Run benchmark</b>.<br>Everything runs locally in a background worker.</div></div>`; return; }
   const rows = S.bench.rows, drv = S.benchMetric === 'drive' && rows.some(r => r.drive != null);
@@ -381,8 +403,13 @@ function renderReport() {
     <table class="matrix"><thead><tr><th></th>${chs.map(c => `<th>${chName(c)}</th>`).join('')}</tr></thead><tbody>
       ${board.map(b => `<tr><td class="nm">${b.name}</td>${chs.map(c => { const v = cellScore(b.algo, c); return `<td style="${heat(v)}">${v.toFixed(0)}</td>`; }).join('')}</tr>`).join('')}
     </tbody></table>
-    <div class="row gap" style="margin-top:16px"><button class="btn sm" id="bench-csv">Download raw runs .csv</button><button class="btn sm" id="bench-card">Share card .png</button></div>`;
+    <div class="row gap" style="margin-top:16px"><button class="btn sm" id="bench-csv">Download raw runs .csv</button><button class="btn sm" id="bench-card">Share card .png</button><button class="btn sm" id="bench-link">Copy share link</button></div>`;
   $('#bench-card').onclick = () => shareCard(board, rows, chs);
+  $('#bench-link').onclick = () => {
+    const o = { v: 1, d: new Date().toISOString().slice(0, 10), c: chs, s: S.bench.seeds, n: rows.length, m: drv ? 'drive' : 'len', b: board.map(b => [b.algo.startsWith('custom:') ? b.name : b.algo, +b.score.toFixed(1), +b.success.toFixed(3), +b.opt.toFixed(4), +b.ms.toFixed(2), b.drive != null ? +b.drive.toFixed(1) : null]) };
+    const url = location.origin + location.pathname + '#board=' + btoa(unescape(encodeURIComponent(JSON.stringify(o)))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    (navigator.clipboard ? navigator.clipboard.writeText(url) : Promise.reject()).then(() => toast(`Link copied: ${url.length} characters, results only (no code)`), () => prompt('Copy this link', url));
+  };
   $('#bench-csv').onclick = () => download('simforge-bench.csv', 'algo,challenge,seed,ok,length_m,turning_rad,clearance_m,expanded,ms,score\n' + rows.map(r => [r.name, r.ch, r.seed, r.ok ? 1 : 0, r.ok ? (r.len * CELL_M).toFixed(3) : '', r.ok ? r.turn.toFixed(3) : '', r.ok ? (r.clear * CELL_M).toFixed(3) : '', r.exp, r.ms.toFixed(3), r.score.toFixed(2)].join(',')).join('\n'));
 }
 
@@ -1080,7 +1107,10 @@ renderAlgoPicker(); renderBenchPickers(); renderSaved();
 try { S.bench = JSON.parse(localStorage.getItem('sf.bench') || 'null'); } catch { }
 code.value = localStorage.getItem('sf.code') || TEMPLATE; syncGutter();
 const hash = location.hash.slice(1);
-if (hash.startsWith('map=')) {
+if (hash.startsWith('board=')) {
+  try { S.shared = JSON.parse(decodeURIComponent(escape(atob(hash.slice(6).replace(/-/g, '+').replace(/_/g, '/'))))); } catch { toast('That leaderboard link is damaged'); }
+  loadChallenge('warehouse', 7, true); if (S.shared) setTimeout(() => setMode('bench'), 0);
+} else if (hash.startsWith('map=')) {
   try { const o = JSON.parse(atob(hash.slice(4))); loadChallenge('field', 7, true); S.world.grid = Grid.fromJSON({ w: 96, h: 60, rle: o.g }); S.world.start = o.s; S.world.goal = o.t; S.world.movers = []; S.ch = 'custom'; afterMapChange(true); } catch { loadChallenge('warehouse', 7); }
 } else {
   const [id, sd] = hash.split('/'); loadChallenge(CHALLENGES.some(c => c.id === id) ? id : 'warehouse', +sd || 7, true);
