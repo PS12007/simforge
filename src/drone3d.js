@@ -14,6 +14,45 @@ const MOTORS = [V(L, 0, 0), V(-L, 0, 0), V(0, 0, L), V(0, 0, -L)]; // 0,1 spin o
 export const FORMS = ['ring', 'helix', 'sphere', 'wave', 'wall'];
 const RINGS = [[1.6, 1.0, 0], [1.1, 1.6, 1.3], [-0.4, 1.2, 1.7], [-1.7, 0.8, 0.6], [-1.3, 1.5, -1.2], [0.4, 1.0, -1.6]];
 
+// ── small dense linear algebra for the LQR ──
+const mm = (A, B) => A.map(r => B[0].map((_, j) => r.reduce((s, v, k) => s + v * B[k][j], 0)));
+const tr = A => A[0].map((_, j) => A.map(r => r[j]));
+const madd = (A, B, s = 1) => A.map((r, i) => r.map((v, j) => v + s * B[i][j]));
+const eye = n => Array.from({ length: n }, (_, i) => Array.from({ length: n }, (_, j) => +(i === j)));
+function minv(M) { const n = M.length, A = M.map((r, i) => [...r, ...eye(n)[i]]);
+  for (let c = 0; c < n; c++) { let p = c; for (let r = c + 1; r < n; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r; [A[c], A[p]] = [A[p], A[c]];
+    const d = A[c][c]; for (let k = 0; k < 2 * n; k++) A[c][k] /= d; for (let r = 0; r < n; r++) if (r !== c) { const f = A[r][c]; for (let k = 0; k < 2 * n; k++) A[r][k] -= f * A[c][k]; } }
+  return A.map(r => r.slice(n)); }
+// LQR on the hover linearisation. State (15): position error, velocity error, small-angle attitude (rotation
+// vector), body rates, integral of position error. Inputs (4): thrust change, roll/yaw/pitch torques.
+// Weights by Bryson's rule (1 / largest acceptable value²). Discretised at 10 ms and solved by Riccati iteration.
+const LQR_CACHE = new Map();
+export function lqrGain(lag = true, qs = 1) {
+  const key = lag + ':' + qs; if (LQR_CACHE.has(key)) return LQR_CACHE.get(key);
+  const t0 = performance.now(), n = lag ? 19 : 15, m = 4, dt = 0.01, A = Array.from({ length: n }, () => new Array(n).fill(0)), B = Array.from({ length: n }, () => new Array(m).fill(0));
+  for (let i = 0; i < 3; i++) { A[i][3 + i] = 1; A[3 + i][3 + i] = -DRAG / M; A[6 + i][9 + i] = 1; A[12 + i][i] = 1; }
+  A[3][8] = -G; A[5][6] = G;
+  const inv = [1 / M, 1 / I.x, 1 / I.y, 1 / I.z], into = [4, 9, 10, 11];
+  // motor lag: with `lag`, four more states hold the thrust/torques the motors actually deliver, which chase the
+  // command with the 30 ms motor time constant; without it the command acts instantly
+  if (lag) for (let i = 0; i < 4; i++) { A[into[i]][15 + i] = inv[i]; A[15 + i][15 + i] = -1 / TAU_M; B[15 + i][i] = 1 / TAU_M; }
+  else for (let i = 0; i < 4; i++) B[into[i]][i] = inv[i];
+  const q = [400 * qs, 400 * qs, 400 * qs, 11, 11, 11, 11, 3, 11, 0.25, 0.25, 0.25, 100, 100, 100, ...(lag ? [0, 0, 0, 0] : [])], rr = [0.11, 100, 2500, 100];
+  const Q = eye(n).map((r, i) => r.map(v => v * q[i])), R = eye(m).map((r, i) => r.map(v => v * rr[i]));
+  const Ad = madd(eye(n), A, dt), Bd = B.map(r => r.map(v => v * dt)), AdT = tr(Ad), BdT = tr(Bd);
+  let P = Q, K = null, it = 0;
+  for (; it < 6000; it++) {
+    const PB = mm(P, Bd), S = madd(R, mm(BdT, PB)), Kn = mm(minv(S), mm(BdT, mm(P, Ad)));
+    const Pn = madd(madd(Q, mm(AdT, mm(P, Ad))), mm(AdT, mm(PB, Kn)), -1);
+    let d = 0, sc = 0; for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) { d = Math.max(d, Math.abs(Pn[i][j] - P[i][j])); sc = Math.max(sc, Math.abs(Pn[i][j])); }
+    P = Pn; K = Kn; if (d < 1e-9 * sc) break;
+  }
+  // closed-loop check: spectral radius of Ad − Bd K by power iteration
+  const Acl = madd(Ad, mm(Bd, K), -1); let v = Array.from({ length: n }, (_, i) => [1 + i * 0.1]), rho = 0;
+  for (let k = 0; k < 400; k++) { const w = mm(Acl, v), nn = Math.hypot(...w.map(x => x[0])); rho = nn / Math.hypot(...v.map(x => x[0])); v = w.map(x => [x[0] / nn]); }
+  const out = { K, iters: it, ms: performance.now() - t0, rho, lag }; LQR_CACHE.set(key, out); return out;
+}
+
 function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
   const n = P.length; u = ((u % n) + n) % n; const i = Math.floor(u), t = u - i, p0 = P[(i - 1 + n) % n], p1 = P[i % n], p2 = P[(i + 1) % n], p3 = P[(i + 2) % n], t2 = t * t, t3 = t2 * t;
   return [0, 1, 2].map(k => 0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3));
@@ -21,7 +60,7 @@ function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
 
 export class Drone3D {
   constructor(host) {
-    this.host = host; this.opts = { swarmN: 12, cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
+    this.host = host; this.opts = { ctrl: 'pid', payload: false, swarmN: 12, cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -116,21 +155,37 @@ export class Drone3D {
     // wind: a mean breeze plus Ornstein–Uhlenbeck gusts
     if (main && this.opts.wind) { const tau = 1.2, sig = 1.6; for (const k of ['x', 'y', 'z']) this.wind[k] += (-(this.wind[k] - (k === 'x' ? 1.5 : 0)) / tau) * dt + sig * (k === 'y' ? 0.3 : 1) * Math.sqrt(2 * dt / tau) * this.randn(); }
     else if (!this.opts.wind) this.wind.set(0, 0, 0);
-    // outer loop: PID on position (+ reference acceleration as feed-forward)
-    const e = r.p.clone().sub(this.p), ev = r.v.clone().sub(this.v), wn = this.opts.bw, kp = this.gk?.[0] ?? wn * wn, kd = this.gk?.[1] ?? 1.7 * wn, ki = this.gk?.[2] ?? wn * wn / 2; // position loop: natural frequency wn, damping ≈ 0.85
-    if (this.opts.integral) { this.ei.addScaledVector(e, dt); this.ei.clampLength(0, 1.2); } else this.ei.set(0, 0, 0);
-    const ad = e.multiplyScalar(kp).addScaledVector(ev, kd).addScaledVector(this.ei, ki).add(V(0, G, 0)); if (this.opts.ff) ad.add(r.a);
-    const Fd = ad.multiplyScalar(M); Fd.y = Math.max(Fd.y, 0.3 * M * G);
-    const hz = Math.hypot(Fd.x, Fd.z), hmax = Fd.y * Math.tan(MAXTILT); if (hz > hmax) { Fd.x *= hmax / hz; Fd.z *= hmax / hz; }
-    this.Fd.copy(Fd);
-    const yd = Fd.clone().normalize(), xc = V(1, 0, 0), xd = xc.sub(yd.clone().multiplyScalar(yd.x)).normalize(), zd = V().crossVectors(xd, yd);
-    const qd = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xd, yd, zd));
-    const up = V(0, 1, 0).applyQuaternion(this.q), T = Math.max(0, Fd.dot(up));
-    // inner loop: PD on the attitude error (body frame), gyroscopic term cancelled
-    const qe = this.q.clone().invert().multiply(qd); if (qe.w < 0) { qe.x = -qe.x; qe.y = -qe.y; qe.z = -qe.z; qe.w = -qe.w; }
-    const er = V(qe.x, qe.y, qe.z).multiplyScalar(2), w = this.w, Iw = V(I.x * w.x, I.y * w.y, I.z * w.z), gyro = V().crossVectors(w, Iw);
-    const kR = V(150, 30, 150), kW = V(22, 9, 22);
-    const tau = V(I.x * (kR.x * er.x - kW.x * w.x), I.y * (kR.y * er.y - kW.y * w.y), I.z * (kR.z * er.z - kW.z * w.z)).add(gyro);
+    let T, tau;
+    if (this.opts.ctrl === 'lqr') {
+      // LQR: u = u_ff − K (x − x_ref). The reference attitude comes from the reference acceleration (feed-forward).
+      if (!this.lqr || this.lqr.lag !== (this.opts.lqrLag ?? false) || this.lqr.qs !== (this.qs ?? 4)) { this.lqr = lqrGain(this.opts.lqrLag ?? false, this.qs ?? 4); this.lqr.qs = this.qs ?? 4; }
+      const K = this.lqr.K, ff = this.opts.ff ? r.a.clone().addScaledVector(r.v, this.opts.dragFF === false ? 0 : DRAG / M) : V(), // feed-forward includes the drag the model expects at the reference velocity
+        ref = [r.p.x, r.p.y, r.p.z, r.v.x, r.v.y, r.v.z, ff.z / G, 0, -ff.x / G, 0, 0, 0];
+      const s0 = this.q.w < 0 ? -2 : 2, x = [this.p.x, this.p.y, this.p.z, this.v.x, this.v.y, this.v.z, this.q.x * s0, this.q.y * s0, this.q.z * s0, this.w.x, this.w.y, this.w.z];
+      const ep = this.p.clone().sub(r.p); if (this.opts.integral) { this.ei.addScaledVector(ep, dt); this.ei.clampLength(0, 1.2); } else this.ei.set(0, 0, 0);
+      const f = this.f, act = [f[0] + f[1] + f[2] + f[3] - M * G - M * ff.y, -L * (f[2] - f[3]), KM * (f[2] + f[3] - f[0] - f[1]), L * (f[0] - f[1])];
+      const xe = x.map((v, k) => v - ref[k]).concat([this.ei.x, this.ei.y, this.ei.z], this.lqr.lag ? act : []), u = K.map(row => -row.reduce((a, k, c) => a + k * xe[c], 0));
+      T = Math.max(0, M * G + M * ff.y + u[0]); tau = V(u[1], u[2], u[3]).add(V().crossVectors(this.w, V(I.x * this.w.x, I.y * this.w.y, I.z * this.w.z)));
+      this.Fd.copy(V(0, T, 0).applyQuaternion(this.q));
+    } else {
+      // outer loop: PID on position (+ reference acceleration as feed-forward)
+      const e = r.p.clone().sub(this.p), ev = r.v.clone().sub(this.v), wn = this.opts.bw, kp = this.gk?.[0] ?? wn * wn, kd = this.gk?.[1] ?? 1.7 * wn, ki = this.gk?.[2] ?? wn * wn / 2; // position loop: natural frequency wn, damping ≈ 0.85
+      if (this.opts.integral) { this.ei.addScaledVector(e, dt); this.ei.clampLength(0, 1.2); } else this.ei.set(0, 0, 0);
+      const ad = e.multiplyScalar(kp).addScaledVector(ev, kd).addScaledVector(this.ei, ki).add(V(0, G, 0)); if (this.opts.ff) ad.add(r.a);
+      const Fd = ad.multiplyScalar(M); Fd.y = Math.max(Fd.y, 0.3 * M * G);
+      const hz = Math.hypot(Fd.x, Fd.z), hmax = Fd.y * Math.tan(MAXTILT); if (hz > hmax) { Fd.x *= hmax / hz; Fd.z *= hmax / hz; }
+      this.Fd.copy(Fd);
+      const yd = Fd.clone().normalize(), xc = V(1, 0, 0), xd = xc.sub(yd.clone().multiplyScalar(yd.x)).normalize(), zd = V().crossVectors(xd, yd);
+      const qd = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xd, yd, zd));
+      const up = V(0, 1, 0).applyQuaternion(this.q), T0 = Math.max(0, Fd.dot(up));
+      // inner loop: PD on the attitude error (body frame), gyroscopic term cancelled
+      const qe = this.q.clone().invert().multiply(qd); if (qe.w < 0) { qe.x = -qe.x; qe.y = -qe.y; qe.z = -qe.z; qe.w = -qe.w; }
+      const er = V(qe.x, qe.y, qe.z).multiplyScalar(2), w = this.w, Iw = V(I.x * w.x, I.y * w.y, I.z * w.z), gyro = V().crossVectors(w, Iw);
+      const kR = V(150, 30, 150), kW = V(22, 9, 22);
+      const tau0 = V(I.x * (kR.x * er.x - kW.x * w.x), I.y * (kR.y * er.y - kW.y * w.y), I.z * (kR.z * er.z - kW.z * w.z)).add(gyro);
+      T = T0; tau = tau0;
+    }
+    const w = this.w;
     // mixer: total thrust + torques → four motor forces, clamped
     const a = (T - tau.y / KM) / 2, b = (T + tau.y / KM) / 2;
     const cmd = [(a + tau.z / L) / 2, (a - tau.z / L) / 2, (b - tau.x / L) / 2, (b + tau.x / L) / 2];
@@ -139,7 +194,7 @@ export class Drone3D {
     // rigid-body dynamics from the actual motor forces
     const f = this.f, Ft = f[0] + f[1] + f[2] + f[3];
     const tq = V(-L * (f[2] - f[3]), KM * (f[2] + f[3] - f[0] - f[1]), L * (f[0] - f[1]));
-    const acc = V(0, Ft, 0).applyQuaternion(this.q).addScaledVector(this.wind.clone().sub(this.v), DRAG).multiplyScalar(1 / M).add(V(0, -G, 0));
+    const mp = M * (this.opts.payload ? 1.3 : 1), acc = V(0, Ft, 0).applyQuaternion(this.q).addScaledVector(this.wind.clone().sub(this.v), DRAG).multiplyScalar(1 / mp).add(V(0, -G, 0));
     this.v.addScaledVector(acc, dt); this.p.addScaledVector(this.v, dt);
     if (this.p.y < 0.04) { this.p.y = 0.04; this.v.y = Math.max(0, this.v.y); this.v.x *= 0.9; this.v.z *= 0.9; }
     const Iw2 = V(I.x * w.x, I.y * w.y, I.z * w.z), wd = tq.sub(V().crossVectors(w, Iw2)); w.x += wd.x / I.x * dt; w.y += wd.y / I.y * dt; w.z += wd.z / I.z * dt;
@@ -341,7 +396,7 @@ export class Drone3D {
   frame(dt) { this.update(dt); this.sync(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
-    return { err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
+    return { lqr: this.opts.ctrl === 'lqr' && this.lqr ? { iters: this.lqr.iters, ms: this.lqr.ms, rho: this.lqr.rho, K: this.lqr.K } : null, err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
       swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
       sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, task: this.opts.task };
   }

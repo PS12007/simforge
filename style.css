@@ -752,4 +752,6 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 [data-theme="rainbow"] :is(#arm3d, #quad3d, #drone3d) { background: radial-gradient(70% 60% at 15% 0%, rgba(125, 211, 252, .35), transparent 70%), radial-gradient(60% 60% at 90% 5%, rgba(240, 171, 252, .35), transparent 70%), radial-gradient(60% 50% at 55% 100%, rgba(250, 204, 21, .12), transparent 70%), #fbfdff; }
 .a3-cap { position: absolute; left: 14px; bottom: 12px; z-index: 2; font: 500 10.5px var(--mono); color: var(--ink3); pointer-events: none; }
 .arm-view { margin: 2px 0 12px; }
-#a3-joints, #q-joints, #d-motors { width: 100%; height: 110px; display: block; }
+#a3-joints, #q-joints, #d-motors, #d-K { width: 100%; height: 110px; display: block; }
+
+.field.dim { opacity: .45; }

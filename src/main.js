@@ -1394,6 +1394,16 @@ $('#d-assign').onchange = () => { if (drone) { drone.opts.assign = $('#d-assign'
 $('#d-speed').oninput = () => { $('#d-speed-v').textContent = (+$('#d-speed').value).toFixed(2); if (drone) { drone.opts.speed = +$('#d-speed').value; drone.reset(); } };
 for (const [id, k] of [['#d-wind', 'wind'], ['#d-int', 'integral'], ['#d-ff', 'ff'], ['#d-trail', 'trail'], ['#d-vec', 'vectors']]) $(id).onchange = () => { if (drone) { drone.opts[k] = $(id).checked; drone.errs = []; drone.maxErr = 0; } };
 $('#d-reset').onclick = () => drone && drone.reset();
+$$('#d-ctrl button').forEach(b => b.onclick = () => { $$('#d-ctrl button').forEach(x => x.classList.toggle('on', x === b)); $('#d-K-wrap').hidden = b.dataset.c !== 'lqr'; $('#d-bw').closest('label').classList.toggle('dim', b.dataset.c === 'lqr'); if (drone) { drone.opts.ctrl = b.dataset.c; drone.ei.set(0, 0, 0); drone.errs = []; drone.maxErr = 0; } });
+$('#d-payload').onchange = () => { if (drone) { drone.opts.payload = $('#d-payload').checked; drone.errs = []; drone.maxErr = 0; } };
+function drawK(K) {
+  const cv = $('#d-K'), c = cv.getContext('2d'), W = cv.width, H = cv.height, cols = 15, rows = 4, x0 = 30, y0 = 4, cw = (W - x0 - 4) / cols, ch = (H - y0 - 16) / rows;
+  c.clearRect(0, 0, W, H); const mx = Math.max(...K.flat().map(Math.abs));
+  for (let i = 0; i < rows; i++) for (let j = 0; j < cols; j++) { const v = K[i][j], f = v === 0 ? 0 : Math.max(0, 1 + Math.log10(Math.abs(v) / mx) / 4);
+    c.fillStyle = v >= 0 ? `rgba(236,72,153,${f})` : `rgba(14,165,233,${f})`; c.fillRect(x0 + j * cw + 1, y0 + i * ch + 1, cw - 2, ch - 2); }
+  c.fillStyle = '#7b8aa0'; c.font = '500 9px "Martian Mono", monospace'; c.textAlign = 'right'; ['T', 'τx', 'τy', 'τz'].forEach((n, i) => c.fillText(n, x0 - 4, y0 + (i + 0.65) * ch));
+  c.textAlign = 'center'; ['pos', 'vel', 'tilt', 'rate', '∫pos'].forEach((n, k) => c.fillText(n, x0 + (k * 3 + 1.5) * cw, H - 3));
+}
 $('#d-bw').oninput = () => { $('#d-bw-v').textContent = (+$('#d-bw').value).toFixed(2).replace(/0$/, '') + ' rad/s'; if (drone) { drone.opts.bw = +$('#d-bw').value; drone.errs = []; drone.maxErr = 0; } };
 function droneTele() {
   const s = drone.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -1407,8 +1417,10 @@ function droneTele() {
     cell('Tracking error', (s.err * 100).toFixed(1), ' cm', s.err < 0.1 ? 'good' : 'bad'), cell('RMS (10 s)', (s.rms * 100).toFixed(1), ' cm'), cell('Worst', (s.maxErr * 100).toFixed(1), ' cm'),
     cell('Tilt', (s.tilt * 180 / Math.PI).toFixed(1), '°'), cell('Thrust / weight', s.tw.toFixed(2)), cell('Motors at limit', (s.sat * 100).toFixed(1), '%', s.sat > 0.05 ? 'bad' : ''),
     cell('Speed', s.speed.toFixed(2), ' m/s'), cell('Wind', s.wind.toFixed(1), ' m/s'),
+    ...(s.lqr ? [cell('Gain solve', s.lqr.ms.toFixed(0), ' ms'), cell('Closed-loop ρ', s.lqr.rho.toFixed(4), '', s.lqr.rho < 1 ? 'good' : 'bad')] : []),
     ...(s.task === 'race' ? [cell('Rings', s.hits, ` hit · ${s.misses} missed`, s.misses ? 'bad' : 'good')] : []),
   ].join('');
+  if (s.lqr && !$('#d-K-wrap').hidden && drone._kDrawn !== s.lqr.K) { drawK(s.lqr.K); drone._kDrawn = s.lqr.K; }
   const cv = $('#d-motors'), c = cv.getContext('2d'), W = cv.width, Hh = cv.height - 16, rainbow = document.documentElement.dataset.theme === 'rainbow';
   c.clearRect(0, 0, W, cv.height); const bw = (W - 40) / 4, hov = 0.5 * 9.81 / 4 / s.fmax;
   c.strokeStyle = '#dbe5f0'; c.strokeRect(10.5, 4.5, W - 21, Hh - 4);
