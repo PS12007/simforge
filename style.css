@@ -341,3 +341,26 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .cover-strats small { grid-column: 2; font-size: 11.5px; color: var(--ink3); line-height: 1.4; }
 #cover-chart { width: 100%; display: block; }
 .cover-strats label:not(.on) small { display: none; }
+
+/* ── blueprint theme: cyanotype. UI recoloured via variables; canvases (drawn in paper colours)
+   are inverted + hue-rotated so ink turns white and accents keep their hue, then screen-blended
+   onto Prussian blue. ── */
+[data-theme="blueprint"] {
+  --paper: #123563; --sheet: #17406f; --card: #1a4878; --ink: #eef4ff; --ink2: #c3d4ee; --ink3: #8ea8cf;
+  --rule: #3a6499; --rule2: #2a5285; --acc: #ff8a5c; --acc-soft: #3c3a66; --cobalt: #9cc3ff; --ok: #7ee2a8; --warn: #ffd27a;
+  color-scheme: dark;
+}
+[data-theme="blueprint"] body { background-image: radial-gradient(rgba(255,255,255,.07) 1px, transparent 1px); }
+[data-theme="blueprint"] :is(#sheet, #scope, #cam, #cover-chart, #loc-chart, .view3d canvas, .lib-card canvas) {
+  filter: invert(1) hue-rotate(180deg) saturate(1.15); mix-blend-mode: screen; background: #fbf9f3;
+}
+[data-theme="blueprint"] #sheet { box-shadow: 0 0 0 1px rgba(255,255,255,.25), 6px 6px 0 rgba(0,0,0,.25); }
+[data-theme="blueprint"] .view3d { background: transparent; }
+[data-theme="blueprint"] .chip-t.on { background: #24548a; }
+[data-theme="blueprint"] .editor { background: #102f58; }
+[data-theme="blueprint"] .btn.primary { background: #eef4ff; color: #123563; }
+[data-theme="blueprint"] .btn.primary kbd { background: #d5e2f7; color: #123563; }
+[data-theme="blueprint"] .brand, [data-theme="blueprint"] .modes button.on { color: #fff; }
+[data-theme="blueprint"] .tour-hole { box-shadow: 0 0 0 9999px rgba(10,30,60,.78); }
+[data-theme="blueprint"] .report { box-shadow: 6px 6px 0 rgba(0,0,0,.25); }
+[data-theme="blueprint"] :is(.sw, .barw > i, .barw span, .cover-strats .sw) { filter: invert(1) hue-rotate(180deg) saturate(1.2); }

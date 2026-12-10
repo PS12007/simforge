@@ -613,7 +613,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
-  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
+  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'n') $('#theme').click(); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
@@ -756,6 +756,11 @@ function renderLibrary() {
     grid.appendChild(card);
   }
 }
+$('#theme').onclick = () => {
+  const bp = document.documentElement.dataset.theme !== 'blueprint';
+  if (bp) document.documentElement.dataset.theme = 'blueprint'; else delete document.documentElement.dataset.theme;
+  localStorage.setItem('sf.theme', bp ? 'blueprint' : 'paper'); toast(bp ? 'Blueprint theme' : 'Paper theme');
+};
 $('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
 $('#lib-save').onclick = () => {
   const name = $('#lib-name').value.trim() || `Map ${libLoad().length + 1}`, w = S.world;
