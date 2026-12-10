@@ -253,3 +253,4 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .raceboard .nm { font: 500 13px var(--sans); }
 .raceboard .st { color: var(--ink3); }
 .raceboard .fin { color: var(--ok); font-weight: 700; }
+.barw { display: flex; align-items: center; gap: 8px; } .barw .bar { flex: 1; } .barw b { font: 700 13px var(--mono); width: 40px; text-align: right; }

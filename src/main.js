@@ -250,7 +250,7 @@ function renderReport() {
     <div class="sub">${chs.length} challenges × ${S.bench.seeds} seeds · ${rows.length} runs · ${S.bench.secs.toFixed(1)} s · inflated 1 cell</div>
     <table class="board"><thead><tr><th>#</th><th>Planner</th><th>Score</th><th>Success</th><th>Optimality</th><th>Avg time</th><th>Expanded</th></tr></thead><tbody>
     ${board.map((b, i) => `<tr><td class="rk">${i + 1}</td><td class="nm"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${color(b.algo)};vertical-align:middle;margin-right:8px"></span>${b.name}${b.algo.startsWith('custom:') ? '<span class="tagc you">you</span>' : `<span class="tagc">${plannerById(b.algo).fam}</span>`}</td>
-      <td><div class="bar"><i style="width:${b.score}%;background:${i === 0 ? 'var(--acc)' : 'var(--ink)'}"></i><span style="color:${b.score > 85 ? '#fff' : 'var(--ink)'}">${b.score.toFixed(1)}</span></div></td>
+      <td><div class="barw"><div class="bar"><i style="width:${b.score}%;background:${i === 0 ? 'var(--acc)' : 'var(--ink)'}"></i></div><b>${b.score.toFixed(1)}</b></div></td>
       <td>${(b.success * 100).toFixed(0)}%</td><td>${b.success ? (b.opt * 100).toFixed(1) + '%' : '—'}</td><td>${b.success ? b.ms.toFixed(1) + ' ms' : '—'}</td><td>${b.success ? Math.round(b.exp).toLocaleString() : '—'}</td></tr>`).join('')}
     </tbody></table>
     <div class="h4">Findings</div>
