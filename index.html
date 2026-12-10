@@ -288,6 +288,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <p class="lede">A four-legged robot with <b>12 joints</b>: each leg has a hip that swings out, a hip that swings forward and a knee, all from closed-form inverse kinematics. A <b>gait</b> is just a timing offset per leg and the share of each cycle a foot spends on the ground. The blue patch on the floor is the <b>support polygon</b> of the planted feet and the ring is the centre of mass: inside means it would stand still if frozen (statically stable), pink means it is only upright because it keeps moving.</p>
         <div class="row gap wrap">
           <div class="seg" id="q-gait"><button data-g="walk">Walk</button><button data-g="trot" class="on">Trot</button><button data-g="pace">Pace</button><button data-g="bound">Bound</button></div>
+          <div class="seg" id="q-terrain"><button data-t="flat" class="on">Flat</button><button data-t="hills">Hills</button><button data-t="blocks">Blocks</button></div>
         </div>
         <label class="field"><span>Speed <b id="q-v-v">0.45 m/s</b></span><input type="range" id="q-v" min="-0.3" max="0.9" step="0.05" value="0.45"></label>
         <label class="field"><span>Turn <b id="q-w-v">0.25 rad/s</b></span><input type="range" id="q-w" min="-1" max="1" step="0.05" value="0.25"></label>

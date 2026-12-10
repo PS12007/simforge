@@ -15,10 +15,17 @@ export const GAITS = {
 const L1 = 0.2, L2 = 0.2, H = 0.29;                     // thigh, shin, body height (m)
 const LEGS = [['FL', 0.24, 0.11, -1], ['FR', 0.24, -0.11, -1], ['HL', -0.24, 0.11, 1], ['HR', -0.24, -0.11, 1]]; // name, hip x, hip z, knee direction
 const smooth = s => s * s * (3 - 2 * s);
+const TILE = 0.32, hash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
+// ground height (m) for each terrain; the robot only ever asks this function, so feet, body and drawing agree
+export const TERRAIN = {
+  flat: { name: 'Flat', h: () => 0 },
+  hills: { name: 'Hills', h: (x, z) => 0.05 * Math.sin(0.9 * x + 0.4) * Math.cos(0.8 * z) + 0.02 * Math.sin(2.3 * x + 1.7 * z) },
+  blocks: { name: 'Blocks', h: (x, z) => { const i = Math.floor(x / TILE), j = Math.floor(z / TILE); return Math.floor(hash(i, j) * 4) * 0.03; } },
+};
 
 export class Quad3D {
   constructor(host) {
-    this.host = host; this.opts = { sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
+    this.host = host; this.opts = { terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -30,8 +37,19 @@ export class Quad3D {
     const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 1.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
     Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1.5, bottom: -1.5, near: 0.5, far: 10 }); S.add(sun, sun.target);
     const rim = new THREE.DirectionalLight(0x7dd3fc, 1); rim.position.set(-3, 2, -2); S.add(rim);
-    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.15 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; S.add(floor);
-    const grid = new THREE.GridHelper(80, 320, 0x7dd3fc, 0xd6e6f5); grid.material.transparent = true; grid.material.opacity = 0.45; S.add(grid);
+    const floor = this.floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.15 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; S.add(floor);
+    const grid = this.grid = new THREE.GridHelper(80, 320, 0x7dd3fc, 0xd6e6f5); grid.material.transparent = true; grid.material.opacity = 0.45; S.add(grid);
+    // terrain: a height-coloured mesh for hills, instanced boxes for blocks; both rebuilt around the robot as it travels
+    const N = 150, SZ = 9;
+    const hg = new THREE.PlaneGeometry(SZ, SZ, N, N); hg.rotateX(-Math.PI / 2); hg.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array((N + 1) * (N + 1) * 3), 3));
+    this.hills = new THREE.Mesh(hg, new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.55, clearcoat: 0.4, side: THREE.DoubleSide }));
+    this.hills.receiveShadow = true; this.hills.visible = false; S.add(this.hills);
+    this.hillLines = new THREE.LineSegments(new THREE.WireframeGeometry(new THREE.PlaneGeometry(SZ, SZ, 36, 36).rotateX(-Math.PI / 2)), new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18 }));
+    this.hillLines.visible = false; S.add(this.hillLines);
+    this.nBlk = Math.ceil(SZ / TILE) ** 2;
+    this.blocks = new THREE.InstancedMesh(new THREE.BoxGeometry(TILE * 0.94, 1, TILE * 0.94), new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.35, clearcoat: 0.8 }), this.nBlk);
+    this.blocks.castShadow = this.blocks.receiveShadow = true; this.blocks.visible = false; S.add(this.blocks);
+    this.terrC = null;
     // body
     const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.15 });
     this.body = new THREE.Group(); S.add(this.body);
@@ -53,8 +71,8 @@ export class Quad3D {
       };
     });
     // support polygon (filled fan + outline) and the centre-of-mass projection
-    this.polyFill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
-    this.polyLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0284c7 }));
+    this.polyFill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ depthTest: false, color: 0x38bdf8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+    this.polyLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0284c7, depthTest: false })); this.polyFill.renderOrder = this.polyLine.renderOrder = 3;
     this.com = new THREE.Mesh(new THREE.RingGeometry(0.012, 0.022, 24), new THREE.MeshBasicMaterial({ color: 0x0b1220, side: THREE.DoubleSide })); this.com.rotation.x = -Math.PI / 2;
     S.add(this.polyFill, this.polyLine, this.com);
     // footprints: a pool of rings that fade with age
@@ -64,7 +82,8 @@ export class Quad3D {
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
   }
   ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * 0.22) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
-  reset() { this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.stance = true; } this.update(0); }
+  ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
+  reset() { this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
   heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
   // body frame (x forward, y up, z left) → world, three.js convention for a rotation of `yaw` about +Y
   toWorld([x, y, z], pos = this.bpos(), yaw = this.yaw, h = this.h ?? H) { const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
@@ -75,7 +94,9 @@ export class Quad3D {
     const G = this.gait(), v = this.opts.v, w = this.opts.w;
     this.t += dt; this.phase = (this.phase + dt * G.freq) % 1;
     this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
-    this.h = H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
+    // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
+    const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
+    this.h = this.base + H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
     const Tst = G.duty / G.freq, Tsw = (1 - G.duty) / G.freq;
     // body sway (static walk): move the body toward the centroid of the three feet that stay down while the
     // next leg swings, so the centre of mass is inside their triangle before that foot lifts
@@ -89,14 +110,19 @@ export class Quad3D {
     const k = Math.min(1, dt * 14); this.sw = [this.sw[0] + (tgt[0] - this.sw[0]) * k, this.sw[1] + (tgt[1] - this.sw[1]) * k];
     this.legs.forEach((L, i) => {
       const p = (this.phase + G.off[i]) % 1, stance = p < G.duty;
-      if (stance && !L.stance) { L.foot = [L.foot[0], 0, L.foot[2]]; this.footprint(L.foot); }   // touchdown: pin it
+      if (stance && !L.stance) { L.foot = [L.foot[0], this.ground(L.foot[0], L.foot[2]), L.foot[2]]; this.footprint(L.foot); }   // touchdown: pin it
       if (!stance && L.stance) L.lift = L.foot.slice();                                            // lift-off
       L.stance = stance;
       if (!stance) {
         const s = (p - G.duty) / (1 - G.duty), rem = (1 - s) * Tsw, yaw2 = this.yaw + w * rem, hd2 = this.heading(yaw2);
         const pos2 = [this.pos[0] + hd[0] * v * rem, this.pos[1] + hd[1] * v * rem];
-        const nom = this.toWorld(L.nominal, pos2, yaw2, H), tgt = [nom[0] + hd2[0] * v * Tst / 2, 0, nom[2] + hd2[1] * v * Tst / 2];
-        const e = smooth(s); L.foot = [L.lift[0] + (tgt[0] - L.lift[0]) * e, this.opts.lift * Math.sin(Math.PI * s), L.lift[2] + (tgt[2] - L.lift[2]) * e];
+        const nom = this.toWorld(L.nominal, pos2, yaw2, H), tgt = [nom[0] + hd2[0] * v * Tst / 2, 0, nom[2] + hd2[1] * v * Tst / 2]; tgt[1] = this.ground(tgt[0], tgt[2]);
+        // lift, carry, lower: the foot rises first, moves across at full height, then comes down, so it clears block edges
+        const e = smooth(Math.max(0, Math.min(1, (s - 0.18) / 0.64))), x = L.lift[0] + (tgt[0] - L.lift[0]) * e, z = L.lift[2] + (tgt[2] - L.lift[2]) * e;
+        let top = Math.max(L.lift[1], tgt[1]); for (let k = 1; k < 10; k++) { const f = k / 10; top = Math.max(top, this.ground(L.lift[0] + (tgt[0] - L.lift[0]) * f, L.lift[2] + (tgt[2] - L.lift[2]) * f)); }
+        const peak = top + this.opts.lift, y = s < 0.5 ? L.lift[1] + (peak - L.lift[1]) * smooth(Math.min(1, s / 0.22)) : tgt[1] + (peak - tgt[1]) * smooth(Math.min(1, (1 - s) / 0.22));
+        L.foot = [x, y, z];
+        if (s > 0.02 && s < 0.98 && y < this.ground(x, z) - 0.002) this.scuffs++;
       }
       this.solveLeg(L);
     });
@@ -129,7 +155,7 @@ export class Quad3D {
     this.poly = pts;
     if (this.t > 1.5) { this.allT += dt; if (this.margin != null && this.margin > 0) this.statT += dt; if (this.margin != null) this.minMargin = Math.min(this.minMargin, this.margin); }
   }
-  footprint(p) { const m = this.prints[this.printK++ % this.prints.length]; m.position.set(p[0], 0.002, p[2]); m.userData.born = this.t; }
+  footprint(p) { const m = this.prints[this.printK++ % this.prints.length]; m.position.set(p[0], p[1] + 0.004, p[2]); m.userData.born = this.t; }
   sync() {
     const V = a => new THREE.Vector3(...a), up = new THREE.Vector3(0, 1, 0), rainbow = document.documentElement.dataset.theme === 'rainbow';
     const bp = this.bpos(); this.body.position.set(bp[0], this.h, bp[1]); this.body.rotation.y = this.yaw;
@@ -145,24 +171,56 @@ export class Quad3D {
     // support polygon
     const show = this.opts.poly && this.poly.length >= 2; this.polyFill.visible = this.polyLine.visible = show;
     if (show) {
-      const P = this.poly.map(([x, z]) => [x, 0.004, z]), fan = [];
+      const P = this.poly.map(([x, z]) => [x, this.ground(x, z) + 0.006, z]), fan = [];
       for (let i = 1; i + 1 < P.length; i++) fan.push(...P[0], ...P[i], ...P[i + 1]);
       this.polyFill.geometry.setAttribute('position', new THREE.Float32BufferAttribute(fan, 3)); this.polyFill.geometry.computeBoundingSphere();
       this.polyLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P.flat(), 3)); this.polyLine.geometry.computeBoundingSphere();
       const stable = this.margin != null && this.margin > 0, col = stable ? 0x38bdf8 : 0xf472b6;
       this.polyFill.material.color.set(col); this.polyLine.material.color.set(stable ? 0x0284c7 : 0xdb2777);
     }
-    this.com.position.set(bp[0], 0.005, bp[1]); this.com.visible = this.opts.poly;
-    for (const m of this.prints) { const age = this.t - (m.userData.born ?? -99); m.material.opacity = this.opts.prints ? Math.max(0, 0.7 * (1 - age / 6)) : 0; m.material.color.set(rainbow ? new THREE.Color().setHSL((age * 0.15 + 0.5) % 1, 0.8, 0.6) : 0x38bdf8); }
+    this.com.position.set(bp[0], this.ground(bp[0], bp[1]) + 0.008, bp[1]); this.com.visible = this.opts.poly;
+    for (const m of this.prints) { m.renderOrder = 2; const age = this.t - (m.userData.born ?? -99); m.material.opacity = this.opts.prints ? Math.max(0, 0.7 * (1 - age / 6)) : 0; m.material.color.set(rainbow ? new THREE.Color().setHSL((age * 0.15 + 0.5) % 1, 0.8, 0.6) : 0x38bdf8); }
     // camera and shadow follow the robot
     const b = new THREE.Vector3(this.pos[0], 0.2, this.pos[1]), d = b.clone().sub(this.orbit.target); this.cam.position.add(d); this.orbit.target.copy(b);
+    this.buildTerrain();
     this.sun.position.set(this.pos[0] + 2, 4, this.pos[1] + 1.5); this.sun.target.position.set(this.pos[0], 0, this.pos[1]);
   }
-  setTheme() { this.legs.forEach((L, i) => { const c = this.ledColor(i); for (const r of [L.hipRing, L.kneeRing]) { r.material.color.copy(c); r.material.emissive.copy(c); } }); }
+  // rebuild the visible terrain patch when the robot moves 2 m from its centre (or the terrain/theme changes)
+  buildTerrain(force) {
+    const t = this.opts.terrain, bp = this.bpos();
+    this.hills.visible = this.hillLines.visible = t === 'hills'; this.blocks.visible = t === 'blocks'; this.grid.visible = t !== 'hills';
+    if (t === 'flat') return;
+    if (!force && this.terrC && this.terrC.t === t && Math.hypot(bp[0] - this.terrC.x, bp[1] - this.terrC.z) < 2) return;
+    const cx = Math.round(bp[0] / TILE) * TILE, cz = Math.round(bp[1] / TILE) * TILE; this.terrC = { t, x: cx, z: cz };
+    const rainbow = document.documentElement.dataset.theme === 'rainbow', col = new THREE.Color(), lo = new THREE.Color(0xf1f7fd), hi = new THREE.Color(0x7dd3fc);
+    if (t === 'hills') {
+      const g = this.hills.geometry, P = g.attributes.position, C = g.attributes.color, base = g.userData.base || (g.userData.base = Float32Array.from(P.array));
+      for (let i = 0; i < P.count; i++) {
+        const x = base[i * 3] + cx, z = base[i * 3 + 2] + cz, y = this.ground(x, z), f = (y + 0.07) / 0.14;
+        P.setXYZ(i, x, y, z);
+        if (rainbow) col.setHSL((0.5 + f * 0.45) % 1, 0.75, 0.82 - f * 0.12); else col.copy(lo).lerp(hi, Math.max(0, Math.min(1, f)) ** 1.4);
+        C.setXYZ(i, col.r, col.g, col.b);
+      }
+      P.needsUpdate = C.needsUpdate = true; g.computeVertexNormals(); g.computeBoundingSphere();
+      const W = this.hillLines.geometry.attributes.position, wb = this.hillLines.geometry.userData.base || (this.hillLines.geometry.userData.base = Float32Array.from(W.array));
+      for (let i = 0; i < W.count; i++) { const x = wb[i * 3] + cx, z = wb[i * 3 + 2] + cz; W.setXYZ(i, x, this.ground(x, z) + 0.003, z); }
+      W.needsUpdate = true; this.hillLines.geometry.computeBoundingSphere();
+    } else {
+      const n = Math.sqrt(this.nBlk), m = new THREE.Matrix4(); let k = 0;
+      for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
+        const x = cx + (a - n / 2 + 0.5) * TILE, z = cz + (b - n / 2 + 0.5) * TILE, y = this.ground(x, z);
+        m.makeScale(1, Math.max(0.002, y), 1).setPosition(x, Math.max(0.002, y) / 2, z); this.blocks.setMatrixAt(k, m);
+        if (rainbow) col.setHSL((0.5 + y * 5) % 1, 0.7, 0.86); else col.copy(lo).lerp(hi, y / 0.09 * 0.75); this.blocks.setColorAt(k++, col);
+      }
+      this.blocks.instanceMatrix.needsUpdate = true; this.blocks.instanceColor.needsUpdate = true; this.blocks.computeBoundingSphere();
+    }
+  }
+  setTerrain(t) { this.opts.terrain = t; this.reset(); this.buildTerrain(true); }
+  setTheme() { this.buildTerrain(true); this.legs.forEach((L, i) => { const c = this.ledColor(i); for (const r of [L.hipRing, L.kneeRing]) { r.material.color.copy(c); r.material.emissive.copy(c); } }); }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK) };
+    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base };
   }
 }

@@ -1384,6 +1384,7 @@ async function setQuad() {
 const qset = (id, key, fmt) => { $(id).oninput = () => { $(id + '-v').textContent = fmt(+$(id).value); if (quad) quad.opts[key] = +$(id).value; }; };
 qset('#q-v', 'v', x => x.toFixed(2) + ' m/s'); qset('#q-w', 'w', x => x.toFixed(2) + ' rad/s'); qset('#q-lift', 'lift', x => Math.round(x * 100) + ' cm');
 $$('#q-gait button').forEach(b => b.onclick = () => { $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
+$$('#q-terrain button').forEach(b => b.onclick = () => { $$('#q-terrain button').forEach(x => x.classList.toggle('on', x === b)); if (quad) quad.setTerrain(b.dataset.t); });
 $('#q-poly').onchange = () => { if (quad) quad.opts.poly = $('#q-poly').checked; };
 $('#q-prints').onchange = () => { if (quad) quad.opts.prints = $('#q-prints').checked; };
 $('#q-reset').onclick = () => quad && quad.reset();
@@ -1396,6 +1397,7 @@ function quadTele() {
     cell('Stability', s.margin != null ? (s.margin * 100).toFixed(1) : 'dynamic', s.margin != null ? 'cm' : '', s.margin != null && s.margin > 0 ? 'good' : 'bad'),
     cell('Statically stable', s.staticShare != null ? Math.round(s.staticShare * 100) : '—', '% of time', s.staticShare > 0.95 ? 'good' : ''),
     cell('Distance', s.dist.toFixed(1), 'm'),
+    cell('Terrain', s.terrain), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'),
     cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),
   ].join('');
   const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / 12, rainbow = document.documentElement.dataset.theme === 'rainbow';
