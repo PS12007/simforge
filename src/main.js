@@ -1482,6 +1482,7 @@ function quadTele() {
 }
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
+$('#a3-vmax').oninput = a3(A => { const v = +$('#a3-vmax').value; A.opts.vmax = v; $('#a3-vmax-v').textContent = v ? v.toFixed(1) : 'off'; A.trackErr = []; });
 $('#a3-shape').onchange = a3(A => A.setShape($('#a3-shape').value));
 $('#a3-task').onchange = a3(A => { $('#a3-shape-f').hidden = $('#a3-task').value !== 'eight'; A.setTask($('#a3-task').value); a3cap(); if ($('#a3-task').value === 'plan') A.planMotion('random'); });
 const toPlan = A => { if ($('#a3-task').value !== 'plan') { $('#a3-task').value = 'plan'; A.setTask('plan'); a3cap(); } };
@@ -1513,7 +1514,7 @@ function arm3dTele() {
     ...(s.ori != null ? [cell('Hand tilt', (s.ori * 180 / Math.PI).toFixed(1), '°', s.ori < 0.05 ? 'good' : 'bad')] : []),
     ...(s.ori != null ? [cell('Hand-down reach', s.out ? 'target outside' : 'inside', s.out ? '' : ` ${s.reach.arm.toFixed(2)} m`, s.out ? 'bad' : 'good')] : []),
     ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
-    ...($('#a3-task').value === 'eight' && s.track ? [cell('Tracking RMS', (s.track.rms * 1000).toFixed(1), ' mm', s.track.rms < 0.005 ? 'good' : ''), cell('Worst', (s.track.max * 1000).toFixed(1), ' mm')] : []),
+    ...($('#a3-task').value === 'eight' && s.track ? [cell('Tracking RMS', (s.track.rms * 1000).toFixed(1), ' mm', s.track.rms < 0.005 ? 'good' : s.track.rms > 0.02 ? 'bad' : ''), cell('Worst', (s.track.max * 1000).toFixed(1), ' mm'), cell('Joints at speed limit', s.vmax ? Math.round(s.sat * 100) : '—', s.vmax ? '%' : '')] : []),
     ...($('#a3-task').value === 'pick' && s.pick ? [cell('Stage', s.pick.stage), cell('Cubes placed', s.pick.placed, '', 'good'), cell('Cycle time', s.pick.cycle ? s.pick.cycle.toFixed(1) : '—', ' s'), cell('Planning', s.pick.planMs.toFixed(0), ' ms total'), cell('Collision frames', s.pick.coll, '', s.pick.coll ? 'bad' : 'good'), cell('Retries', s.pick.fails, '', s.pick.fails ? '' : 'good')] : []),
     ...($('#a3-task').value === 'plan' && s.plan ? (s.plan.msg && !s.plan.nodes ? [cell('Planner', s.plan.msg, '', 'bad')] : [cell('Tree nodes', s.plan.nodes.toLocaleString()), cell('Plan time', s.plan.ms.toFixed(0), 'ms'), cell('Joint path', s.plan.ok ? `${s.plan.raw.toFixed(1)} → ${s.plan.len.toFixed(1)}` : 'failed', s.plan.ok ? ' rad' : '', s.plan.ok ? 'good' : 'bad'), cell('Straight move', s.plan.straightBlocked ? 'collides' : 'clear', '', s.plan.straightBlocked ? 'bad' : '')]) : []),
   ].join('');

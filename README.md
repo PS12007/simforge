@@ -100,6 +100,17 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
   - **Click a glass sphere** to grab it with the move gizmo and drag it while the arm reacts; click the target to grab that back.
   - **Hand points down**: an orientation task (the last link's direction, via the angular-velocity Jacobian rows, weighted 0.35) stacked under the position task, solved as one m×m damped system, so the spare joints drop from n − 3 to n − 6. Median tilt over the figure-eight: 0.0–0.1° for the 6-, 12- and 20-DOF arms. The 6-DOF arm has no spare joints left and loses the path at times (p95 hand error 39 mm). The 7-DOF arm cannot do it here: it settles at 8.4° tilt and 46 mm hand error on all three scenes. **Why** (checked): its last joint only rolls the hand about its own axis, so with the hand pointing down its last two links (0.42 m) hang straight below the wrist, leaving 0.84 m of reach from the shoulder. Most of the figure-eight sits outside that: the point (0, 0.75, 0.66) needs 1.03 m. IK from 8 random starts × 600 iterations reached only the 2 lowest of 12 sampled points, while the 6-DOF arm reached 10. With hand-down on, the scene shows that **reach bubble** (it turns pink when the target leaves it), and the panel reports it. Holding orientation also costs avoidance: the 12-DOF snake now grazes one scene (−10 cm), and the 20-DOF tentacle still clears all three (0.7–9.6 cm).
   - **Trace a shape**: figure-eight, trefoil knot (a true 3D curve), heart, five-point star (sharp corners), cone spiral (three turns up and down) or Lissajous 3:2. The curve is shown as a faint dashed guide, and the hand leaves a thick glowing ribbon trail (three.js Line2, fading toward its tail). Switching shape moves the spheres if any sits on the new curve. Measured, 15 s per pair, 4 robots × 6 shapes: tracking RMS 0.1–0.3 mm, worst 1 mm. This is kinematic tracking (IK on a target moving at 0.7 rad/s of curve parameter, with no motor dynamics), so it shows the IK keeps up even at the star's corners, not how a real arm would follow.
+  - **Joint speed limit** (slider, default 2 rad/s, 0 = off): IK says where each joint should be; each joint motor then gets there at no more than that speed, with acceleration up to 8× it and braking in time. A joint ring glows pink while its joint is at the limit. This turns the shape tracking above into a real test. Measured tracking RMS (mm) per shape, 15 s:
+
+    | Robot · limit | eight | trefoil | heart | star | spiral | Lissajous |
+    |---|---|---|---|---|---|---|
+    | 6-DOF · 3 rad/s | 1.2 | 1.1 | 0.2 | 0.6 | 3.1 | 8.9 |
+    | 6-DOF · 1.5 | 4.4 | 4.5 | 0.9 | 2.3 | 10.7 | 33.6 |
+    | 6-DOF · 0.8 | 31 | 60 | 4.6 | 7.7 | 62 | 205 |
+    | 12-DOF · 0.8 | 3.6 | 2.6 | 1.1 | 1.9 | 6.9 | 14.5 |
+    | 20-DOF · 0.8 | 1.8 | 0.8 | 0.2 | 0.7 | 3.2 | 8.6 |
+
+    The extra joints share the motion, so the same per-joint speed limit costs a redundant arm far less: at 0.8 rad/s the 20-DOF arm tracks the Lissajous 24× more closely than the 6-DOF one. Unlimited, every arm was at 0.1–0.3 mm. The limit applies to following, shapes and reaching; planned motions (plan, pick and place) run at their own fixed joint speed.
   - **Pick and place** (Task list): a pink cube sits on a glass pedestal, and a pink pad marks a second pedestal. The arm, hand pointing down, makes 8 moves in a loop:
     1. RRT-Connect to 13 cm above the cube;
     2. straight descent (the approach);

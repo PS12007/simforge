@@ -62,7 +62,7 @@ function solve(M, b) {
 
 export class Arm3D {
   constructor(host, hooks = {}) {
-    this.host = host; this.hooks = hooks; this.opts = { avoid: true, ellipsoid: true, cloud: false, trail: true, task: 'follow' };
+    this.host = host; this.hooks = hooks; this.opts = { avoid: true, ellipsoid: true, cloud: false, trail: true, task: 'follow', vmax: 2 };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap;
     R.toneMapping = THREE.ACESFilmicToneMapping; R.toneMappingExposure = 1.05;
@@ -122,7 +122,7 @@ export class Arm3D {
   rnd() { this.seed = (this.seed * 16807) % 2147483647; return this.seed / 2147483647; }
   setTheme() { // joint rings: icy blues, or a full spectrum along the chain in Rainbow
     const rainbow = document.documentElement.dataset.theme === 'rainbow', n = this.joints?.length || 0;
-    this.joints?.forEach((j, i) => { const c = rainbow ? new THREE.Color().setHSL((0.55 + i / Math.max(1, n) * 0.95) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.05 * Math.sin(i * 0.9), 0.9, 0.5 + 0.12 * (i % 2)); j.ring.material.color.copy(c); j.ring.material.emissive.copy(c); });
+    this.joints?.forEach((j, i) => { const c = rainbow ? new THREE.Color().setHSL((0.55 + i / Math.max(1, n) * 0.95) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.05 * Math.sin(i * 0.9), 0.9, 0.5 + 0.12 * (i % 2)); j.ring.material.color.copy(c); j.ring.material.emissive.copy(c); j.baseCol = c.clone(); });
     this.ell.material.color.set(rainbow ? 0xc084fc : 0x38bdf8);
   }
   setRobot(id) {
@@ -246,6 +246,7 @@ export class Arm3D {
     return en;
   }
   sync() {
+    if (this.joints) this.joints.forEach((j, i) => { if (!j.baseCol) return; const hot = this.satJ && this.satJ[i]; j.heat = (j.heat || 0) + ((hot ? 1 : 0) - (j.heat || 0)) * 0.25; const c = j.baseCol.clone().lerp(new THREE.Color(0xec4899), j.heat); j.ring.material.color.copy(c); j.ring.material.emissive.copy(c); });
     const P = this.P, up = new THREE.Vector3(0, 1, 0);
     for (let i = 0; i < this.n; i++) {
       const a = new THREE.Vector3(...P[i]), b = new THREE.Vector3(...P[i + 1]), d = b.clone().sub(a), L = d.length(), j = this.joints[i], link = this.links[i];
@@ -539,10 +540,26 @@ export class Arm3D {
       else if (E && this.tc.object !== this.startMarker) this.startMarker.position.set(...this.P[this.n]);
       this.sync(); return;
     }
+    const q0 = Float64Array.from(this.q);
     for (let k = 0; k < 4; k++) this.ik();
+    this.limitJoints(q0, dt);
     this.sync();
+  }
+  // joint motors: IK gives where each joint should be; with a speed limit the joint gets there at most vmax rad/s,
+  // with acceleration ≤ 8·vmax rad/s² and braking in time (v ≤ √(2·a·distance)), so fast or cornering targets lag
+  limitJoints(q0, dt) {
+    const vm = this.opts.vmax; if (!vm || dt <= 0) { this.satShare = 0; this.satJ = null; return; }
+    const n = this.n, am = vm * 8; if (!this.qd || this.qd.length !== n) this.qd = new Float64Array(n);
+    let sat = 0;
+    for (let i = 0; i < n; i++) {
+      const dq = this.q[i] - q0[i], vb = Math.sqrt(2 * am * Math.abs(dq)), vdes = Math.sign(dq) * Math.min(vm, vb, Math.abs(dq) / dt);
+      const dv = Math.max(-am * dt, Math.min(am * dt, vdes - this.qd[i])); this.qd[i] += dv; this.q[i] = q0[i] + this.qd[i] * dt;
+      const at = Math.abs(this.qd[i]) > vm * 0.98; if (at) sat++; (this.satJ ||= [])[i] = at;
+    }
+    this.satShare = sat / n;
+    this.fk(); const t = this.target.position; this.err = norm(sub([t.x, t.y, t.z], this.P[n]));
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.fat?.material.resolution.set(w, h); this.guide?.material.resolution.set(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { const te = this.trackErr || []; return { shape: this.opts.shape || 'eight', track: te.length ? { rms: Math.sqrt(te.reduce((a, e) => a + e * e, 0) / te.length), max: Math.max(...te) } : null, pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { const te = this.trackErr || []; return { vmax: this.opts.vmax || 0, sat: this.satShare || 0, shape: this.opts.shape || 'eight', track: te.length ? { rms: Math.sqrt(te.reduce((a, e) => a + e * e, 0) / te.length), max: Math.max(...te) } : null, pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
