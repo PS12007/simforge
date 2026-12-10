@@ -279,6 +279,54 @@ export function prm(g, start, goal, opts = {}) {
   return { ok, path, cells: [], edges, expanded: n, ms: performance.now() - t0 };
 }
 
+// ── Harmonic potential field (Connolly, Burns & Weiss 1990) ────
+// Solve Laplace's equation ∇²ψ = 0 on free space with ψ = 0 on walls and ψ = 1 at the goal (SOR).
+// A harmonic function has no local extrema inside the domain, so plain hill-climbing on ψ always
+// reaches the goal: the potential field without its traps. ψ is solved as 1 − φ so that values far
+// from the goal decay towards 0 (fine in float64) instead of crowding against 1.
+export function harmonic(g, start, goal, opts = {}) {
+  const t0 = performance.now(), W = g.w, H = g.h, N = W * H, psi = new Float64Array(N), free = new Uint8Array(N);
+  const gi = Math.floor(goal[1]) * W + Math.floor(goal[0]), si = Math.floor(start[1]) * W + Math.floor(start[0]);
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) if (g.c[y * W + x] === 0) free[y * W + x] = 1;
+  for (const i of [si, gi]) if (g.c[i] !== 1) free[i] = 1; // start/goal may sit in the inflation margin
+  if (!free[gi] || !free[si]) return { ok: false, path: [], cells: [], edges: [], expanded: 0, ms: performance.now() - t0 };
+  free[gi] = 0; psi[gi] = 1;
+  const idx = []; for (let i = 0; i < N; i++) if (free[i]) idx.push(i);
+  // Gauss–Seidel from ψ = 0 (no over-relaxation): the iterates rise monotonically, so they stay positive
+  // and subharmonic (each cell ≤ its neighbours' mean). A subharmonic field has no strict interior
+  // maximum either, so the climb is safe even before full convergence. Sweeps alternate direction to
+  // carry the value round corners faster.
+  const maxIt = opts.iters ?? 2500; let it = 0;
+  for (; it < maxIt; it++) {
+    let worst = 0;
+    const fwd = !(it & 1);
+    for (let k = fwd ? 0 : idx.length - 1; fwd ? k < idx.length : k >= 0; k += fwd ? 1 : -1) {
+      const i = idx[k], v = (psi[i - 1] + psi[i + 1] + psi[i - W] + psi[i + W]) * 0.25, r = (v - psi[i]) / Math.max(v, 1e-300);
+      psi[i] = v; if (r > worst) worst = r;
+    }
+    if (worst < 1e-4 && it > 50) break;
+  }
+  // hill-climb ψ over the 8-neighbourhood, no corner cutting
+  const path = [[si % W + .5, (si / W | 0) + .5]], seen = new Set([si]); let cur = si, ok = false;
+  for (let step = 0; step < N; step++) {
+    if (cur === gi) { ok = true; break; }
+    const x = cur % W, y = cur / W | 0; let best = -1, bv = psi[cur];
+    for (let oy = -1; oy <= 1; oy++) for (let ox = -1; ox <= 1; ox++) {
+      if (!ox && !oy) continue; const j = cur + oy * W + ox;
+      if (j !== gi && !free[j]) continue;
+      if (ox && oy && (g.c[cur + ox] !== 0 || g.c[cur + oy * W] !== 0)) continue;
+      if (psi[j] > bv || (j === gi)) { bv = j === gi ? Infinity : psi[j]; best = j; }
+    }
+    if (best < 0 || seen.has(best)) break; // flat (float underflow) or no ascent
+    seen.add(best); cur = best; path.push([cur % W + .5, (cur / W | 0) + .5]);
+  }
+  if (ok) path[path.length - 1] = [goal[0], goal[1]];
+  path[0] = [start[0], start[1]];
+  // animate as the field's level sets: cells in order of decreasing ψ, i.e. a wave flowing out of the goal
+  const cells = idx.slice().sort((a, b) => psi[b] - psi[a]);
+  return { ok, path, cells, edges: [], expanded: idx.length, iters: it, ms: performance.now() - t0 };
+}
+
 // ── D* Lite (Koenig & Likhachev 2002), 8-connected, incremental ────
 export class DStarLite {
   constructor(g, start, goal) {
@@ -364,6 +412,7 @@ export const PLANNERS = [
   { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#be185d', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
   { id: 'hybrid', name: 'Hybrid A*', fam: 'kinematic', fn: hybridAstar, color: '#0f766e', blurb: 'A* over (x, y, θ) with car-like arcs (min turn radius 0.8 m), forward and reverse. Paths a real car can drive, including three-point turns.' },
   { id: 'qlearn', name: 'Q-learning', fam: 'learning', fn: qlearn, color: '#b83280', blurb: 'Tabular RL agent trained from scratch on this map (1,500 episodes, potential-based shaping), then follows its greedy policy. Replay shows the learned value map V(s) and policy arrows.' },
+  { id: 'harmonic', name: 'Harmonic field', fam: 'field', fn: harmonic, color: '#14b8a6', blurb: 'Solves Laplace’s equation over free space (walls 1, goal 0) by Gauss–Seidel sweeps, then rolls downhill. Harmonic functions have no local minima, so unlike a plain potential field it cannot get trapped; routes stay centred in corridors. “Expanded” is the number of free cells solved.' },
   { id: 'prm', name: 'PRM', fam: 'sampling', fn: prm, color: '#2c5282', blurb: 'Build a roadmap of random free samples, then search it.' },
 ];
 export const plannerById = id => PLANNERS.find(p => p.id === id);
