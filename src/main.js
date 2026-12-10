@@ -1512,6 +1512,7 @@ function arm3dTele() {
     ...(s.ori != null ? [cell('Hand tilt', (s.ori * 180 / Math.PI).toFixed(1), '°', s.ori < 0.05 ? 'good' : 'bad')] : []),
     ...(s.ori != null ? [cell('Hand-down reach', s.out ? 'target outside' : 'inside', s.out ? '' : ` ${s.reach.arm.toFixed(2)} m`, s.out ? 'bad' : 'good')] : []),
     ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
+    ...($('#a3-task').value === 'pick' && s.pick ? [cell('Stage', s.pick.stage), cell('Cubes placed', s.pick.placed, '', 'good'), cell('Cycle time', s.pick.cycle ? s.pick.cycle.toFixed(1) : '—', ' s'), cell('Planning', s.pick.planMs.toFixed(0), ' ms total'), cell('Collision frames', s.pick.coll, '', s.pick.coll ? 'bad' : 'good'), cell('Retries', s.pick.fails, '', s.pick.fails ? '' : 'good')] : []),
     ...($('#a3-task').value === 'plan' && s.plan ? (s.plan.msg && !s.plan.nodes ? [cell('Planner', s.plan.msg, '', 'bad')] : [cell('Tree nodes', s.plan.nodes.toLocaleString()), cell('Plan time', s.plan.ms.toFixed(0), 'ms'), cell('Joint path', s.plan.ok ? `${s.plan.raw.toFixed(1)} → ${s.plan.len.toFixed(1)}` : 'failed', s.plan.ok ? ' rad' : '', s.plan.ok ? 'good' : 'bad'), cell('Straight move', s.plan.straightBlocked ? 'collides' : 'clear', '', s.plan.straightBlocked ? 'bad' : '')]) : []),
   ].join('');
   const cv = $('#a3-joints'), c = cv.getContext('2d'), W = cv.width, H = cv.height, n = s.q.length, bw = (W - 20) / n, mid = H / 2, rainbow = document.documentElement.dataset.theme === 'rainbow';

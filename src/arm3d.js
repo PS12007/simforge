@@ -164,6 +164,7 @@ export class Arm3D {
       this.obs.push({ c, r });
     }
     this.drawObs();
+    if (this.opts.task === 'pick') { this.exec = null; this.setupPick(); }
   }
   // one glass sphere (+ halo) per obstacle; rebuilt whenever spheres are added, removed or resized
   drawObs(sel = -1) {
@@ -251,7 +252,7 @@ export class Arm3D {
       link.material.color.setRGB(1, near < 0.02 ? 0.72 : 1, near < 0.02 ? 0.86 : 1); // blush pink when grazing an obstacle
     }
     const tip = new THREE.Vector3(...P[this.n]), prev = new THREE.Vector3(...P[this.n - 1]);
-    if (this.opts.down && this.reach) {
+    if (this.opts.down && this.reach && this.opts.task !== 'pick') {
       const c = [P[1][0], P[1][1] - this.reach.hang, P[1][2]], t = this.target.position;
       this.reachMesh.position.set(...c); this.reachMesh.scale.setScalar(this.reach.arm); this.reachMesh.visible = true;
       this.outOfReach = Math.hypot(t.x - c[0], t.y - c[1], t.z - c[2]) > this.reach.arm;
@@ -285,11 +286,12 @@ export class Arm3D {
     for (let i = 0; i < this.n; i++) {
       const a = P[i], b = P[i + 1], ab = sub(b, a), L2 = ab[0] ** 2 + ab[1] ** 2 + ab[2] ** 2;
       for (const o of this.obs) { const t = Math.max(0, Math.min(1, ((o.c[0] - a[0]) * ab[0] + (o.c[1] - a[1]) * ab[1] + (o.c[2] - a[2]) * ab[2]) / L2)); if (norm(sub(o.c, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])) < o.r + rad) return true; }
+      if (this.pk) for (const pd of this.pk.peds) for (let j = 0; j <= 8; j++) { const x = a[0] + ab[0] * j / 8, y = a[1] + ab[1] * j / 8, z = a[2] + ab[2] * j / 8; if (y < pd.h + rad && Math.hypot(x - pd.x, z - pd.z) < pd.r + rad) return true; }
     }
     return false;
   }
   qdist(a, b) { let s = 0; for (let i = 0; i < this.n; i++) s += (a[i] - b[i]) ** 2; return Math.sqrt(s); }
-  edgeFree(a, b) { const k = Math.ceil(this.qdist(a, b) / 0.04); for (let j = 1; j <= k; j++) { const t = j / k, q = a.map((x, i) => x + (b[i] - x) * t); if (this.collides(q)) return false; } return true; }
+  edgeFree(a, b) { const k = Math.ceil(this.qdist(a, b) / 0.02); for (let j = 1; j <= k; j++) { const t = j / k, q = a.map((x, i) => x + (b[i] - x) * t); if (this.collides(q)) return false; } return true; }
   // IK on a copy of the state: the goal configuration for a hand target, with null-space avoidance
   solveIK(target, q0) {
     const save = { q: this.q, P: this.P, A: this.A, tgt: this.target.position.clone() };
@@ -361,6 +363,85 @@ export class Arm3D {
     this.startMarker.position.set(...this.P[this.n]); this.holdStart = false;
     this.exec = r.path ? { path: r.path, k: 0, f: 0 } : null; this.trailArr = []; this.trailK = 1;
   }
+  // ---------- pick and place ----------
+  // the best collision-free IK solution for a hand target (closest to qs in joint space), or null
+  ikGoal(tgt, qs, n = 30) {
+    let best = null;
+    for (let k = 0; k < n; k++) { const g = this.solveIK(tgt, k < 10 ? qs.map(x => x + (k ? (this.rnd() - .5) * 1.0 : 0)) : qs.map(() => (this.rnd() * 2 - 1) * LIM * 0.9)); if (g.err < 0.008 && !this.collides(g.q) && (!best || this.qdist(qs, g.q) < this.qdist(qs, best.q))) best = g; if (best && k >= 10) break; }
+    return best ? best.q : null;
+  }
+  grip() { return this.def.r * 1.1; } // hand cone length past the tip
+  setupPick() {
+    this.clearPick(); this.opts.down = true;
+    const pk = this.pk = { peds: [], stage: 'plan', placed: 0, fails: 0, planMs: 0, coll: 0, carry: false, wait: 0, cycleT: null, t0: this.t, grip: 1 };
+    const g = new THREE.Group(); this.pickGroup = g; this.scene.add(g);
+    pk.cube = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.05, 0.05), new THREE.MeshPhysicalMaterial({ color: 0xf472b6, emissive: 0xec4899, emissiveIntensity: 0.35, roughness: 0.25, clearcoat: 1 })); pk.cube.castShadow = true; g.add(pk.cube);
+    // gripper fingers on the hand (local +Y is the pointing direction)
+    if (!this.fingers) { this.fingers = [-1, 1].map(sg => { const f = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.045, 0.02), new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.4, clearcoat: 1 })); f.userData.sg = sg; this.hand.add(f); return f; }); }
+    this.fingers.forEach(f => f.visible = true);
+    pk.from = this.newPedestal(null); pk.to = this.newPedestal(pk.from);
+    if (!pk.from || !pk.to) { pk.stage = 'no room: try New obstacles'; return; }
+    pk.cube.position.set(pk.from.x, pk.from.h + 0.025, pk.from.z);
+    this.drawPeds();
+  }
+  clearPick() { if (this.pickGroup) { this.scene.remove(this.pickGroup); this.pickGroup.traverse(o => o.geometry?.dispose()); this.pickGroup = null; } this.pk = null; if (this.fingers) this.fingers.forEach(f => f.visible = false); }
+  // a pedestal whose top the hand can reach from above, clear of the spheres, the base and the other pedestal
+  newPedestal(other) {
+    const pk = this.pk, keep = pk.peds.slice();
+    for (let g = 0; g < 120; g++) {
+      const th = this.rnd() * 6.283, rr = 0.42 + this.rnd() * 0.38, x = Math.cos(th) * rr, z = Math.sin(th) * rr, h = 0.12 + this.rnd() * 0.45, pd = { x, z, h, r: 0.045 };
+      if (other && Math.hypot(x - other.x, z - other.z) < 0.45) continue;
+      if (this.obs.some(o => Math.hypot(o.c[0] - x, o.c[2] - z) < o.r + 0.12 && o.c[1] - o.r < h + 0.3)) continue;
+      pk.peds = keep.concat([pd]);
+      const top = [x, h + 0.05 + this.grip(), z], pre = [x, top[1] + 0.13, z];
+      const q1 = this.ikGoal(pre, Array.from(this.q), 14); const q2 = q1 && this.ikGoal(top, q1, 10);
+      if (q1 && q2 && this.edgeFree(q1, q2)) { pk.peds = keep.concat([pd]); return pd; }
+    }
+    pk.peds = keep; return null;
+  }
+  drawPeds() {
+    const g = this.pickGroup, pk = this.pk, rainbow = document.documentElement.dataset.theme === 'rainbow';
+    g.children.filter(o => o.userData.ped).forEach(o => { g.remove(o); o.geometry.dispose(); });
+    for (const [pd, isTo] of [[pk.from, false], [pk.to, true]]) {
+      const col = isTo ? 0xec4899 : (rainbow ? 0xa78bfa : 0x38bdf8);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(pd.r, pd.r * 1.15, pd.h, 28), new THREE.MeshPhysicalMaterial({ color: 0xe0f2fe, roughness: 0.1, transmission: 0.6, thickness: 0.2, transparent: true, opacity: 0.9, clearcoat: 1 }));
+      m.position.set(pd.x, pd.h / 2, pd.z); m.castShadow = true; m.userData.ped = true; g.add(m);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(pd.r * 1.35, 0.006, 8, 40), new THREE.MeshBasicMaterial({ color: col, toneMapped: false })); ring.rotation.x = Math.PI / 2; ring.position.set(pd.x, pd.h + 0.004, pd.z); ring.userData.ped = true; g.add(ring);
+      if (isTo) { const pad = new THREE.Mesh(new THREE.CircleGeometry(pd.r * 1.3, 32), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25, depthWrite: false })); pad.rotation.x = -Math.PI / 2; pad.position.set(pd.x, pd.h + 0.003, pd.z); pad.userData.ped = true; g.add(pad); }
+    }
+  }
+  // queue one motion: a planned (RRT-Connect) move, or a short straight joint move (approach / retreat)
+  moveTo(tgt, planned) {
+    const pk = this.pk, qs = Array.from(this.q), qg = this.ikGoal(tgt, qs, planned ? 30 : 8);
+    if (!qg) return false;
+    if (!planned) { if (!this.edgeFree(qs, qg)) return false; this.exec = { path: [qs, qg], k: 0, f: 0, slow: true }; return true; }
+    const r = this.rrtConnect(qs, qg); pk.planMs += r.ms; if (!r.path) return false;
+    this.drawTrees(r.trees, r.path); this.exec = { path: r.path, k: 0, f: 0 }; return true;
+  }
+  tickPick(dt) {
+    const pk = this.pk; if (!pk || !pk.from || !pk.to) return;
+    const E = this.exec;
+    if (E && E.k < E.path.length - 1) { // advance along the path (approach/retreat at a third of the speed)
+      let move = (E.slow ? 0.55 : 1.6) * dt;
+      while (move > 0 && E.k < E.path.length - 1) { const a = E.path[E.k], b = E.path[E.k + 1], L = this.qdist(a, b), left = L * (1 - E.f); if (move >= left) { move -= left; E.k++; E.f = 0; } else { E.f += move / L; move = 0; } }
+      const a = E.path[E.k], b = E.path[Math.min(E.k + 1, E.path.length - 1)]; for (let i = 0; i < this.n; i++) this.q[i] = a[i] + (b[i] - a[i]) * E.f;
+      this.fk(); if (this.collides(Array.from(this.q))) pk.coll++;
+    } else if (pk.wait > 0) { pk.wait -= dt; }
+    else {
+      const top = pd => [pd.x, pd.h + 0.05 + this.grip(), pd.z], pre = pd => { const t = top(pd); return [t[0], t[1] + 0.13, t[2]]; };
+      const next = { plan: () => this.moveTo(pre(pk.from), true) && 'descend', descend: () => this.moveTo(top(pk.from), false) && 'grip', grip: () => { pk.carry = true; pk.wait = 0.35; return 'lift'; },
+        lift: () => this.moveTo(pre(pk.from), false) && 'carry', carry: () => this.moveTo(pre(pk.to), true) && 'lower', lower: () => this.moveTo(top(pk.to), false) && 'release',
+        release: () => { const c = pk.cube.position; pk.relErr = Math.max(pk.relErr || 0, Math.hypot(c.x - pk.to.x, c.y - (pk.to.h + 0.025), c.z - pk.to.z)); pk.carry = false; pk.wait = 0.35; pk.cube.position.set(pk.to.x, pk.to.h + 0.025, pk.to.z); pk.cube.quaternion.identity(); return 'retreat'; },
+        retreat: () => this.moveTo(pre(pk.to), false) && 'swap',
+        swap: () => { pk.placed++; pk.cycleT = this.t - pk.t0; pk.t0 = this.t; const nt = this.newPedestal(pk.to); if (!nt) return 'no room for a new pad'; pk.from = pk.to; pk.to = nt; pk.peds = [pk.from, pk.to]; this.drawPeds(); return 'plan'; } }[pk.stage];
+      if (next) { const st = next(); if (st) pk.stage = st; else { pk.fails++; if (pk.fails % 3 === 0) { const nt = this.newPedestal(pk.from); if (nt) { pk.to = nt; pk.peds = [pk.from, pk.to]; this.drawPeds(); } } } }
+    }
+    // gripper: open while approaching, closed while carrying; the cube rides in the fingers
+    pk.grip += ((pk.carry ? 0 : 1) - pk.grip) * Math.min(1, dt * 10);
+    if (this.fingers) this.fingers.forEach(f => f.position.set(f.userData.sg * (0.031 + 0.014 * pk.grip), this.grip() + 0.012, 0));
+    if (pk.carry) { const P = this.P, tip = new THREE.Vector3(...P[this.n]), dir = tip.clone().sub(new THREE.Vector3(...P[this.n - 1])).normalize(); pk.cube.position.copy(tip).addScaledVector(dir, this.grip() + 0.025); pk.cube.quaternion.copy(this.hand.quaternion); }
+    this.target.position.copy(pk.cube.position); this.target.visible = false;
+  }
   drawGhost(q) {
     if (this.ghost) { this.scene.remove(this.ghost); this.ghost.traverse(o => o.geometry?.dispose()); }
     const P = this.fk(q), g = this.ghost = new THREE.Group(), mat = new THREE.MeshBasicMaterial({ color: 0xec4899, transparent: true, opacity: 0.18, depthWrite: false }), up = new THREE.Vector3(0, 1, 0);
@@ -395,14 +476,18 @@ export class Arm3D {
     this.obsGroup.children.forEach(o => { if (o.userData.k != null) o.material.emissiveIntensity = o === obj ? 0.5 : 0; });
   }
   setTask(t) {
+    if (t !== 'pick' && this.pk) { this.clearPick(); this.opts.down = this.userDown ?? false; this.target.visible = true; }
+    if (t === 'pick' && !this.pk) { this.userDown = this.opts.down; }
     if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach();
     this.startMarker.visible = t === 'plan'; if (this.ghost) this.ghost.visible = t === 'plan';
-    if (t === 'plan') { this.startMarker.position.set(...this.P[this.n]); this.holdStart = false; this.grab(this.target); } }
+    if (t === 'plan') { this.startMarker.position.set(...this.P[this.n]); this.holdStart = false; this.grab(this.target); }
+    if (t === 'pick') this.setupPick(); }
   nextReach() { for (let g = 0; g < 80; g++) { const th = this.rnd() * 6.283, r = 0.3 + this.rnd() * 0.6, p = [Math.cos(th) * r, 0.15 + this.rnd() * 1.0, Math.sin(th) * r]; if (this.obs.every(o => norm(sub(p, o.c)) > o.r + 0.08) && norm(p) < this.def.len.reduce((a, b) => a + b) * 0.85) { this.target.position.set(...p); this.reachT = 0; return; } } }
   tick(dt) {
     this.t += dt;
     if (this.opts.task === 'eight') { this.target.position.set(...this.eightAt(this.t * 0.7)); }
     if (this.opts.task === 'reach' && ((this.err ?? 1) < 0.01 || (this.reachT = (this.reachT || 0) + dt) > 4)) { this.reached = (this.reached || 0) + ((this.err ?? 1) < 0.01 ? 1 : 0); this.nextReach(); }
+    if (this.opts.task === 'pick') { this.tickPick(dt); this.sync(); return; }
     if (this.opts.task === 'plan') { // execute the planned joint path at a fixed joint speed, then hold
       const E = this.exec;
       if (E && E.k < E.path.length - 1) {
@@ -422,5 +507,5 @@ export class Arm3D {
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { return { pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
