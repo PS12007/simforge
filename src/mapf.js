@@ -157,3 +157,67 @@ export function solvePrioritized(g, tasks, seed = 1, restarts = 8) {
   }
   return { ...stats(tasks.map(() => null), t0, { method: 'prioritized', attempts: restarts + 1, pops }), ok: false };
 }
+
+// ── Conflict-Based Search (Sharon, Stern, Felner & Sturtevant 2015) ──
+// High level: best-first over constraint trees, ordered by sum of costs. Each node plans every
+// robot alone (low-level space-time A* that respects that robot's constraints), finds the earliest
+// conflict (two centres within Chebyshev 1 at step t), and splits into two children: robot i may
+// not be at its cell at t, or robot j may not be at its cell at t. The first conflict-free node
+// popped is optimal for sum of costs (under this conflict model). Exponential in the worst case,
+// so it runs under a node and time budget and reports when it gives up.
+function lowLevel(g, s, t, h, cons, T = 500, budget = 120000) {
+  const W = g.w, NC = W * g.h, key = (c, k) => k * NC + c;
+  let lastGoal = -1; const gc = t[1] * W + t[0];
+  for (const k of cons) if (k % NC === gc) lastGoal = Math.max(lastGoal, Math.floor(k / NC));
+  const open = new Heap(), par = new Map(), seen = new Set(), s0 = s[1] * W + s[0];
+  if (cons.has(key(s0, 0))) return null;
+  // tie-break on larger g (deeper) for fewer expansions: key f*1024 - g
+  open.push(h[s0] * 1024, key(s0, 0)); seen.add(key(s0, 0));
+  let pops = 0;
+  while (open.size && pops < budget) {
+    const k = open.pop(); pops++;
+    const step = Math.floor(k / NC), c = k - step * NC, x = c % W, y = (c / W) | 0;
+    if (c === gc && step > lastGoal) { const path = []; let q = k; while (q !== undefined) { const cc = q % NC; path.push([cc % W, (cc / W) | 0]); q = par.get(q); } return path.reverse(); }
+    if (step >= T) continue;
+    for (const [nx, ny] of moves(g, x, y)) {
+      const nc = ny * W + nx, nk = key(nc, step + 1);
+      if (seen.has(nk) || h[nc] < 0 || cons.has(nk)) continue;
+      seen.add(nk); par.set(nk, k); open.push((step + 1 + h[nc]) * 1024 - (step + 1), nk);
+    }
+  }
+  return null;
+}
+function firstConflict(paths) {
+  const T = Math.max(...paths.map(p => p.length)), at = (p, t) => p[Math.min(t, p.length - 1)];
+  for (let t = 0; t < T; t++) for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++) {
+    const a = at(paths[i], t), b = at(paths[j], t);
+    if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= 1) return { t, i, j, a, b };
+  }
+  return null;
+}
+export function solveCBS(g, tasks, { maxNodes = 4000, maxMs = 2500 } = {}) {
+  const t0 = performance.now(), W = g.w, NC = W * g.h, hs = tasks.map(({ t }) => bfsSteps(g, t));
+  const cost = ps => ps.reduce((s, p) => s + p.length - 1, 0);
+  const rootCons = tasks.map(() => new Set());
+  const rootPaths = tasks.map(({ s, t }, i) => lowLevel(g, s, t, hs[i], rootCons[i]));
+  if (rootPaths.some(p => !p)) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: 0 }), ok: false };
+  const open = new Heap(), nodes = []; let expanded = 0;
+  const push = n => { nodes.push(n); open.push(n.cost * 1e4 + n.nconf, nodes.length - 1); };
+  const countC = ps => countConflicts(ps).n;
+  push({ cons: rootCons, paths: rootPaths, cost: cost(rootPaths), nconf: countC(rootPaths) });
+  while (open.size) {
+    if (expanded >= maxNodes || performance.now() - t0 > maxMs) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded, budget: true }), ok: false, budget: true };
+    const n = nodes[open.pop()]; expanded++;
+    const c = firstConflict(n.paths);
+    if (!c) return stats(n.paths, t0, { method: 'cbs', nodes: expanded });
+    for (const [ag, pos] of [[c.i, c.a], [c.j, c.b]]) {
+      const cons = n.cons.slice(); cons[ag] = new Set(n.cons[ag]);
+      // constrain the agent's position at t; if it is parked at its goal, forbid the goal at t
+      cons[ag].add(c.t * NC + pos[1] * W + pos[0]);
+      const p = lowLevel(g, tasks[ag].s, tasks[ag].t, hs[ag], cons[ag]); if (!p) continue;
+      const paths = n.paths.slice(); paths[ag] = p;
+      push({ cons, paths, cost: cost(paths), nconf: countC(paths) });
+    }
+  }
+  return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: expanded }), ok: false };
+}

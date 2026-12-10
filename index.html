@@ -210,7 +210,7 @@
     <!-- LOCALIZE -->
     <section data-for="fleet" hidden>
       <h2>Fleet <em>no collisions</em></h2>
-      <p class="lede">Several robots share one floor, each with its own goal (□ start, ✕ goal). Planned one by one, their routes cross and they crash. <b>Prioritized planning</b> plans them in turn through <i>space-time</i>, reserving each robot's cells at each step so the next one waits or detours.</p>
+      <p class="lede">Several robots share one floor, each with its own goal (□ start, ✕ goal). Planned one by one, their routes cross and they crash. <b>Prioritized planning</b> plans them in turn through <i>space-time</i>, reserving each robot's cells at each step so the next one waits or detours. <b>CBS</b> (conflict-based search) branches on every collision and returns the plan with the fewest total steps.</p>
       <div class="row gap wrap">
         <label class="field inline"><span>Robots</span><select id="fleet-n"><option>2</option><option selected>4</option><option>6</option><option>8</option><option>10</option></select></label>
         <label class="field inline"><span>Traffic</span><select id="fleet-kind"><option value="random">Random trips</option><option value="cross" selected>Cross traffic</option></select></label>
