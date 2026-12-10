@@ -47,12 +47,25 @@ export class View3D {
   }
   resize() { const r = this.host.getBoundingClientRect(); if (!r.width) return; this.renderer.setSize(r.width, r.height); this.camera.aspect = r.width / r.height; this.camera.updateProjectionMatrix(); }
   // world coords: x → x, grid y → z
-  setWorld(grid, goal) {
+  setWorld(grid, goal, waypoints = []) {
     this.grid = grid; this.world.clear();
     const W = grid.w, H = grid.h;
     // floor with drafting grid
     const cv = document.createElement('canvas'); cv.width = W * 8; cv.height = H * 8; const c = cv.getContext('2d');
     c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, cv.width, cv.height);
+    // terrain painted into the floor texture: grass tufts / mud ripples
+    if (grid.t && grid.t.some(v => v)) {
+      const fill = [null, '#dfe6cf', '#dccdb5'];
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const t = grid.t[y * W + x]; if (t) { c.fillStyle = fill[t]; c.fillRect(x * 8, y * 8, 8, 8); } }
+      c.lineWidth = 1;
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        const t = grid.t[y * W + x]; if (!t || (x + y) % 2) continue; const X = x * 8, Y = y * 8;
+        c.beginPath();
+        if (t === 1) { c.strokeStyle = 'rgba(62,110,44,0.6)'; c.moveTo(X + 2, Y + 3); c.lineTo(X + 4, Y + 6); c.lineTo(X + 6, Y + 3); }
+        else { c.strokeStyle = 'rgba(110,74,38,0.55)'; c.moveTo(X, Y + 4); c.quadraticCurveTo(X + 2, Y + 2, X + 4, Y + 4); c.quadraticCurveTo(X + 6, Y + 6, X + 8, Y + 4); }
+        c.stroke();
+      }
+    }
     c.strokeStyle = 'rgba(31,78,140,0.10)'; for (let x = 0; x <= W; x++) { c.beginPath(); c.moveTo(x * 8, 0); c.lineTo(x * 8, cv.height); c.stroke(); } for (let y = 0; y <= H; y++) { c.beginPath(); c.moveTo(0, y * 8); c.lineTo(cv.width, y * 8); c.stroke(); }
     c.strokeStyle = 'rgba(31,78,140,0.25)'; for (let x = 0; x <= W; x += 4) { c.beginPath(); c.moveTo(x * 8, 0); c.lineTo(x * 8, cv.height); c.stroke(); } for (let y = 0; y <= H; y += 4) { c.beginPath(); c.moveTo(0, y * 8); c.lineTo(cv.width, y * 8); c.stroke(); }
     const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 8;
@@ -78,6 +91,16 @@ export class View3D {
     }
     const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
     this.world.add(new THREE.LineSegments(lg, new THREE.LineBasicMaterial({ color: '#1b2430', transparent: true, opacity: 0.75 })));
+    // numbered stop posts (cobalt), with a floating label sprite
+    waypoints.forEach((q, i) => {
+      const x = q[0] + 0.5, z = q[1] + 0.5;
+      const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.6, 6), new THREE.MeshBasicMaterial({ color: '#1f4e8c' })); post.position.set(x, 1.3, z); this.world.add(post);
+      const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.85, 4), new THREE.MeshBasicMaterial({ color: '#1f4e8c', side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.03, z); this.world.add(ring);
+      const lc = document.createElement('canvas'); lc.width = lc.height = 64; const g = lc.getContext('2d');
+      g.fillStyle = '#1f4e8c'; g.beginPath(); g.moveTo(32, 2); g.lineTo(62, 32); g.lineTo(32, 62); g.lineTo(2, 32); g.closePath(); g.fill();
+      g.fillStyle = '#fff'; g.font = '700 30px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), 32, 34);
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lc), depthTest: false })); sp.scale.set(1.6, 1.6, 1); sp.position.set(x, 3.2, z); this.world.add(sp);
+    });
     // goal beacon
     if (goal) {
       const beacon = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: '#e2552c' }));

@@ -40,7 +40,7 @@ function afterMapChange(full) {
   S.custom = null; renderResults();
   resetMission(); resetSlam(); resetLoc();
   if (full) fit();
-  if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal);
+  if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal, S.world.waypoints || []);
   if (S.mode === 'plan' && S.autoRun) runPlanners(false);
 }
 function fit() { sheet.resize(S.world.grid); sheet.dirty = true; S.anim && (S.anim.k = 0); }
@@ -511,6 +511,7 @@ function waypointsChanged() {
   $('#wp-info').innerHTML = n ? `${n} stop${n > 1 ? 's' : ''} · ${tourStraight() * 0.25 || 0 ? (tourStraight() * 0.25).toFixed(0) : 0} m as the crow flies` : 'none · press <kbd>P</kbd> and click the sheet';
   $('#wp-opt').disabled = n < 2; $('#wp-clear').disabled = !n;
   if (!S.driving) { S.mission = null; S.race = null; updateDriveTele(); }
+  if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal, S.world.waypoints || []);
 }
 function tourStraight() { const P = [S.world.start, ...wps(), S.world.goal]; let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return L; }
 $('#wp-add').onclick = () => setTool(S.tool === 'waypoint' ? 'wall' : 'waypoint');
@@ -671,7 +672,7 @@ async function setView(v) {
         .catch(err => { toast('3D view needs the three.js CDN: ' + err.message); setView('2d'); });
       await v3loading;
     }
-    if (v3) { v3.resize(); v3.placed = false; v3.setWorld(S.world.grid, S.world.goal); }
+    if (v3) { v3.resize(); v3.placed = false; v3.setWorld(S.world.grid, S.world.goal, S.world.waypoints || []); }
   } else $('#view3d').hidden = true;
 }
 $$('#viewswitch [data-v]').forEach(b => b.onclick = () => setView(b.dataset.v));
