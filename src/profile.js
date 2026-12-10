@@ -40,7 +40,7 @@ export function speedProfile(path, lim = ROBOT_LIMITS, ds = 0.05) {
 
 // colour ramp for speed: slow = vermilion, fast = cobalt (drafting palette)
 export function speedColor(f) {
-  const a = [226, 85, 44], m = [183, 121, 31], b = [31, 78, 140];
+  const a = [217, 70, 239], m = [139, 92, 246], b = [14, 165, 233]; // slow fuchsia → violet → fast sky
   const [p, q, t] = f < 0.5 ? [a, m, f * 2] : [m, b, (f - 0.5) * 2];
   return `rgb(${p.map((x, i) => Math.round(x + (q[i] - x) * t)).join(',')})`;
 }

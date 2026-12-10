@@ -13,6 +13,15 @@ import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
 import { makeTasks, solveIndependent, solvePrioritized, executePlan, FLEET_COLORS, Lifelong } from './mapf.js';
 import { ArmLab, ARM } from './arm.js';
 import { createPalette } from './palette.js';
+import { BOT_COLORS as COVER_COLORS } from './coverage.js';
+// Ice theme: route colours become a bright LED-style set (no oranges or browns), still readable on white
+if (globalThis.SF_PAL?.ice) {
+  const ICE = { astar: '#0ea5e9', dijkstra: '#4f46e5', bfs: '#64748b', greedy: '#d946ef', wastar: '#06b6d4', jps: '#14b8a6', vis: '#8b5cf6', theta: '#16a34a',
+    dstar: '#a855f7', rrt: '#f43f5e', rrtstar: '#ec4899', rrtc: '#be185d', hybrid: '#65a30d', qlearn: '#4d7c0f', prm: '#3b82f6' };
+  for (const p of PLANNERS) if (ICE[p.id]) p.color = ICE[p.id];
+  FLEET_COLORS.splice(0, FLEET_COLORS.length, '#0ea5e9', '#8b5cf6', '#16a34a', '#ec4899', '#4d7c0f', '#14b8a6', '#f43f5e', '#6366f1', '#65a30d', '#d946ef');
+  COVER_COLORS.splice(0, COVER_COLORS.length, '#0ea5e9', '#d946ef', '#16a34a', '#8b5cf6');
+}
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -130,12 +139,12 @@ function epsChart() {
   const cur = rows.find(r => r.e === S.eps) || rows[5];
   return `<div class="epsbox"><svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block">
     <line x1="${x0}" x2="${x1}" y1="${bot}" y2="${bot}" stroke="#8a8f96"/>
-    ${bars}<polyline points="${line}" fill="none" stroke="#e2552c" stroke-width="1.8"/>
-    ${rows.filter(r => r.ok).map(r => `<circle cx="${X(r.e)}" cy="${YL(r.len / b.len)}" r="${r.e === S.eps ? 3.6 : 2.2}" fill="#e2552c"/>`).join('')}
-    ${[1, 2, 3, 4, 5].map(e => `<text x="${X(e)}" y="${H - 8}" text-anchor="middle" font-family="IBM Plex Mono" font-size="9" fill="#8a8f96">ε${e}</text>`).join('')}
-    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563"><tspan fill="#1f4e8c">▮ nodes expanded</tspan> · <tspan fill="#e2552c">● length</tspan> · relative to A*</text>
-    <text x="${x0 - 4}" y="${YL(maxL) + 3}" text-anchor="end" font-family="IBM Plex Mono" font-size="8.5" fill="#e2552c">+${((maxL - 1) * 100).toFixed(0)}%</text>
-    <text x="${x1 + 4}" y="${top + 3}" font-family="IBM Plex Mono" font-size="8.5" fill="#1f4e8c">${b.exp.toLocaleString()}</text></svg>
+    ${bars}<polyline points="${line}" fill="none" stroke="#0284c7" stroke-width="1.8"/>
+    ${rows.filter(r => r.ok).map(r => `<circle cx="${X(r.e)}" cy="${YL(r.len / b.len)}" r="${r.e === S.eps ? 3.6 : 2.2}" fill="#0284c7"/>`).join('')}
+    ${[1, 2, 3, 4, 5].map(e => `<text x="${X(e)}" y="${H - 8}" text-anchor="middle" font-family="Martian Mono" font-size="9" fill="#8a8f96">ε${e}</text>`).join('')}
+    <text x="4" y="11" font-family="Martian Mono" font-size="9" fill="#4a5563"><tspan fill="#1f4e8c">▮ nodes expanded</tspan> · <tspan fill="#0284c7">● length</tspan> · relative to A*</text>
+    <text x="${x0 - 4}" y="${YL(maxL) + 3}" text-anchor="end" font-family="Martian Mono" font-size="8.5" fill="#0284c7">+${((maxL - 1) * 100).toFixed(0)}%</text>
+    <text x="${x1 + 4}" y="${top + 3}" font-family="Martian Mono" font-size="8.5" fill="#1f4e8c">${b.exp.toLocaleString()}</text></svg>
     <label class="epsl"><span>ε</span><input type="range" id="eps" min="0" max="${EPS.length - 1}" step="1" value="${EPS.indexOf(S.eps)}"><b>${S.eps}</b></label>
     <div class="epsn">At ε = ${cur.e}: ${cur.exp.toLocaleString()} nodes (${(cur.exp / b.exp * 100).toFixed(0)}% of A*), path ${cur.ok ? '+' + ((cur.len / b.len - 1) * 100).toFixed(1) + '%' : 'not found'} (bound +${((cur.e - 1) * 100).toFixed(0)}%)</div></div>`;
 }
@@ -152,15 +161,15 @@ function sweepBox(id) {
   if (!c) return `<div class="sweep">${head}<button class="btn sm" id="sweep-run" data-id="${id}" style="margin-top:6px">Reliability vs budget: ${SWEEP_SEEDS} seeds × ${SWEEP_K.length} budgets</button></div>`;
   const W = 300, H = 112, x0 = 26, x1 = W - 26, top = 22, bot = H - 22, X = i => x0 + (x1 - x0) * i / (SWEEP_K.length - 1), Y = f => bot - (bot - top) * f;
   const meds = c.rows.filter(r => r.med != null).map(r => r.med), lo = Math.min(...meds), hi = Math.max(...meds), YM = v => hi > lo ? bot - (bot - top) * (0.15 + 0.7 * (hi - v) / (hi - lo)) : (top + bot) / 2;
-  const bars = c.rows.map((r, i) => `<rect x="${X(i) - 11}" y="${Y(r.ok / r.n)}" width="22" height="${Math.max(0.5, bot - Y(r.ok / r.n))}" fill="${r.k === S.budget ? '#2f7d4f' : 'rgba(47,125,79,0.3)'}"/><text x="${X(i)}" y="${Y(r.ok / r.n) - 3}" text-anchor="middle" font-family="IBM Plex Mono" font-size="8.5" fill="#2f7d4f">${r.ok}/${r.n}</text>`).join('');
+  const bars = c.rows.map((r, i) => `<rect x="${X(i) - 11}" y="${Y(r.ok / r.n)}" width="22" height="${Math.max(0.5, bot - Y(r.ok / r.n))}" fill="${r.k === S.budget ? '#2f7d4f' : 'rgba(47,125,79,0.3)'}"/><text x="${X(i)}" y="${Y(r.ok / r.n) - 3}" text-anchor="middle" font-family="Martian Mono" font-size="8.5" fill="#2f7d4f">${r.ok}/${r.n}</text>`).join('');
   const pts = c.rows.map((r, i) => r.med != null ? [X(i), YM(r.med)] : null).filter(Boolean);
   const first = c.rows.find(r => r.ok === r.n);
   return `<div class="sweep">${head}<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin-top:4px">
     <line x1="${x0 - 14}" x2="${x1 + 14}" y1="${bot}" y2="${bot}" stroke="#8a8f96"/>${bars}
-    ${pts.length > 1 ? `<polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#e2552c" stroke-width="1.6" stroke-dasharray="3 2"/>` : ''}
-    ${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.4" fill="#e2552c"/>`).join('')}
-    ${c.rows.map((r, i) => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">${r.k}×</text>`).join('')}
-    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563"><tspan fill="#2f7d4f">▮ success</tspan> · <tspan fill="#e2552c">● median length</tspan> ${meds.length ? `(${fmtM(lo)}–${fmtM(hi)} m)` : ''}</text></svg>
+    ${pts.length > 1 ? `<polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#0284c7" stroke-width="1.6" stroke-dasharray="3 2"/>` : ''}
+    ${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.4" fill="#0284c7"/>`).join('')}
+    ${c.rows.map((r, i) => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-family="Martian Mono" font-size="9" fill="#4a5563">${r.k}×</text>`).join('')}
+    <text x="4" y="11" font-family="Martian Mono" font-size="9" fill="#4a5563"><tspan fill="#2f7d4f">▮ success</tspan> · <tspan fill="#0284c7">● median length</tspan> ${meds.length ? `(${fmtM(lo)}–${fmtM(hi)} m)` : ''}</text></svg>
     <div class="note">${c.done ? (first ? `Reliable (${first.n}/${first.n}) from ${first.k}× = ${(SAMPLING_BUDGET[id] * first.k).toLocaleString()} ${id === 'prm' ? 'samples' : 'iterations'}.` : `Never reliable here, even at 8×: a narrow-passage map.`) : 'running…'}</div></div>`;
 }
 document.addEventListener('click', e => {
@@ -184,8 +193,8 @@ function speedChart(pr) {
     <line x1="4" x2="${W - 4}" y1="${Y(pr.lim.vmax)}" y2="${Y(pr.lim.vmax)}" stroke="#8a8f96" stroke-dasharray="2 3"/>
     <polygon points="4,${Y(0)} ${pts.join(' ')} ${X(L)},${Y(0)}" fill="rgba(31,78,140,0.10)"/>
     <polyline points="${pts.join(' ')}" fill="none" stroke="#1f4e8c" stroke-width="1.6"/>
-    <text x="4" y="10" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">speed vs distance · ${pr.T.toFixed(1)} s · avg ${pr.vavg.toFixed(2)} of ${pr.lim.vmax} m/s</text>
-    <text x="${W - 4}" y="${H - 3}" text-anchor="end" font-family="IBM Plex Mono" font-size="9" fill="#8a8f96">${pr.L.toFixed(1)} m</text></svg>`;
+    <text x="4" y="10" font-family="Martian Mono" font-size="9" fill="#4a5563">speed vs distance · ${pr.T.toFixed(1)} s · avg ${pr.vavg.toFixed(2)} of ${pr.lim.vmax} m/s</text>
+    <text x="${W - 4}" y="${H - 3}" text-anchor="end" font-family="Martian Mono" font-size="9" fill="#8a8f96">${pr.L.toFixed(1)} m</text></svg>`;
 }
 function drawSpeedPath(pr) {
   const c = sheet.ctx; c.save(); c.lineCap = 'round'; c.lineWidth = 4.2;
@@ -200,7 +209,7 @@ function sparkline(curve) {
   return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin:8px 0 2px;background:var(--sheet);border:1px solid var(--rule2)">
     <polyline points="${st.map(p => p.join(',')).join(' ')}" fill="none" stroke="#8a8f96" stroke-width="1" stroke-dasharray="2 2"/>
     <polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#b83280" stroke-width="1.8"/>
-    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">success rate ━  steps/episode ┄  → episodes</text></svg>`;
+    <text x="4" y="11" font-family="Martian Mono" font-size="9" fill="#4a5563">success rate ━  steps/episode ┄  → episodes</text></svg>`;
 }
 function edgeInk(n) { const a = Math.max(0.06, Math.min(0.42, 0.42 * 6000 / Math.max(1, n / 4))); return `rgba(27,36,48,${a.toFixed(3)})`; }
 function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length, edgeInk(r.edges.length)); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
@@ -308,12 +317,12 @@ function updateDriveTele() {
 function drawScope() {
   const cv = $('#scope'), c = cv.getContext('2d'), W = cv.width, R = W / 2 - 14;
   c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, W);
-  c.strokeStyle = '#e8e2d3'; c.lineWidth = 1; c.font = '500 9px "IBM Plex Mono"'; c.fillStyle = '#8a8f96';
+  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 9px "Martian Mono"'; c.fillStyle = '#8a8f96';
   for (let k = 1; k <= 5; k++) { c.beginPath(); c.arc(W / 2, W / 2, R * k / 5, 0, 7); c.stroke(); c.fillText(`${k * 2}m`, W / 2 + 3, W / 2 - R * k / 5 + 10); }
   c.beginPath(); c.moveTo(W / 2, 14); c.lineTo(W / 2, W - 14); c.moveTo(14, W / 2); c.lineTo(W - 14, W / 2); c.stroke();
   const m = S.mode === 'slam' ? S.slam : S.mission; if (!m) return;
   const L = m.lidar; const k = R / L.range;
-  c.fillStyle = 'rgba(226,85,44,0.10)'; c.beginPath();
+  c.fillStyle = 'rgba(2,132,199,0.10)'; c.beginPath();
   for (let i = 0; i < L.beams; i++) { const a = L.angle(i) - Math.PI / 2, d = L.ranges[i] * k; const x = W / 2 + Math.cos(a) * d, y = W / 2 + Math.sin(a) * d; i ? c.lineTo(x, y) : c.moveTo(x, y); }
   c.closePath(); c.fill();
   c.fillStyle = ACC;
@@ -327,7 +336,7 @@ function drawCamera() {
   const pose = m ? m.pose : { x: w.start[0] + .5, y: w.start[1] + .5, th: Math.atan2(w.goal[1] - w.start[1], w.goal[0] - w.start[0]) };
   const truth = m ? m.truth : w.grid, base = w.grid;
   // sky = paper, floor = drafting grid tone
-  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, W, Hv / 2); const fg = c.createLinearGradient(0, Hv / 2, 0, Hv); fg.addColorStop(0, '#efe9da'); fg.addColorStop(1, '#d9d2c0'); c.fillStyle = fg; c.fillRect(0, Hv / 2, W, Hv / 2);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.fillRect(0, 0, W, Hv / 2); const fg = c.createLinearGradient(0, Hv / 2, 0, Hv); fg.addColorStop(0, '#eef4fb'); fg.addColorStop(1, '#dbe5f0'); c.fillStyle = fg; c.fillRect(0, Hv / 2, W, Hv / 2);
   const fov = 70 * Math.PI / 180, cols = 160, cw = W / cols, R = 40;
   for (let i = 0; i < cols; i++) {
     const a = -fov / 2 + fov * (i + 0.5) / cols, d = castRay(truth, pose.x, pose.y, pose.th + a, R), dc = Math.max(0.15, d * Math.cos(a));
@@ -335,18 +344,18 @@ function drawCamera() {
     const mover = d < R && !base.get(Math.floor(ex), Math.floor(ey));
     const h = Math.min(Hv * 1.6, Hv * 1.4 / dc), y0 = Hv / 2 - h * 0.62, shade = Math.min(1, dc / 30);
     if (d < R) {
-      c.fillStyle = mover ? `rgb(${242 - shade * 60},${201 - shade * 50},${76 + shade * 60})` : `rgb(${236 - shade * 30 | 0},${229 - shade * 30 | 0},${211 - shade * 25 | 0})`;
+      c.fillStyle = mover ? `rgb(${244 - shade * 60 | 0},${114 - shade * 40 | 0},${182 - shade * 30 | 0})` : `rgb(${227 - shade * 40 | 0},${235 - shade * 35 | 0},${244 - shade * 25 | 0})`;
       c.fillRect(i * cw, y0, cw + 0.6, h);
       // ink edge lines top/bottom for the drafting look
       c.fillStyle = mover ? '#1b2430' : `rgba(27,36,48,${0.85 - shade * 0.6})`; c.fillRect(i * cw, y0, cw + 0.6, 1.2); c.fillRect(i * cw, y0 + h - 1.2, cw + 0.6, 1.2);
       if (!mover && ((Math.floor(ex * 2) + Math.floor(ey * 2)) % 2 === 0)) { c.fillStyle = 'rgba(27,36,48,0.05)'; c.fillRect(i * cw, y0, cw + 0.6, h); }
     }
     // depth strip
-    const g = Math.floor(Math.min(1, d / R) * 220 + 20); c.fillStyle = d >= R ? (globalThis.SF_PAL?.paper || '#fbf9f3') : `rgb(${g},${g},${Math.min(255, g + 10)})`; c.fillRect(i * cw, Hv + 4, cw + 0.6, 24);
+    const g = Math.floor(Math.min(1, d / R) * 220 + 20); c.fillStyle = d >= R ? (globalThis.SF_PAL?.paper || '#ffffff') : `rgb(${g},${g},${Math.min(255, g + 10)})`; c.fillRect(i * cw, Hv + 4, cw + 0.6, 24);
   }
   c.strokeStyle = '#1b2430'; c.lineWidth = 1; c.strokeRect(0.5, Hv + 4.5, W - 1, 23);
   // crosshair
-  c.strokeStyle = 'rgba(226,85,44,0.8)'; c.beginPath(); c.moveTo(W / 2 - 8, Hv / 2); c.lineTo(W / 2 + 8, Hv / 2); c.moveTo(W / 2, Hv / 2 - 8); c.lineTo(W / 2, Hv / 2 + 8); c.stroke();
+  c.strokeStyle = 'rgba(2,132,199,0.8)'; c.beginPath(); c.moveTo(W / 2 - 8, Hv / 2); c.lineTo(W / 2 + 8, Hv / 2); c.moveTo(W / 2, Hv / 2 - 8); c.lineTo(W / 2, Hv / 2 + 8); c.stroke();
 }
 
 // ── SLAM ─────────────────────────────────────────────────────────
@@ -484,31 +493,31 @@ function renderReport() {
 async function shareCard(board, rows, chs) {
   await document.fonts.ready;
   const W = 1200, H = 630, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
-  c.fillStyle = '#f1ede2'; c.fillRect(0, 0, W, H);
-  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(24, 24, W - 48, H - 48);
+  c.fillStyle = '#f3f6fa'; c.fillRect(0, 0, W, H);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.fillRect(24, 24, W - 48, H - 48);
   c.strokeStyle = 'rgba(31,78,140,0.08)'; c.lineWidth = 1;
   for (let x = 24; x < W - 24; x += 16) { c.beginPath(); c.moveTo(x + .5, 24); c.lineTo(x + .5, H - 24); c.stroke(); }
   for (let y = 24; y < H - 24; y += 16) { c.beginPath(); c.moveTo(24, y + .5); c.lineTo(W - 24, y + .5); c.stroke(); }
   c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(24, 24, W - 48, H - 48); c.lineWidth = 1; c.strokeRect(32, 32, W - 64, H - 64);
-  c.fillStyle = INK; c.font = '400 54px "Instrument Serif"'; c.fillText('Path planner leaderboard', 64, 108);
-  c.font = 'italic 400 54px "Instrument Serif"'; c.fillStyle = ACC; c.fillText('SimForge', 64 + c.measureText('Path planner leaderboard ').width + 0, 108);
-  c.font = '600 14px "IBM Plex Mono"'; c.fillStyle = '#4a5563';
+  c.fillStyle = INK; c.font = '400 54px "Bricolage Grotesque"'; c.fillText('Path planner leaderboard', 64, 108);
+  c.font = 'italic 400 54px "Bricolage Grotesque"'; c.fillStyle = ACC; c.fillText('SimForge', 64 + c.measureText('Path planner leaderboard ').width + 0, 108);
+  c.font = '600 14px "Martian Mono"'; c.fillStyle = '#4a5563';
   c.fillText(`${chs.length} CHALLENGE MAPS × ${S.bench.seeds} SEED${S.bench.seeds > 1 ? "S" : ""} · ${rows.length} RUNS · SCORE = 70 OPTIMALITY + 20 SPEED + 10 CLEARANCE`, 64, 140);
   const top = board.slice(0, 8), x0 = 64, bx = 330, bw = 560, rowH = 45, y0 = 166;
   top.forEach((b, i) => {
     const y = y0 + i * rowH;
-    c.fillStyle = i === 0 ? ACC : '#8a8f96'; c.font = '400 34px "Instrument Serif"'; c.fillText(String(i + 1), x0, y + 30);
-    c.fillStyle = INK; c.font = '500 22px "IBM Plex Sans"'; c.fillText(b.name, x0 + 44, y + 28);
-    c.fillStyle = '#e8e2d3'; c.fillRect(bx, y + 8, bw, 24);
+    c.fillStyle = i === 0 ? ACC : '#8a8f96'; c.font = '400 34px "Bricolage Grotesque"'; c.fillText(String(i + 1), x0, y + 30);
+    c.fillStyle = INK; c.font = '500 22px "Hanken Grotesk"'; c.fillText(b.name, x0 + 44, y + 28);
+    c.fillStyle = '#e8eef6'; c.fillRect(bx, y + 8, bw, 24);
     c.fillStyle = i === 0 ? ACC : INK; c.fillRect(bx, y + 8, bw * b.score / 100, 24);
-    c.font = '700 20px "IBM Plex Mono"'; c.fillStyle = INK; c.fillText(b.score.toFixed(1), bx + bw + 16, y + 28);
-    c.font = '500 14px "IBM Plex Mono"'; c.fillStyle = '#4a5563'; c.fillText(`${(b.success * 100).toFixed(0)}% ok · ${b.ms.toFixed(1)} ms`, bx + bw + 92, y + 27);
+    c.font = '700 20px "Martian Mono"'; c.fillStyle = INK; c.fillText(b.score.toFixed(1), bx + bw + 16, y + 28);
+    c.font = '500 14px "Martian Mono"'; c.fillStyle = '#4a5563'; c.fillText(`${(b.success * 100).toFixed(0)}% ok · ${b.ms.toFixed(1)} ms`, bx + bw + 92, y + 27);
   });
   // title block
   const tbY = H - 78; c.strokeStyle = INK; c.lineWidth = 1.5; c.strokeRect(64, tbY, W - 128, 40);
   const cells = [['DRAWING', 'Planner benchmark'], ['NO.', 'B-' + String(rows.length).padStart(3, '0')], ['DATE', new Date().toISOString().slice(0, 10)], ['URL', 'ps12007.github.io/simforge']];
   let cx = 64; const cw = [330, 150, 180, W - 128 - 660];
-  cells.forEach(([k, v], i) => { c.fillStyle = '#8a8f96'; c.font = '600 10px "IBM Plex Mono"'; c.fillText(k, cx + 10, tbY + 14); c.fillStyle = INK; c.font = i ? '600 15px "IBM Plex Mono"' : 'italic 400 20px "Instrument Serif"'; c.fillText(v, cx + 10, tbY + 33); cx += cw[i]; if (i < 3) { c.beginPath(); c.moveTo(cx, tbY); c.lineTo(cx, tbY + 40); c.stroke(); } });
+  cells.forEach(([k, v], i) => { c.fillStyle = '#8a8f96'; c.font = '600 10px "Martian Mono"'; c.fillText(k, cx + 10, tbY + 14); c.fillStyle = INK; c.font = i ? '600 15px "Martian Mono"' : 'italic 400 20px "Bricolage Grotesque"'; c.fillText(v, cx + 10, tbY + 33); cx += cw[i]; if (i < 3) { c.beginPath(); c.moveTo(cx, tbY); c.lineTo(cx, tbY + 40); c.stroke(); } });
   cv.toBlob(b => download('simforge-leaderboard.png', b), 'image/png');
   toast('Leaderboard card saved');
 }
@@ -647,7 +656,7 @@ function drawContours(c) {
   levels.forEach((L, i) => {
     const major = (i + 1) % 4 === 0; c.strokeStyle = major ? 'rgba(15,118,110,0.65)' : 'rgba(15,118,110,0.38)'; c.lineWidth = major ? 1.3 : 0.8;
     c.beginPath(); const s = segs[i]; for (let k = 0; k < s.length; k += 2) { c.moveTo(sheet.X(s[k][0]), sheet.Y(s[k][1])); c.lineTo(sheet.X(s[k + 1][0]), sheet.Y(s[k + 1][1])); } c.stroke();
-    if (major && s.length) { const q = s[Math.floor(s.length / 2) & ~1]; const t = `${(L * 0.25).toFixed(0)} m`; c.font = '600 9px "IBM Plex Mono"'; const tw = c.measureText(t).width; c.fillStyle = 'rgba(251,249,243,0.9)'; c.fillRect(sheet.X(q[0]) - tw / 2 - 2, sheet.Y(q[1]) - 6, tw + 4, 12); c.fillStyle = '#0f766e'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, sheet.X(q[0]), sheet.Y(q[1])); }
+    if (major && s.length) { const q = s[Math.floor(s.length / 2) & ~1]; const t = `${(L * 0.25).toFixed(0)} m`; c.font = '600 9px "Martian Mono"'; const tw = c.measureText(t).width; c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(sheet.X(q[0]) - tw / 2 - 2, sheet.Y(q[1]) - 6, tw + 4, 12); c.fillStyle = '#0f766e'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, sheet.X(q[0]), sheet.Y(q[1])); }
   });
   c.restore();
 }
@@ -689,9 +698,9 @@ function drawWaypoints() {
   W.forEach((q, i) => {
     const x = sheet.X(q[0] + .5), y = sheet.Y(q[1] + .5), r = Math.max(7, sheet.cp * 1.1), past = i < done;
     c.globalAlpha = past ? 0.35 : 1;
-    c.fillStyle = past ? (globalThis.SF_PAL?.paper || '#fbf9f3') : '#1f4e8c'; c.strokeStyle = '#1f4e8c'; c.lineWidth = 1.5;
+    c.fillStyle = past ? (globalThis.SF_PAL?.paper || '#ffffff') : '#1f4e8c'; c.strokeStyle = '#1f4e8c'; c.lineWidth = 1.5;
     c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.fill(); c.stroke();
-    c.fillStyle = past ? '#1f4e8c' : '#fff'; c.font = `700 ${Math.max(9, r * 0.95) | 0}px "IBM Plex Mono"`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x, y + .5);
+    c.fillStyle = past ? '#1f4e8c' : '#fff'; c.font = `700 ${Math.max(9, r * 0.95) | 0}px "Martian Mono"`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x, y + .5);
   });
   c.restore();
 }
@@ -810,7 +819,7 @@ function updateLocTele() {
 function drawLocChart() {
   const cv = $('#loc-chart'); if (!cv) return; const c = cv.getContext('2d'), W = cv.width, H = cv.height;
   c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, H);
-  c.strokeStyle = '#e8e2d3'; c.lineWidth = 1; c.font = '500 16px "IBM Plex Mono"'; c.fillStyle = '#8a8f96';
+  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 16px "Martian Mono"'; c.fillStyle = '#8a8f96';
   const ymax = 6; // metres (log-ish clamp)
   for (const m of [0.5, 1, 2, 4]) { const y = H - 8 - Math.log1p(m) / Math.log1p(ymax) * (H - 20); c.beginPath(); c.moveTo(40, y); c.lineTo(W, y); c.stroke(); c.fillText(m + 'm', 2, y + 5); }
   const L = S.loc; if (!L || L.history.length < 2) return;
@@ -855,9 +864,9 @@ function draw3d() {
 const libLoad = () => JSON.parse(localStorage.getItem('sf.lib') || '[]');
 function thumb(grid, start, goal) {
   const k = 2, cv = document.createElement('canvas'); cv.width = grid.w * k; cv.height = grid.h * k; const c = cv.getContext('2d');
-  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.fillRect(0, 0, cv.width, cv.height);
   c.fillStyle = '#1b2430'; for (let i = 0; i < grid.c.length; i++) if (grid.c[i] === 1) c.fillRect((i % grid.w) * k, ((i / grid.w) | 0) * k, k, k);
-  c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = (globalThis.SF_PAL?.acc || '#e2552c'); c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
+  c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = (globalThis.SF_PAL?.acc || '#0284c7'); c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
   return cv;
 }
 function renderLibrary() {
@@ -878,7 +887,7 @@ function renderLibrary() {
   }
 }
 $('#theme').onclick = () => {
-  const order = ['ice', 'graphite', 'paper'], next = order[(order.indexOf(document.documentElement.dataset.theme) + 1) % 3];
+  const next = document.documentElement.dataset.theme === 'ice' ? 'rainbow' : 'ice';
   localStorage.setItem('sf.theme', next); location.reload(); // canvases pick their palette at load
 };
 $('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
@@ -914,7 +923,7 @@ function toggleFleet() {
 }
 function renderFleet() {
   const F = S.fleet; if (!F) return;
-  const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${({ pri: 'var(--ok)', cbs: '#1f4e8c', exn: '#b7791f', exa: '#7c3aed' })[k] || 'var(--acc)'}"></span></td><td><b>${name}</b></td>
+  const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${({ pri: 'var(--ok)', cbs: '#1f4e8c', exn: '#8b5cf6', exa: '#7c3aed' })[k] || 'var(--acc)'}"></span></td><td><b>${name}</b></td>
     <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${k.startsWith('ex') ? `${r.waits} w` : fmtCpu(r.ms)}</td></tr>`;
   const cbsRow = !F.cbs ? `<tr><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:var(--cobalt, #1f4e8c)"></span></td><td><b>CBS</b></td><td colspan="4" style="color:var(--ink2)">searching…</td></tr>`
     : F.cbs.ok ? row('cbs', 'CBS', F.cbs) : `<tr><td></td><td><b>CBS</b></td><td colspan="3" class="bad">${F.cbs.budget ? `gave up · optimum ≥ ${F.cbs.lb}` : 'no solution'}</td><td>${fmtCpu(F.cbs.ms)}</td></tr>`;
@@ -960,7 +969,7 @@ function drawFleet(c) {
   pos.forEach(([x, y], i) => {
     const col = FLEET_COLORS[i % FLEET_COLORS.length], X = sheet.X(x), Y = sheet.Y(y), rr = cp * .9;
     c.save(); c.fillStyle = col; c.strokeStyle = '#1b2430'; c.lineWidth = 1.2; c.beginPath(); c.arc(X, Y, rr, 0, 7); c.fill(); c.stroke();
-    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px IBM Plex Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i + 1, X, Y + .5); c.restore();
+    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px Martian Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i + 1, X, Y + .5); c.restore();
   });
   const T = Math.max(...r.paths.map(p => p.length - 1));
   hud([[`${({ pri: 'prioritized', cbs: 'CBS', ind: 'independent', exn: 'naive timing, delayed', exa: 'dependency graph, delayed' })[F.show]} · step ${Math.floor(F.t)}/${T}`], [r.conflicts ? `${r.conflicts} collision steps` : 'collision-free', r.conflicts ? 'acc' : '']]);
@@ -1011,7 +1020,7 @@ function drawLifeChart() {
   cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
   const all = [...P.tp, ...P.ind], ymax = Math.max(5, ...all.map(p => p.rate)) * 1.1, X = n => L + (W - L - Rr) * (n - 2) / 14, Y = v => H - B - (H - B - T) * v / ymax;
   c.strokeStyle = 'rgba(27,36,48,.25)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
-  c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'center';
+  c.fillStyle = '#4a5563'; c.font = '10px Martian Mono'; c.textAlign = 'center';
   for (let n = 2; n <= 16; n += 2) c.fillText(n, X(n), H - B + 13);
   c.textAlign = 'right'; for (const v of [0, ymax / 2, ymax]) { c.fillText(v.toFixed(0), L - 5, Y(v) + 3); c.strokeStyle = 'rgba(27,36,48,.07)'; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(W - Rr, Y(v)); c.stroke(); }
   const line = (pts, col, dash) => {
@@ -1019,8 +1028,8 @@ function drawLifeChart() {
     for (const p of pts) { c.fillStyle = col; c.beginPath(); c.arc(X(p.n), Y(p.rate), 3, 0, 7); c.fill(); }
   };
   line(P.ind, '#e11d48', [4, 3]); line(P.tp, COBALT, []);
-  c.fillStyle = '#e11d48'; c.font = '9px IBM Plex Mono'; c.textAlign = 'center'; for (const p of P.ind) if (p.crashes) c.fillText(`✕${p.crashes}`, X(p.n), Y(p.rate) - 7);
-  c.textAlign = 'left'; c.font = '10px IBM Plex Mono'; c.fillStyle = COBALT; c.fillText('— token passing', L + 6, T + 2); c.fillStyle = '#e11d48'; c.fillText('- - none (✕ = crashes)', L + 6, T + 14);
+  c.fillStyle = '#e11d48'; c.font = '9px Martian Mono'; c.textAlign = 'center'; for (const p of P.ind) if (p.crashes) c.fillText(`✕${p.crashes}`, X(p.n), Y(p.rate) - 7);
+  c.textAlign = 'left'; c.font = '10px Martian Mono'; c.fillStyle = COBALT; c.fillText('— token passing', L + 6, T + 2); c.fillStyle = '#e11d48'; c.fillText('- - none (✕ = crashes)', L + 6, T + 14);
 }
 function drawLifelong(c) {
   const L = S.life.sim, cp = sheet.cp, f = S.life.running ? Math.min(1, S.life.acc) : 0;
@@ -1042,7 +1051,7 @@ function drawLifelong(c) {
   pos.forEach(([x, y], i) => {
     const col = FLEET_COLORS[i % FLEET_COLORS.length], X = sheet.X(x), Y = sheet.Y(y), rr = cp * .9;
     c.save(); c.fillStyle = col; c.strokeStyle = L.fail[i] ? '#e11d48' : '#1b2430'; c.lineWidth = L.fail[i] ? 2 : 1.2; c.beginPath(); c.arc(X, Y, rr, 0, 7); c.fill(); c.stroke();
-    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px IBM Plex Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(L.done[i], X, Y + .5); c.restore();
+    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px Martian Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(L.done[i], X, Y + .5); c.restore();
   });
   hud([[`lifelong · ${L.mode === 'tp' ? 'token passing' : 'no coordination'} · tick ${L.t}`], [`${L.jobs} jobs · ${L.rate().toFixed(1)}/100 ticks`, 'acc'], ...(L.crashes ? [[`${L.crashes} crashes`]] : [])]);
 }
@@ -1050,15 +1059,15 @@ function drawFleetChart() {
   const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 160, L = 30, B = 20, T = 10, Rr = 8;
   cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
-  const runs = [['ind', (globalThis.SF_PAL?.acc || '#e2552c')], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c'], ['exn', '#b7791f'], ['exa', '#7c3aed']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
+  const runs = [['ind', (globalThis.SF_PAL?.acc || '#0284c7')], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c'], ['exn', '#8b5cf6'], ['exa', '#7c3aed']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
   const Tm = Math.max(1, ...runs.map(([k]) => F[k].makespan)), X = t => L + (W - L - Rr) * t / Tm, Y = v => H - B - (H - B - T) * v / n;
-  c.strokeStyle = '#c9c2b0'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
-  c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'right'; c.fillText(n, L - 4, T + 8); c.fillText(0, L - 4, H - B); c.textAlign = 'center'; c.fillText(Tm + ' steps', W - 40, H - 5);
+  c.strokeStyle = '#cbd8e6'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
+  c.fillStyle = '#4a5563'; c.font = '10px Martian Mono'; c.textAlign = 'right'; c.fillText(n, L - 4, T + 8); c.fillText(0, L - 4, H - B); c.textAlign = 'center'; c.fillText(Tm + ' steps', W - 40, H - 5);
   for (const [k, col] of runs) {
     const r = F[k]; c.strokeStyle = col; c.lineWidth = 1.8; c.beginPath();
     for (let t = 0; t <= r.makespan; t++) { const v = r.paths.filter(p => p.length - 1 > t).length; t ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v)); }
     c.stroke();
-    if (r.conflicts) { c.fillStyle = col; c.font = '9px IBM Plex Mono'; c.textAlign = 'center'; const seen = new Set(); for (const [t] of r.where) { if (seen.has(t)) continue; seen.add(t); c.fillText('✕', X(t), H - B - 3); } }
+    if (r.conflicts) { c.fillStyle = col; c.font = '9px Martian Mono'; c.textAlign = 'center'; const seen = new Set(); for (const [t] of r.where) { if (seen.has(t)) continue; seen.add(t); c.fillText('✕', X(t), H - B - 3); } }
   }
 }
 
@@ -1107,12 +1116,12 @@ function updateCoverTele() {
 function drawCoverChart() {
   const cv = $('#cover-chart'); if (!cv || !cv.clientWidth) return; const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 180, L = 38, B = 22, T = 12, Rr = 10;
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; }
-  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, W, H);
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.fillRect(0, 0, W, H);
   const runs = [...S.covRuns.filter(r => !S.cov || r.key !== S.cov.strategy + S.cov.n || S.cov.done)];
   if (S.cov && !S.cov.done) runs.push({ curve: S.cov.curve.concat([[S.cov.t, S.cov.pct()]]), color: COVER_STRATS.find(x => x.id === S.cov.strategy).color, live: true });
   const tMax = Math.max(120, ...runs.map(r => r.curve[r.curve.length - 1][0]));
   const X = t => L + (W - L - Rr) * t / tMax, Y = p => T + (H - T - B) * (1 - p / 100);
-  c.strokeStyle = 'rgba(31,78,140,0.12)'; c.lineWidth = 1; c.font = '500 10px "IBM Plex Mono"'; c.fillStyle = '#6b7280';
+  c.strokeStyle = 'rgba(31,78,140,0.12)'; c.lineWidth = 1; c.font = '500 10px "Martian Mono"'; c.fillStyle = '#6b7280';
   for (const p of [0, 25, 50, 75, 100]) { c.beginPath(); c.moveTo(L, Y(p) + .5); c.lineTo(W - Rr, Y(p) + .5); c.stroke(); c.textAlign = 'right'; c.fillText(p + '%', L - 4, Y(p) + 3); }
   const step = [30, 60, 120, 300, 600].find(s => (W - L - Rr) * s / tMax >= 46) || 600; c.textAlign = 'center';
   for (let t = 0; t <= tMax; t += step) c.fillText(t % 60 ? `${t}s` : `${t / 60}m`, X(t), H - 6);
@@ -1122,13 +1131,13 @@ function drawCoverChart() {
   }
   c.setLineDash([]);
   // legend, bottom-right inside the plot
-  c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'right';
-  runs.filter(r => !r.live).forEach((r, i) => { const y = H - B - 8 - i * 14, x = W - Rr - 4; c.fillStyle = 'rgba(251,249,243,0.9)'; c.fillRect(x - 170, y - 10, 172, 13); c.fillStyle = r.color; c.fillText(`${r.name} · ${r.pct.toFixed(1)}% · ${fmtTime(r.t)}`, x, y); });
+  c.font = '600 10px "Martian Mono"'; c.textAlign = 'right';
+  runs.filter(r => !r.live).forEach((r, i) => { const y = H - B - 8 - i * 14, x = W - Rr - 4; c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(x - 170, y - 10, 172, 13); c.fillStyle = r.color; c.fillText(`${r.name} · ${r.pct.toFixed(1)}% · ${fmtTime(r.t)}`, x, y); });
 }
 function drawCoverage(c) {
   const cov = S.cov; if (!cov) return; const cp = sheet.cp, W = cov.W;
   for (let i = 0; i < cov.cov.length; i++) {
-    const n = cov.cov[i]; if (!n) { if (cov.done && cov.target[i]) { c.fillStyle = 'rgba(226,85,44,0.55)'; c.fillRect(sheet.X(i % W) + cp * .3, sheet.Y((i / W) | 0) + cp * .3, cp * .4, cp * .4); } continue; }
+    const n = cov.cov[i]; if (!n) { if (cov.done && cov.target[i]) { c.fillStyle = 'rgba(2,132,199,0.55)'; c.fillRect(sheet.X(i % W) + cp * .3, sheet.Y((i / W) | 0) + cp * .3, cp * .4, cp * .4); } continue; }
     c.fillStyle = `rgba(31,78,140,${Math.min(0.55, 0.12 + (n - 1) * 0.0025 + (n > 30 ? 0.1 : 0) + (n > 120 ? 0.15 : 0))})`; c.fillRect(sheet.X(i % W), sheet.Y((i / W) | 0), cp + .5, cp + .5);
   }
   // fleet: region borders (dashed ink where neighbouring centres belong to different robots)
@@ -1144,10 +1153,10 @@ function drawCoverage(c) {
     const col = b.color || base;
     c.save(); c.strokeStyle = col; c.globalAlpha = 0.5; c.lineWidth = 1; c.beginPath(); b.trail.forEach(([x, y], i) => i ? c.lineTo(sheet.X(x), sheet.Y(y)) : c.moveTo(sheet.X(x), sheet.Y(y))); c.stroke(); c.restore();
     const X = sheet.X(b.pose.x), Y = sheet.Y(b.pose.y), r = 1.5 * cp;
-    c.save(); c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
+    c.save(); c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
     c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
     c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(b.pose.th) * r, Y + Math.sin(b.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke();
-    if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "IBM Plex Mono"'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }
+    if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "Martian Mono"'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }
     c.restore();
   }
 }
@@ -1293,7 +1302,7 @@ function draw() {
     if (sn) {
       if ($('#drive-movers').checked) sheet.movers(m.movers.map((q, i) => ({ ...q, x: sn.mv[i][0], y: sn.mv[i][1] })));
       sheet.path(sn.path, INK, { width: 1.3, dash: [5, 4], nodes: false, alpha: 0.7 });
-      sheet.trail(m.trail, 'rgba(226,85,44,0.25)'); sheet.trail(m.trail.slice(0, sn.tl), ACC);
+      sheet.trail(m.trail, 'rgba(2,132,199,0.25)'); sheet.trail(m.trail.slice(0, sn.tl), ACC);
       const L = m.lidar, ghost = { beams: L.beams, range: L.range, angle: i => L.angle(i), ranges: sn.r };
       sheet.lidar({ x: sn.x, y: sn.y, th: sn.th }, ghost, { rays: $('#drive-rays').checked });
       sheet.robot({ x: sn.x, y: sn.y, th: sn.th });
@@ -1306,7 +1315,7 @@ function draw() {
       sheet.path(m.path, INK, { width: 1.3, dash: [5, 4], nodes: false, alpha: 0.7 });
       if (m.fan) {
         c.save(); c.lineWidth = 1;
-        for (const f of m.fan) { c.strokeStyle = f.ok ? 'rgba(31,78,140,0.22)' : 'rgba(226,85,44,0.18)'; c.beginPath(); f.tr.forEach((q, i) => i ? c.lineTo(sheet.X(q[0]), sheet.Y(q[1])) : c.moveTo(sheet.X(q[0]), sheet.Y(q[1]))); c.stroke(); }
+        for (const f of m.fan) { c.strokeStyle = f.ok ? 'rgba(31,78,140,0.22)' : 'rgba(2,132,199,0.18)'; c.beginPath(); f.tr.forEach((q, i) => i ? c.lineTo(sheet.X(q[0]), sheet.Y(q[1])) : c.moveTo(sheet.X(q[0]), sheet.Y(q[1]))); c.stroke(); }
         if (m.fanBest) { c.strokeStyle = ACC; c.lineWidth = 2.6; c.beginPath(); m.fanBest.forEach((q, i) => i ? c.lineTo(sheet.X(q[0]), sheet.Y(q[1])) : c.moveTo(sheet.X(q[0]), sheet.Y(q[1]))); c.stroke(); }
         if (m.carrot) { c.fillStyle = ACC; c.beginPath(); c.arc(sheet.X(m.carrot[0]), sheet.Y(m.carrot[1]), 3.5, 0, 7); c.fill(); }
         c.restore();
@@ -1385,7 +1394,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
   { group: 'Actions', icon: '▤', label: 'Scenario library', hint: 'L', run: () => $('#library').click() },
   { group: 'Actions', icon: '⌫', label: 'Clear the map', hint: 'C', run: () => $('#clear').click() },
-  { group: 'Actions', icon: '◐', label: `Next theme (now ${({ ice: 'Ice', graphite: 'Graphite', paper: 'Paper' })[document.documentElement.dataset.theme]})`, keys: 'ice graphite paper dark light', hint: 'N', run: () => $('#theme').click() },
+  { group: 'Actions', icon: '◐', label: document.documentElement.dataset.theme === 'ice' ? 'Switch to Rainbow theme' : 'Switch to Ice theme', keys: 'theme ice rainbow colours', hint: 'N', run: () => $('#theme').click() },
   { group: 'Actions', icon: '?', label: 'Keyboard guide', hint: '?', run: () => $('#guide').showModal() },
   { group: 'Actions', icon: '✦', label: 'Take the 1-minute tour', run: () => tour() },
   ...CHALLENGES.map(c => ({ group: 'Maps', icon: c.code.split('-')[0], label: `${c.name} (${c.code})`, keys: c.desc, run: () => { $('#challenge').value = c.id; loadChallenge(c.id, +$('#seed').value || 7); } })),

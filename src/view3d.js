@@ -15,21 +15,21 @@ export class View3D {
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
-    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color((globalThis.SF_PAL?.paper || '#fbf9f3'));
-    this.scene.fog = new THREE.Fog((globalThis.SF_PAL?.paper || '#fbf9f3'), 120, 260);
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color((globalThis.SF_PAL?.paper || '#ffffff'));
+    this.scene.fog = new THREE.Fog((globalThis.SF_PAL?.paper || '#ffffff'), 120, 260);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.48;
-    this.scene.add(new THREE.HemisphereLight('#ffffff', '#d9d2c0', 2.2));
-    const sun = new THREE.DirectionalLight('#fff4e0', 1.6); sun.position.set(-40, 80, -30); this.scene.add(sun);
+    this.scene.add(new THREE.HemisphereLight('#ffffff', '#dbe5f0', 2.2));
+    const sun = new THREE.DirectionalLight('#f0f9ff', 1.6); sun.position.set(-40, 80, -30); this.scene.add(sun);
     this.world = new THREE.Group(); this.scene.add(this.world);
     // robot
     const r = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.9, 32), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.hi || '#fff8ec'), roughness: 0.6 }));
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.9, 32), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.hi || '#ffffff'), roughness: 0.6 }));
     body.position.y = 0.55; r.add(body);
     const edge = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 30), new THREE.LineBasicMaterial({ color: '#1b2430' })); edge.position.copy(body.position); r.add(edge);
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.5, 20), new THREE.MeshStandardMaterial({ color: '#1b2430' })); head.position.y = SENSOR_Z * 0.85; r.add(head);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); nose.rotation.z = -Math.PI / 2; nose.position.set(0.9, 0.6, 0); r.add(nose);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.acc || '#0284c7') })); nose.rotation.z = -Math.PI / 2; nose.position.set(0.9, 0.6, 0); r.add(nose);
     this.robot = r; this.scene.add(r);
     // point cloud
     this.maxPts = 16 * 360;
@@ -38,7 +38,7 @@ export class View3D {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxPts * 3), 3));
     this.cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.34, vertexColors: true, sizeAttenuation: true }));
     this.scene.add(this.cloud);
-    this.trailLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); this.scene.add(this.trailLine);
+    this.trailLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#0284c7') })); this.scene.add(this.trailLine);
     this.pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#1b2430', dashSize: 0.6, gapSize: 0.4 })); this.scene.add(this.pathLine);
     this.moverGroup = new THREE.Group(); this.scene.add(this.moverGroup);
     this.follow = true; this.spin = 0;
@@ -52,17 +52,17 @@ export class View3D {
     const W = grid.w, H = grid.h;
     // floor with drafting grid
     const cv = document.createElement('canvas'); cv.width = W * 8; cv.height = H * 8; const c = cv.getContext('2d');
-    c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.fillRect(0, 0, cv.width, cv.height);
     // terrain painted into the floor texture: grass tufts / mud ripples
     if (grid.t && grid.t.some(v => v)) {
-      const fill = [null, '#dfe6cf', '#dccdb5'];
+      const fill = [null, '#dfe6cf', '#cfdbe8'];
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const t = grid.t[y * W + x]; if (t) { c.fillStyle = fill[t]; c.fillRect(x * 8, y * 8, 8, 8); } }
       c.lineWidth = 1;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
         const t = grid.t[y * W + x]; if (!t || (x + y) % 2) continue; const X = x * 8, Y = y * 8;
         c.beginPath();
         if (t === 1) { c.strokeStyle = 'rgba(62,110,44,0.6)'; c.moveTo(X + 2, Y + 3); c.lineTo(X + 4, Y + 6); c.lineTo(X + 6, Y + 3); }
-        else { c.strokeStyle = 'rgba(110,74,38,0.55)'; c.moveTo(X, Y + 4); c.quadraticCurveTo(X + 2, Y + 2, X + 4, Y + 4); c.quadraticCurveTo(X + 6, Y + 6, X + 8, Y + 4); }
+        else { c.strokeStyle = 'rgba(91,33,182,0.55)'; c.moveTo(X, Y + 4); c.quadraticCurveTo(X + 2, Y + 2, X + 4, Y + 4); c.quadraticCurveTo(X + 6, Y + 6, X + 8, Y + 4); }
         c.stroke();
       }
     }
@@ -73,7 +73,7 @@ export class View3D {
     floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, 0, H / 2); this.world.add(floor);
     // walls: instanced cells
     let n = 0; for (let i = 0; i < W * H; i++) if (grid.c[i] === 1) n++;
-    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.wall || '#ece5d3'), roughness: 0.9 }), n);
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.wall || '#e3ebf4'), roughness: 0.9 }), n);
     const m = new THREE.Matrix4(); let k = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (grid.c[y * W + x] === 1) { m.makeTranslation(x + 0.5, WALL_H / 2, y + 0.5); inst.setMatrixAt(k++, m); }
     this.world.add(inst);
@@ -98,14 +98,14 @@ export class View3D {
       const ring = new THREE.Mesh(new THREE.RingGeometry(0.6, 0.85, 4), new THREE.MeshBasicMaterial({ color: '#1f4e8c', side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.set(x, 0.03, z); this.world.add(ring);
       const lc = document.createElement('canvas'); lc.width = lc.height = 64; const g = lc.getContext('2d');
       g.fillStyle = '#1f4e8c'; g.beginPath(); g.moveTo(32, 2); g.lineTo(62, 32); g.lineTo(32, 62); g.lineTo(2, 32); g.closePath(); g.fill();
-      g.fillStyle = '#fff'; g.font = '700 30px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), 32, 34);
+      g.fillStyle = '#fff'; g.font = '700 30px "Martian Mono", monospace'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(i + 1), 32, 34);
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(lc), depthTest: false })); sp.scale.set(1.6, 1.6, 1); sp.position.set(x, 3.2, z); this.world.add(sp);
     });
     // goal beacon
     if (goal) {
-      const beacon = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') }));
+      const beacon = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#0284c7') }));
       beacon.rotation.x = -Math.PI / 2; beacon.position.set(goal[0] + 0.5, 0.05, goal[1] + 0.5); this.world.add(beacon);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 8), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); pole.position.set(goal[0] + 0.5, 2, goal[1] + 0.5); this.world.add(pole);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 8), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#0284c7') })); pole.position.set(goal[0] + 0.5, 2, goal[1] + 0.5); this.world.add(pole);
     }
 
   }
@@ -143,7 +143,7 @@ export class View3D {
     if (path && path.length > 1) { setLine(this.pathLine, path, 0.06); this.pathLine.computeLineDistances(); this.pathLine.visible = true; } else this.pathLine.visible = false;
     const ms = movers || [];
     while (this.moverGroup.children.length < ms.length) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(1, 2.4, 1), this.moverMat || (this.moverMat = new THREE.MeshStandardMaterial({ color: '#f2c94c' })));
+      const b = new THREE.Mesh(new THREE.BoxGeometry(1, 2.4, 1), this.moverMat || (this.moverMat = new THREE.MeshStandardMaterial({ color: '#f472b6' })));
       b.add(new THREE.LineSegments(new THREE.EdgesGeometry(b.geometry), new THREE.LineBasicMaterial({ color: '#1b2430' }))); this.moverGroup.add(b);
     }
     this.moverGroup.children.forEach((b, i) => {

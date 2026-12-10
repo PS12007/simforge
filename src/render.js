@@ -3,7 +3,7 @@ import { CELL_M } from './grid.js';
 
 // Graphite theme: a quieter sheet (solid walls with faint hatching, no outer drafting frame)
 const SLEEK = !!globalThis.SF_PAL;
-export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3'), RULE = (globalThis.SF_PAL?.rule || '#d9d2c0'), ACC = (globalThis.SF_PAL?.acc || '#e2552c'), COBALT = '#1f4e8c';
+export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#ffffff'), RULE = (globalThis.SF_PAL?.rule || '#dbe5f0'), ACC = (globalThis.SF_PAL?.acc || '#0284c7'), COBALT = '#1f4e8c';
 
 export class Sheet {
   constructor(canvas) {
@@ -30,7 +30,7 @@ export class Sheet {
 
   makeHatch(ctx) {
     const p = document.createElement('canvas'), s = Math.round(7 * this.dpr); p.width = p.height = s;
-    const c = p.getContext('2d'); c.fillStyle = (globalThis.SF_PAL?.wall || '#ece5d3'); c.fillRect(0, 0, s, s);
+    const c = p.getContext('2d'); c.fillStyle = (globalThis.SF_PAL?.wall || '#e3ebf4'); c.fillRect(0, 0, s, s);
     c.strokeStyle = SLEEK ? 'rgba(27,36,48,0.16)' : 'rgba(27,36,48,0.55)'; c.lineWidth = 0.9 * this.dpr;
     c.beginPath(); c.moveTo(-1, s + 1); c.lineTo(s + 1, -1); c.moveTo(-1, 1); c.lineTo(1, -1); c.moveTo(s - 1, s + 1); c.lineTo(s + 1, s - 1); c.stroke();
     return ctx.createPattern(p, 'repeat');
@@ -46,17 +46,17 @@ export class Sheet {
     c.strokeStyle = 'rgba(31,78,140,0.16)'; c.beginPath(); for (let x = 0; x <= grid.w; x += 4) { c.moveTo(x0 + x * cp + .5, y0); c.lineTo(x0 + x * cp + .5, y1); } for (let y = 0; y <= grid.h; y += 4) { c.moveTo(x0, y0 + y * cp + .5); c.lineTo(x1, y0 + y * cp + .5); } c.stroke();
     // terrain: grass = green wash + tufts, mud = umber wash + ripples (drawn under everything else)
     if (grid.t && grid.t.some(v => v)) {
-      const fills = [null, 'rgba(92,140,64,0.16)', 'rgba(133,94,52,0.22)'];
+      const fills = [null, 'rgba(92,140,64,0.16)', 'rgba(124,58,237,0.22)'];
       for (let y = 0; y < grid.h; y++) for (let x = 0; x < grid.w; x++) { const t = grid.t[y * grid.w + x]; if (t) { c.fillStyle = fills[t]; c.fillRect(x0 + x * cp, y0 + y * cp, cp, cp); } }
       c.lineWidth = 1; c.beginPath(); c.strokeStyle = 'rgba(62,110,44,0.55)';
       for (let y = 0; y < grid.h; y += 2) for (let x = (y / 2) % 2; x < grid.w; x += 3) if (grid.t[y * grid.w + x] === 1) { const X = x0 + (x + .5) * cp, Y = y0 + (y + .7) * cp, s = cp * .35; c.moveTo(X - s, Y - s); c.lineTo(X, Y); c.lineTo(X + s, Y - s); }
-      c.stroke(); c.beginPath(); c.strokeStyle = 'rgba(110,74,38,0.5)';
+      c.stroke(); c.beginPath(); c.strokeStyle = 'rgba(91,33,182,0.5)';
       for (let y = 1; y < grid.h; y += 3) for (let x = (y % 2) * 2; x < grid.w - 2; x += 4) if (grid.t[y * grid.w + x] === 2 && grid.t[y * grid.w + x + 2] === 2) { const X = x0 + x * cp, Y = y0 + (y + .5) * cp, q = cp * .5; c.moveTo(X, Y); c.quadraticCurveTo(X + q, Y - q * .6, X + 2 * q, Y); c.quadraticCurveTo(X + 3 * q, Y + q * .6, X + 4 * q, Y); }
       c.stroke();
     }
     // inflation margin
     if (opts.inflated) {
-      c.fillStyle = 'rgba(226,85,44,0.07)';
+      c.fillStyle = 'rgba(2,132,199,0.07)';
       for (let y = 0; y < grid.h; y++) for (let x = 0; x < grid.w; x++) if (opts.inflated.c[y * grid.w + x] === 2) c.fillRect(x0 + x * cp, y0 + y * cp, cp, cp);
     }
     // obstacles, hatched
@@ -80,13 +80,13 @@ export class Sheet {
     // sheet frame + rulers
     c.strokeStyle = INK; c.lineWidth = 1.6; c.strokeRect(x0 - .5, y0 - .5, grid.w * cp + 1, grid.h * cp + 1);
     if (!SLEEK) { c.lineWidth = 0.8; c.strokeRect(6.5, 6.5, this.W - 13, this.H - 13); }
-    c.fillStyle = INK2; c.font = SLEEK ? '500 9px "Geist Mono", monospace' : '500 9px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.fillStyle = INK2; c.font = SLEEK ? '500 9px "Martian Mono", monospace' : '500 9px "Martian Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
     c.strokeStyle = SLEEK ? 'rgba(74,85,99,0.45)' : INK2; c.beginPath();
     for (let x = 0; x <= grid.w; x++) { const m1 = x % 4 === 0, len = m1 ? 7 : 3, X = x0 + x * cp + .5; c.moveTo(X, y0 - 1); c.lineTo(X, y0 - 1 - len); c.moveTo(X, y1 + 1); c.lineTo(X, y1 + 1 + len); if (x % 8 === 0) { c.fillText(`${x * CELL_M}`, X, y0 - 15); } }
     for (let y = 0; y <= grid.h; y++) { const m1 = y % 4 === 0, len = m1 ? 7 : 3, Y = y0 + y * cp + .5; c.moveTo(x0 - 1, Y); c.lineTo(x0 - 1 - len, Y); c.moveTo(x1 + 1, Y); c.lineTo(x1 + 1 + len, Y); if (y % 8 === 0 && y) { c.save(); c.translate(x0 - 16, Y); c.rotate(-Math.PI / 2); c.fillText(`${y * CELL_M}`, 0, 0); c.restore(); } }
     c.stroke();
     // zone letters on bottom/right margin
-    c.font = SLEEK ? '500 9px "Geist Mono", monospace' : '600 9px "IBM Plex Mono", monospace'; c.fillStyle = SLEEK ? 'rgba(74,85,99,0.45)' : 'rgba(74,85,99,0.8)';
+    c.font = SLEEK ? '500 9px "Martian Mono", monospace' : '600 9px "Martian Mono", monospace'; c.fillStyle = SLEEK ? 'rgba(74,85,99,0.45)' : 'rgba(74,85,99,0.8)';
     const cols = 8, rows = 5;
     for (let i = 0; i < cols; i++) c.fillText(String(i + 1), x0 + (i + 0.5) * grid.w * cp / cols, y1 + 16);
     for (let j = 0; j < rows; j++) c.fillText('ABCDE'[j], x1 + 16, y0 + (j + 0.5) * grid.h * cp / rows);
@@ -142,7 +142,7 @@ export class Sheet {
     const ex = x + 26 * dx, ey = y + 22 * dy;
     c.strokeStyle = color; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y); c.lineTo(ex, ey); c.lineTo(ex + 10 * dx, ey); c.stroke();
     c.beginPath(); c.arc(x, y, 2.5, 0, 7); c.fillStyle = color; c.fill();
-    c.font = '600 10.5px "IBM Plex Mono", monospace'; const tw = c.measureText(text).width;
+    c.font = '600 10.5px "Martian Mono", monospace'; const tw = c.measureText(text).width;
     const bx = dx > 0 ? ex + 12 : ex - 12 - tw - 10, by = ey - 9;
     c.fillStyle = PAPER; c.fillRect(bx, by, tw + 10, 18); c.strokeRect(bx + .5, by + .5, tw + 9, 17);
     c.fillStyle = color; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(text, bx + 5, by + 9.5);
@@ -154,7 +154,7 @@ export class Sheet {
     if (kind === 'start') {
       c.fillStyle = PAPER; c.strokeStyle = INK; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke();
       c.beginPath(); c.moveTo(x - r - 4, y); c.lineTo(x + r + 4, y); c.moveTo(x, y - r - 4); c.lineTo(x, y + r + 4); c.stroke();
-      c.fillStyle = INK; c.font = '700 9px "IBM Plex Mono"'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('S', x, y + 0.5);
+      c.fillStyle = INK; c.font = '700 9px "Martian Mono"'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('S', x, y + 0.5);
     } else {
       c.strokeStyle = ACC; c.fillStyle = PAPER;
       c.beginPath(); c.arc(x, y, r + 3, 0, 7); c.fill(); c.stroke();
@@ -166,7 +166,7 @@ export class Sheet {
   robot(pose, { color = INK, ghost = false, r = 0.9 } = {}) {
     const c = this.ctx, x = this.X(pose.x), y = this.Y(pose.y), R = r * this.cp;
     c.save(); c.globalAlpha = ghost ? 0.5 : 1;
-    c.fillStyle = ghost ? 'transparent' : (globalThis.SF_PAL?.hi || '#fff8ec'); c.strokeStyle = color; c.lineWidth = 1.8; if (ghost) c.setLineDash([3, 2]);
+    c.fillStyle = ghost ? 'transparent' : (globalThis.SF_PAL?.hi || '#ffffff'); c.strokeStyle = color; c.lineWidth = 1.8; if (ghost) c.setLineDash([3, 2]);
     c.beginPath(); c.arc(x, y, R, 0, 7); c.fill(); c.stroke(); c.setLineDash([]);
     c.translate(x, y); c.rotate(pose.th);
     c.fillStyle = color; c.beginPath(); c.moveTo(R * 0.85, 0); c.lineTo(-R * 0.35, R * 0.5); c.lineTo(-R * 0.15, 0); c.lineTo(-R * 0.35, -R * 0.5); c.closePath(); c.fill();
@@ -177,7 +177,7 @@ export class Sheet {
   lidar(pose, lidar, { rays = true, color = ACC } = {}) {
     const c = this.ctx; c.save();
     if (rays) {
-      c.strokeStyle = 'rgba(226,85,44,0.13)'; c.lineWidth = 1; c.beginPath();
+      c.strokeStyle = 'rgba(2,132,199,0.13)'; c.lineWidth = 1; c.beginPath();
       for (let i = 0; i < lidar.beams; i += 2) { const a = pose.th + lidar.angle(i), d = lidar.ranges[i]; c.moveTo(this.X(pose.x), this.Y(pose.y)); c.lineTo(this.X(pose.x + Math.cos(a) * d), this.Y(pose.y + Math.sin(a) * d)); }
       c.stroke();
     }
@@ -190,7 +190,7 @@ export class Sheet {
     for (const m of ms) {
       const x = this.X(Math.floor(m.x - m.w / 2)), y = this.Y(Math.floor(m.y - m.h / 2)), w = (m.w + 1) * this.cp, h = (m.h + 1) * this.cp;
       c.setLineDash([4, 3]); c.strokeStyle = 'rgba(31,78,140,0.35)'; c.lineWidth = 1; c.beginPath(); c.moveTo(this.X(m.ax), this.Y(m.ay)); c.lineTo(this.X(m.bx), this.Y(m.by)); c.stroke(); c.setLineDash([]);
-      c.fillStyle = '#f2c94c'; c.strokeStyle = INK; c.lineWidth = 1.4; c.fillRect(x, y, w, h); c.strokeRect(x + .5, y + .5, w - 1, h - 1);
+      c.fillStyle = '#f472b6'; c.strokeStyle = INK; c.lineWidth = 1.4; c.fillRect(x, y, w, h); c.strokeRect(x + .5, y + .5, w - 1, h - 1);
       c.save(); c.beginPath(); c.rect(x, y, w, h); c.clip(); c.strokeStyle = INK; c.lineWidth = 2;
       for (let k = -h; k < w; k += 6) { c.beginPath(); c.moveTo(x + k, y + h); c.lineTo(x + k + h, y); c.stroke(); } c.restore();
     }
@@ -224,7 +224,7 @@ export class Sheet {
     c.beginPath(); c.moveTo(x0 + nx, y0 + ny); c.lineTo(x1 + nx, y1 + ny); c.stroke();
     for (const [x, y, s] of [[x0 + nx, y0 + ny, 1], [x1 + nx, y1 + ny, -1]]) { c.save(); c.translate(x, y); c.rotate(ang); c.beginPath(); c.moveTo(0, 0); c.lineTo(7 * s, -2.5); c.lineTo(7 * s, 2.5); c.closePath(); c.fill(); c.restore(); }
     c.translate((x0 + x1) / 2 + nx, (y0 + y1) / 2 + ny); let r = ang; if (r > Math.PI / 2 || r < -Math.PI / 2) r += Math.PI; c.rotate(r);
-    c.font = '600 10px "IBM Plex Mono"'; const tw = c.measureText(text).width; c.fillStyle = PAPER; c.fillRect(-tw / 2 - 4, -7, tw + 8, 14);
+    c.font = '600 10px "Martian Mono"'; const tw = c.measureText(text).width; c.fillStyle = PAPER; c.fillRect(-tw / 2 - 4, -7, tw + 8, 14);
     c.fillStyle = INK; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 0, 0.5);
     c.restore();
   }

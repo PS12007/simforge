@@ -5,8 +5,8 @@ import { Heap } from './planners.js';
 
 const N = 180, STEP = (2 * Math.PI) / N;          // 2° per C-space cell
 const L1 = 1.0, L2 = 0.8, THICK = 0.05, EXT = 2.15; // metres; workspace shown as [-EXT, EXT]²
-const OB_COLORS = ['#1f4e8c', (globalThis.SF_PAL?.acc || '#e2552c'), '#0f766e', '#b7791f', '#7c3aed'];
-const INK = '#1b2430', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3');
+const OB_COLORS = ['#1f4e8c', (globalThis.SF_PAL?.acc || '#0284c7'), '#0f766e', '#8b5cf6', '#7c3aed'];
+const INK = '#1b2430', PAPER = (globalThis.SF_PAL?.paper || '#ffffff');
 const wrap = i => ((i % N) + N) % N;
 const ang = i => i * STEP - Math.PI;              // cell → angle in [-π, π)
 const cell = a => wrap(Math.round((a + Math.PI) / STEP));
@@ -238,7 +238,7 @@ export class ArmLab {
   draw() {
     this.layout(); const c = this.cv.getContext('2d'), { W, H, dpr, ws, cs } = this.L;
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
-    const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'left'; c.fillText(t, x, y); };
+    const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "Martian Mono"'; c.textAlign = 'left'; c.fillText(t, x, y); };
     const nar = this.L.narrow || ws.s < 380;
     label(nar ? 'WORKSPACE · tap: goal · drag discs' : 'WORKSPACE · x, y (m) · click: goal · shift-click: start · drag the discs', ws.x, ws.y - 10);
     label(nar ? 'C-SPACE · θ1 →, θ2 ↑ (torus)' : 'CONFIGURATION SPACE · θ1 →, θ2 ↑ (both wrap: a torus)', cs.x, cs.y - 10);
@@ -255,8 +255,8 @@ export class ArmLab {
       c.globalAlpha = alpha; c.strokeStyle = col; c.lineWidth = wid; c.lineCap = 'round'; c.beginPath(); c.moveTo(ox, oy); c.lineTo(a, b); c.lineTo(d, e); c.stroke(); c.globalAlpha = 1; return [a, b, d, e]; };
     if (this.path && this.path.length) { const k = Math.max(1, Math.floor(this.path.length / 14)); for (let i = 0; i < this.path.length; i += k) armAt(this.path[i], '#1f4e8c', 0.16, 4); }
     // end-effector trace
-    if (this.path && this.path.length > 1) { c.strokeStyle = (globalThis.SF_PAL?.acc || '#e2552c'); c.lineWidth = 1.4; c.setLineDash([3, 3]); c.beginPath(); this.path.forEach((p, i) => { const { hx, hy } = fk(ang(p[0]), ang(p[1])), [x, y] = this.w2s(hx, hy); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]); }
-    armAt(this.start, INK, 0.25, 3); armAt(this.goal, (globalThis.SF_PAL?.acc || '#e2552c'), 0.45, 3);
+    if (this.path && this.path.length > 1) { c.strokeStyle = (globalThis.SF_PAL?.acc || '#0284c7'); c.lineWidth = 1.4; c.setLineDash([3, 3]); c.beginPath(); this.path.forEach((p, i) => { const { hx, hy } = fk(ang(p[0]), ang(p[1])), [x, y] = this.w2s(hx, hy); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]); }
+    armAt(this.start, INK, 0.25, 3); armAt(this.goal, (globalThis.SF_PAL?.acc || '#0284c7'), 0.45, 3);
     if (this.method === 'line') { // the intended straight hand line, and where it broke
       const P = fk(ang(this.start[0]), ang(this.start[1])), Q = fk(ang(this.goal[0]), ang(this.goal[1])), [x1, y1] = this.w2s(P.hx, P.hy), [x2, y2] = this.w2s(Q.hx, Q.hy);
       c.strokeStyle = 'rgba(27,36,48,0.45)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
@@ -272,7 +272,7 @@ export class ArmLab {
       const img = document.createElement('canvas'); img.width = img.height = N; const g = img.getContext('2d'), id = g.createImageData(N, N);
       const rgb = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
       for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) { const v = this.cs[j * N + i], o = ((N - 1 - j) * N + i) * 4;
-        const col = !v ? [251, 249, 243] : v === 255 ? [205, 198, 182] : rgb(OB_COLORS[(v - 1) % 5]).map(x => Math.round(x * 0.75 + 251 * 0.25));
+        const col = !v ? [255, 255, 255] : v === 255 ? [214, 223, 235] : rgb(OB_COLORS[(v - 1) % 5]).map(x => Math.round(x * 0.75 + 255 * 0.25));
         id.data.set([...col, 255], o); }
       g.putImageData(id, 0, 0); this.csImg = img;
     }
@@ -283,16 +283,16 @@ export class ArmLab {
         c.stroke(); } c.restore(); }
     if (this.visited && this.path) { c.fillStyle = 'rgba(31,78,140,0.10)'; const s = cs.s / N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (this.visited[j * N + i] && !this.cs[j * N + i]) c.fillRect(cs.x + i * s, cs.y + (N - 1 - j) * s, s + .3, s + .3); }
     // axes ticks
-    c.fillStyle = '#6b7280'; c.font = '500 9px "IBM Plex Mono"'; c.textAlign = 'center';
+    c.fillStyle = '#6b7280'; c.font = '500 9px "Martian Mono"'; c.textAlign = 'center';
     for (const [t, l] of [[-Math.PI, '−π'], [-Math.PI / 2, '−π/2'], [0, '0'], [Math.PI / 2, 'π/2'], [Math.PI, 'π']]) { const f = (t + Math.PI) / (2 * Math.PI); c.fillText(l, cs.x + f * cs.s, cs.y + cs.s + 13); c.textAlign = 'right'; c.fillText(l, cs.x - 4, cs.y + (1 - f) * cs.s + 3); c.textAlign = 'center'; }
     // path in C-space (break at wrap-around)
     if (this.path && this.path.length > 1) {
-      c.strokeStyle = (globalThis.SF_PAL?.acc || '#e2552c'); c.lineWidth = 2.2; c.beginPath(); let prev = null;
+      c.strokeStyle = (globalThis.SF_PAL?.acc || '#0284c7'); c.lineWidth = 2.2; c.beginPath(); let prev = null;
       for (const p of this.path) { const [x, y] = this.c2s(p[0], p[1]); if (prev && (Math.abs(p[0] - prev[0]) > N / 2 || Math.abs(p[1] - prev[1]) > N / 2)) c.moveTo(x, y); else if (prev) c.lineTo(x, y); else c.moveTo(x, y); prev = p; }
       c.stroke();
     }
     const dot = (cfg, fill, r) => { const [x, y] = this.c2s(cfg[0], cfg[1]); c.fillStyle = fill; c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke(); };
-    dot(this.start, PAPER, 5); dot(this.goal, (globalThis.SF_PAL?.acc || '#e2552c'), 5); dot(this.cur, INK, 3.5);
+    dot(this.start, PAPER, 5); dot(this.goal, (globalThis.SF_PAL?.acc || '#0284c7'), 5); dot(this.cur, INK, 3.5);
     if (this.hover) { const [x, y] = this.c2s(this.hover[0], this.hover[1]); c.strokeStyle = INK; c.lineWidth = 1; c.beginPath(); c.moveTo(x - 7, y); c.lineTo(x + 7, y); c.moveTo(x, y - 7); c.lineTo(x, y + 7); c.stroke(); }
     c.strokeStyle = INK; c.lineWidth = 1.4; c.strokeRect(cs.x + .5, cs.y + .5, cs.s, cs.s);
   }

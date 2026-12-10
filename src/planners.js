@@ -350,18 +350,18 @@ export function dstarlite(g, s, t) {
 
 // ── Registry ──────────────────────────────────────────────────────
 export const PLANNERS = [
-  { id: 'astar', name: 'A*', fam: 'grid', fn: astar, color: '#d9480f', blurb: 'Best-first on f = g + h with the octile heuristic. Optimal on the 8-grid, and terrain-aware: mud and grass cost more per metre.' },
+  { id: 'astar', name: 'A*', fam: 'grid', fn: astar, color: '#0ea5e9', blurb: 'Best-first on f = g + h with the octile heuristic. Optimal on the 8-grid, and terrain-aware: mud and grass cost more per metre.' },
   { id: 'dijkstra', name: 'Dijkstra', fam: 'grid', fn: dijkstra, color: '#1c5d99', blurb: 'Uniform-cost search, no heuristic. Optimal, explores a disc.' },
   { id: 'bfs', name: 'BFS', fam: 'grid', fn: bfs, color: '#6b7280', blurb: '4-connected breadth-first wavefront. Fewest steps, not shortest metres.' },
-  { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#b7791f', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
-  { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#9c4221', blurb: 'A* with the heuristic inflated by ε. Trades optimality for speed, with a guarantee: the path is never more than ε × the optimum.' },
+  { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#8b5cf6', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
+  { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#be185d', blurb: 'A* with the heuristic inflated by ε. Trades optimality for speed, with a guarantee: the path is never more than ε × the optimum.' },
   { id: 'jps', name: 'JPS', fam: 'grid', fn: (g, s, t) => jps(g, s, t), color: '#0e7490', blurb: 'Jump Point Search: A* that slides along straight and diagonal lines and only stops at jump points, where a wall forces a turn. Same optimal path as A*, far fewer heap pushes on open ground.' },
-  { id: 'vis', name: 'Vis-graph', fam: 'geometric', fn: (g, s, t) => visgraph(g, s, t), color: '#a16207', blurb: 'Visibility graph: nodes at every wall-hugging cell, edges wherever there is line of sight, then A* over that graph. The shortest paths here: shorter than Theta* on every map we tested, at 2–80 ms.' },
+  { id: 'vis', name: 'Vis-graph', fam: 'geometric', fn: (g, s, t) => visgraph(g, s, t), color: '#8b5cf6', blurb: 'Visibility graph: nodes at every wall-hugging cell, edges wherever there is line of sight, then A* over that graph. The shortest paths here: shorter than Theta* on every map we tested, at 2–80 ms.' },
   { id: 'theta', name: 'Theta*', fam: 'grid', fn: thetastar, color: '#2f855a', blurb: 'Any-angle A*: parents skip ahead by line of sight. Taut paths.' },
   { id: 'dstar', name: 'D* Lite', fam: 'incremental', fn: dstarlite, color: '#6b46c1', blurb: 'Searches goal→start and repairs locally when the map changes.' },
   { id: 'rrt', name: 'RRT', fam: 'sampling', fn: rrt, color: '#c53030', blurb: 'Rapidly-exploring random tree. Finds a path fast; jagged, not optimal.' },
   { id: 'rrtstar', name: 'RRT*', fam: 'sampling', fn: rrtstar, color: '#285e61', blurb: 'RRT plus choose-parent and rewiring. Asymptotically optimal.' },
-  { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#975a16', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
+  { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#be185d', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
   { id: 'hybrid', name: 'Hybrid A*', fam: 'kinematic', fn: hybridAstar, color: '#0f766e', blurb: 'A* over (x, y, θ) with car-like arcs (min turn radius 0.8 m), forward and reverse. Paths a real car can drive, including three-point turns.' },
   { id: 'qlearn', name: 'Q-learning', fam: 'learning', fn: qlearn, color: '#b83280', blurb: 'Tabular RL agent trained from scratch on this map (1,500 episodes, potential-based shaping), then follows its greedy policy. Replay shows the learned value map V(s) and policy arrows.' },
   { id: 'prm', name: 'PRM', fam: 'sampling', fn: prm, color: '#2c5282', blurb: 'Build a roadmap of random free samples, then search it.' },

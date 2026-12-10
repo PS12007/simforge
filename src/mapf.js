@@ -10,7 +10,7 @@ import { rng } from './grid.js';
 import { Heap } from './planners.js';
 
 const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-export const FLEET_COLORS = ['#e2552c', '#1f4e8c', '#2f7d4f', '#b7791f', '#7c3aed', '#0e7490', '#b83280', '#4a5563', '#9c4221', '#2c5282'];
+export const FLEET_COLORS = ['#0284c7', '#1f4e8c', '#2f7d4f', '#8b5cf6', '#7c3aed', '#0e7490', '#b83280', '#4a5563', '#be185d', '#2c5282'];
 
 function moves(g, x, y) {
   const out = [[x, y]];

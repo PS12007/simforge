@@ -7,11 +7,11 @@ import { rng } from './grid.js';
 const R = 1.5;          // tool radius in cells (0.375 m → 0.75 m wide brush)
 const LANE = 3;         // lane spacing = brush width: no gaps, minimal overlap
 const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
-export const BOT_COLORS = ['#1f4e8c', '#c2410c', '#0f766e', '#7c3aed'];
+export const BOT_COLORS = ['#1f4e8c', '#d946ef', '#0f766e', '#7c3aed'];
 
 export const COVER_STRATS = [
   { id: 'lawn', name: 'Boustrophedon', color: '#1f4e8c', blurb: 'Sweeps parallel lanes one brush-width apart, like mowing a lawn. When a lane ends it jumps (by BFS) to the nearest unswept lane. Lanes miss thin strips along walls, so it finishes with a clean-up pass over the leftovers, as real robot vacuums do.' },
-  { id: 'random', name: 'Random bounce', color: '#e2552c', blurb: 'Drives straight until it hits something, then turns a random amount. No map, no memory: early robot vacuums worked like this. Coverage climbs fast, then crawls as it keeps re-cleaning the same spots.' },
+  { id: 'random', name: 'Random bounce', color: '#0284c7', blurb: 'Drives straight until it hits something, then turns a random amount. No map, no memory: early robot vacuums worked like this. Coverage climbs fast, then crawls as it keeps re-cleaning the same spots.' },
   { id: 'spiral', name: 'Greedy nearest-dirt', color: '#0f766e', blurb: 'Always drives (by BFS) to the closest patch of floor that is still dirty. No plan, just memory of what is clean. Thorough, but the greedy choices zig-zag and leave islands it must come back for.' },
 ];
 
