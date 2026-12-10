@@ -37,7 +37,7 @@ function afterMapChange(full) {
   if (S.world.waypoints) S.world.waypoints = S.world.waypoints.filter(q => !S.inflated.get(q[0], q[1]));
   if ($('#wp-info')) waypointsChanged();
   sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
-  S.custom = null; renderResults();
+  S.custom = null; S.hand = null; renderResults();
   resetMission(); resetSlam(); resetLoc();
   if (full) fit();
   if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal, S.world.waypoints || []);
@@ -45,6 +45,40 @@ function afterMapChange(full) {
 }
 function fit() { sheet.resize(S.world.grid); sheet.dirty = true; S.anim && (S.anim.k = 0); }
 window.addEventListener('resize', () => { fit(); if (S.mode === 'plan' && S.results.length) replay(S.focus, true); });
+
+// ── hand-drawn route: "beat the planner" ─────────────────────────
+const HAND = { id: 'hand', name: 'You, by hand', fam: 'human', color: '#7c3aed', blurb: 'Your freehand route, simplified (Ramer–Douglas–Peucker) and checked against the same inflated map the planners use. Can you beat A*?' };
+function rdp(pts, eps) {
+  if (pts.length < 3) return pts;
+  const [ax, ay] = pts[0], [bx, by] = pts[pts.length - 1], L = Math.hypot(bx - ax, by - ay) || 1e-9;
+  let di = 0, dm = 0;
+  for (let i = 1; i < pts.length - 1; i++) { const d = Math.abs((bx - ax) * (ay - pts[i][1]) - (ax - pts[i][0]) * (by - ay)) / L; if (d > dm) { dm = d; di = i; } }
+  return dm > eps ? [...rdp(pts.slice(0, di + 1), eps).slice(0, -1), ...rdp(pts.slice(di), eps)] : [pts[0], pts[pts.length - 1]];
+}
+function finishRoute(raw) {
+  const w = S.world, s = [w.start[0] + .5, w.start[1] + .5], t = [w.goal[0] + .5, w.goal[1] + .5];
+  if (raw.length < 3) return toast('Drag to draw a route from the start to the goal');
+  if (Math.hypot(raw[0][0] - s[0], raw[0][1] - s[1]) > 6) return toast('Start drawing near the start marker');
+  const endGap = Math.hypot(raw.at(-1)[0] - t[0], raw.at(-1)[1] - t[1]);
+  if (endGap > 6) return toast('Finish your route near the goal');
+  const path = rdp([s, ...raw.slice(1, -1), t], 0.45);
+  let bad = null;
+  for (let i = 1; i < path.length && !bad; i++) {
+    const [x0, y0] = path[i - 1], [x1, y1] = path[i], n = Math.ceil(Math.hypot(x1 - x0, y1 - y0) * 3) + 1;
+    for (let k = 0; k <= n; k++) { const x = x0 + (x1 - x0) * k / n, y = y0 + (y1 - y0) * k / n; if (S.inflated.get(Math.floor(x), Math.floor(y))) { bad = [x, y]; break; } }
+  }
+  const r = { ok: !bad, path, cells: [], edges: [], expanded: 0, ms: 0, bad };
+  const res = { p: HAND, r, dash: null, len: pathLength(path), cost: w.grid.t.some(v => v) ? pathCost(w.grid, path) : null, turn: pathTurning(path), clear: pathClearance(w.grid, path) };
+  if (bad) res.len = Infinity;
+  S.hand = res; S.results = [...S.results.filter(x => x.p.id !== 'hand'), res];
+  if (!S.results.some(x => x.p.id !== 'hand')) { runPlanners(false); return; }
+  renderResults(); replay('hand', true);
+  if (bad) toast(`Your route clips a wall at ${fmtM(bad[0])}, ${fmtM(bad[1])} m. Try again!`);
+  else {
+    const best = Math.min(...S.results.filter(x => x.p.id !== 'hand' && x.r.ok).map(x => x.cost ?? x.len)), mine = res.cost ?? res.len, pct = mine / best * 100;
+    toast(pct <= 100.5 ? `🏆 You matched or beat every planner: ${fmtM(res.len)} m` : `Your route: ${fmtM(res.len)} m, ${pct.toFixed(1)}% of the best planner`);
+  }
+}
 
 // ── planning ─────────────────────────────────────────────────────
 function runPlanners(animate = true) {
@@ -55,6 +89,7 @@ function runPlanners(animate = true) {
     if (r.ok && smooth) r.path = smoothPath(g, r.path);
     return { p, r, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
   });
+  if (S.hand) S.results.push(S.hand);
   renderResults();
   const first = S.results.find(x => x.p.id === S.focus) || S.results[0];
   if (first) replay(first.p.id, !animate);
@@ -68,7 +103,7 @@ function replay(id, instant) {
   renderResults();
   const ex = $('#explain'); const r = res.r;
   const curve = r.curve ? sparkline(r.curve) : '';
-  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
+  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
 }
 function sparkline(curve) {
   // rolling success rate over training
@@ -95,12 +130,12 @@ function renderResults() {
   const tb = $('#plan-results tbody'); if (!tb) return;
   const ok = S.results.filter(x => x.r.ok);
   const M = x => x.cost ?? x.len; // with terrain, the best route is the cheapest, not the shortest
-  const best = Math.min(...ok.map(M)), fastest = Math.min(...ok.map(x => x.r.ms)), fewest = Math.min(...ok.map(x => x.r.expanded));
+  const best = Math.min(...ok.map(M)), algo = ok.filter(x => x.p.id !== 'hand'), fastest = Math.min(...algo.map(x => x.r.ms)), fewest = Math.min(...algo.map(x => x.r.expanded));
   tb.innerHTML = S.results.map(x => `<tr data-id="${x.p.id}" class="${x.p.id === S.focus ? 'focus' : ''}">
     <td><span class="sw" style="background:${x.p.color}"></span></td><td class="nm">${x.p.name}</td>
     <td class="${x.r.ok && M(x) === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' + (x.cost != null ? `<small>cost ${fmtM(x.cost)}</small>` : '') : '<span class="fail">fail</span>'}</td>
-    <td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
-    <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`).join('');
+    ${x.p.id === 'hand' ? `<td colspan="2" class="hand-note">${x.r.ok ? 'drawn by you' : '<span class="fail">hits wall</span>'}</td></tr>` : `<td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
+    <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`}`).join('');
   $('#explain').innerHTML = S.focus ? $('#explain').innerHTML : '';
 }
 $('#plan-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) replay(tr.dataset.id); });
@@ -431,6 +466,7 @@ cv.addEventListener('pointerdown', e => {
   if (S.mode === 'bench') return;
   const p = cellAt(e); if (p[0] < 0 || p[1] < 0 || p[0] >= S.world.grid.w || p[1] >= S.world.grid.h) return;
   if (S.tool === 'waypoint' && e.button === 0) { toggleWaypoint(p); return; }
+  if (S.tool === 'route' && e.button === 0) { if (S.mode !== 'plan') return toast('Hand-drawn routes are scored in Plan mode'); cv.setPointerCapture(e.pointerId); drag = { tool: 'route', pts: [p], last: p }; return; }
   cv.setPointerCapture(e.pointerId); snapshot();
   const tool = e.button === 2 ? 'erase' : S.tool;
   drag = { tool, a: p, last: p };
@@ -441,6 +477,7 @@ cv.addEventListener('pointerdown', e => {
 cv.addEventListener('pointermove', e => {
   const p = cellAt(e); S.hover = p;
   if (!drag) return;
+  if (drag.tool === 'route') { if (Math.hypot(p[0] - drag.last[0], p[1] - drag.last[1]) > 0.3) { drag.pts.push(p); drag.last = p; } return; }
   if (drag.tool === 'wall' || drag.tool === 'erase') { line(drag.last, p, drag.tool === 'wall' ? 1 : 0); sheet.dirty = true; S.inflated = S.world.grid.inflate(1); }
   if (drag.tool === 'start' || drag.tool === 'goal') moveMarker(drag.tool, p);
   if (drag.tool === 'terrain') { terrainLine(drag.last, p, S.terrain); sheet.dirty = true; }
@@ -449,13 +486,14 @@ cv.addEventListener('pointermove', e => {
 cv.addEventListener('pointerleave', () => S.hover = null);
 cv.addEventListener('pointerup', e => {
   if (!drag) return; const p = cellAt(e);
+  if (drag.tool === 'route') { const pts = drag.pts; drag = null; finishRoute(pts); return; }
   if (drag.tool === 'box') { const g = S.world.grid; const x0 = Math.max(1, Math.floor(Math.min(drag.a[0], p[0]))), x1 = Math.min(g.w - 2, Math.floor(Math.max(drag.a[0], p[0]))), y0 = Math.max(1, Math.floor(Math.min(drag.a[1], p[1]))), y1 = Math.min(g.h - 2, Math.floor(Math.max(drag.a[1], p[1]))); g.rect(x0, y0, x1, y1, 1); }
   drag = null; S.ch = 'custom'; history.replaceState(null, '', '#'); $('#tb-name').textContent = 'Custom map'; $('#tb-code').textContent = 'U-00';
   afterMapChange(false);
 });
 function moveMarker(which, p) {
   const c = [Math.floor(p[0]), Math.floor(p[1])]; if (S.inflated.get(c[0], c[1])) return;
-  S.world[which] = c; S.results = []; sheet.clearTrace(); S.anim = null; renderResults();
+  S.world[which] = c; S.results = []; S.hand = null; sheet.clearTrace(); S.anim = null; renderResults();
   if (S.autoRun && S.mode === 'plan') runPlanners(false);
 }
 
@@ -573,7 +611,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
-  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
+  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
@@ -798,6 +836,8 @@ function draw() {
     if (focus && focus.r.values && (!S.anim || S.anim.done)) drawValueMap(c, focus.r);
     if (focus && focus.r.ok && focus.r.headings && (!S.anim || S.anim.done)) drawCarTrace(c, focus.r, focus.p.color);
     if (focus && focus.r.ok && (!S.anim || S.anim.done)) sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m` });
+    if (drag && drag.tool === 'route') sheet.path(drag.pts, HAND.color, { width: 2.4, nodes: false, dash: [5, 4] });
+    if (focus && focus.r.bad) { const X = sheet.X(focus.r.bad[0]), Y = sheet.Y(focus.r.bad[1]); c.save(); c.strokeStyle = '#c92a2a'; c.lineWidth = 2.5; c.beginPath(); c.moveTo(X - 8, Y - 8); c.lineTo(X + 8, Y + 8); c.moveTo(X + 8, Y - 8); c.lineTo(X - 8, Y + 8); c.stroke(); c.restore(); sheet.path(focus.r.path, '#c92a2a', { width: 2, dash: [4, 3], nodes: true }); }
     if (!S.results.length) sheet.dimension([w.start[0] + .5, w.start[1] + .5], [w.goal[0] + .5, w.goal[1] + .5], `${fmtM(Math.hypot(w.goal[0] - w.start[0], w.goal[1] - w.start[1]))} m line of sight`);
     hud(S.results.length ? [[`${S.results.length} planners`], [focus ? `replay: ${focus.p.name}` : '', 'acc']] : [['press space to plan']]);
   }
@@ -894,5 +934,5 @@ requestAnimationFrame(frame);
 window.simforge = { S, sheet, setMode, runPlanners, loadChallenge };
 const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.autoRun = true; runPlanners(a); } });
 $('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
-window.simforge.tour = tour;
+window.simforge.tour = tour; window.simforge.finishRoute = finishRoute;
 if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(tour, 700); }

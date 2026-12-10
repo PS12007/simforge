@@ -330,3 +330,4 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .wp-lab { font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }
 #wp-info { font: 500 12px var(--mono); color: var(--ink2); }
 #wp-add.on { background: var(--cobalt, #1f4e8c); color: #fff; border-color: transparent; }
+.results td.hand-note { font: italic 400 15px var(--serif); color: #7c3aed; text-align: right; }
