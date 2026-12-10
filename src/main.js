@@ -1366,7 +1366,7 @@ async function setArmView(v) {
   $('#armcv').hidden = v === '3d'; $('#arm3d').hidden = v !== '3d'; $('#arm2d-ui').hidden = v === '3d'; $('#arm3d-ui').hidden = v !== '3d';
   if (v === '3d' && !arm3d) {
     $('#a3-cap').textContent = 'loading three.js…';
-    arm3dLoading = arm3dLoading || import('./arm3d.js').then(mod => { arm3d = new mod.Arm3D($('#arm3d')); arm3d.setTask($('#a3-task').value); $('#a3-cap').textContent = 'drag the pink target · orbit with the mouse · scroll to zoom'; });
+    arm3dLoading = arm3dLoading || import('./arm3d.js').then(mod => { arm3d = new mod.Arm3D($('#arm3d')); arm3d.setTask($('#a3-task').value); $('#a3-cap').textContent = 'click a sphere to move it · click the target to grab it back · orbit · scroll to zoom'; });
     await arm3dLoading;
   }
   if (arm3d) arm3d.resize();
@@ -1377,6 +1377,7 @@ $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask(
 $('#a3-task').onchange = a3(A => { A.setTask($('#a3-task').value); if ($('#a3-task').value === 'plan') A.planMotion(); });
 $('#a3-plan').onclick = a3(A => { if ($('#a3-task').value !== 'plan') { $('#a3-task').value = 'plan'; A.setTask('plan'); } A.planMotion(); });
 $('#a3-avoid').onchange = a3(A => { A.opts.avoid = $('#a3-avoid').checked; });
+$('#a3-down').onchange = a3(A => { A.opts.down = $('#a3-down').checked; if (A.opts.down) toast(`Orientation adds 3 rows to the Jacobian: ${A.n} joints − 6 = ${Math.max(0, A.n - 6)} spare for avoiding obstacles`); });
 $('#a3-ell').onchange = a3(A => { A.opts.ellipsoid = $('#a3-ell').checked; });
 $('#a3-trail').onchange = a3(A => { A.opts.trail = $('#a3-trail').checked; A.trailK = 0; });
 $('#a3-cloud').onchange = a3(A => { A.opts.cloud = $('#a3-cloud').checked; if (A.cloud) { A.scene.remove(A.cloud); A.cloud = null; } if (A.opts.cloud) A.buildCloud(); });
@@ -1385,11 +1386,12 @@ $('#a3-reset').onclick = a3(A => { A.setRobot(A.robot); A.setTask($('#a3-task').
 function arm3dTele() {
   const s = arm3d.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   $('#a3-tele').innerHTML = [
-    cell('Joints', s.n, ' DOF'), cell('Redundant', s.n - 3, ' spare'),
+    cell('Joints', s.n, ' DOF'), cell('Redundant', Math.max(0, s.n - (s.ori != null ? 6 : 3)), ' spare'),
     cell('Hand error', s.err != null ? (s.err * 1000).toFixed(1) : '—', 'mm', s.err != null && s.err < 0.005 ? 'good' : ''),
     cell('Manipulability', s.manip != null ? s.manip.toFixed(3) : '—', '', s.manip != null && s.manip < 0.005 ? 'bad' : ''),
     cell('Clearance', s.clr != null && isFinite(s.clr) ? (s.clr * 100).toFixed(1) : '—', 'cm', s.clr != null && s.clr < 0.01 ? 'bad' : 'good'),
     cell('IK step', s.ms != null ? s.ms.toFixed(2) : '—', 'ms'),
+    ...(s.ori != null ? [cell('Hand tilt', (s.ori * 180 / Math.PI).toFixed(1), '°', s.ori < 0.05 ? 'good' : 'bad')] : []),
     ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
     ...($('#a3-task').value === 'plan' && s.plan ? (s.plan.msg && !s.plan.nodes ? [cell('Planner', s.plan.msg, '', 'bad')] : [cell('Tree nodes', s.plan.nodes.toLocaleString()), cell('Plan time', s.plan.ms.toFixed(0), 'ms'), cell('Joint path', s.plan.ok ? `${s.plan.raw.toFixed(1)} → ${s.plan.len.toFixed(1)}` : 'failed', s.plan.ok ? ' rad' : '', s.plan.ok ? 'good' : 'bad'), cell('Straight move', s.plan.straightBlocked ? 'collides' : 'clear', '', s.plan.straightBlocked ? 'bad' : '')]) : []),
   ].join('');

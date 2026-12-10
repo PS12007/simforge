@@ -82,7 +82,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
-    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">drag the pink target · orbit with the mouse · scroll to zoom</div></div></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -275,6 +275,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         </div>
         <div class="row gap wrap">
           <label class="check"><input type="checkbox" id="a3-avoid" checked> Null-space obstacle avoidance</label>
+          <label class="check" title="Adds an orientation task: the last link must point straight down. Uses up 2–3 more joints"><input type="checkbox" id="a3-down"> Hand points down</label>
           <label class="check"><input type="checkbox" id="a3-ell" checked> Manipulability ellipsoid</label>
           <label class="check"><input type="checkbox" id="a3-trail" checked> Hand trail</label>
           <label class="check"><input type="checkbox" id="a3-cloud"> Reachable workspace</label>

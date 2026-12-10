@@ -44,6 +44,18 @@ function eigSym(m) {
   return { vals: [a[0], a[4], a[8]], vecs: v };
 }
 
+function solve(M, b) {
+  const m = b.length, A = M.map((r, i) => [...r, b[i]]);
+  for (let c = 0; c < m; c++) {
+    let p = c; for (let r = c + 1; r < m; r++) if (Math.abs(A[r][c]) > Math.abs(A[p][c])) p = r;
+    [A[c], A[p]] = [A[p], A[c]];
+    for (let r = c + 1; r < m; r++) { const f = A[r][c] / A[c][c]; for (let k = c; k <= m; k++) A[r][k] -= f * A[c][k]; }
+  }
+  const x = new Array(m).fill(0);
+  for (let r = m - 1; r >= 0; r--) { let s = A[r][m]; for (let k = r + 1; k < m; k++) s -= A[r][k] * x[k]; x[r] = s / A[r][r]; }
+  return x;
+}
+
 export class Arm3D {
   constructor(host, hooks = {}) {
     this.host = host; this.hooks = hooks; this.opts = { avoid: true, ellipsoid: true, cloud: false, trail: true, task: 'follow' };
@@ -81,6 +93,15 @@ export class Arm3D {
     this.ell.add(this.ellWire); this.ell.matrixAutoUpdate = false; S.add(this.ell);
     this.obsGroup = new THREE.Group(); S.add(this.obsGroup); this.armGroup = new THREE.Group(); S.add(this.armGroup);
     this.cloud = null; this.t = 0; this.seed = 3;
+    const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let down = null;
+    R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
+    R.domElement.addEventListener('pointerup', e => {
+      if (!down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4 || this.tc.dragging) return;
+      const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
+      const hit = ray.intersectObjects([this.target, ...this.obsGroup.children.filter(o => o.userData.k != null)])[0];
+      this.grab(hit && hit.object.userData.k != null ? hit.object : this.target);
+    });
+    this.tc.addEventListener('objectChange', () => { const o = this.tc.object; if (o && o.userData.k != null) { const ob = this.obs[o.userData.k]; ob.c = [o.position.x, Math.max(ob.r, o.position.y), o.position.z]; o.position.y = ob.c[1]; o.userData.halo.position.copy(o.position); this.moved = true; } });
     this.newObstacles(); this.setRobot('snake12');
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
     this.running = false;
@@ -124,6 +145,7 @@ export class Arm3D {
     return J;
   }
   newObstacles() {
+    if (this.tc.object && this.tc.object.userData.k != null) this.grab(this.target);
     this.obsGroup.clear(); this.obs = [];
     const rainbow = document.documentElement.dataset.theme === 'rainbow';
     for (let k = 0; k < 3; k++) {
@@ -131,8 +153,9 @@ export class Arm3D {
       this.obs.push({ c, r });
       const col = rainbow ? new THREE.Color().setHSL(k / 3 + 0.05, 0.8, 0.7) : new THREE.Color(0xbae6fd);
       const m = new THREE.Mesh(new THREE.SphereGeometry(r, 48, 32), new THREE.MeshPhysicalMaterial({ color: col, roughness: 0.08, transmission: 0.85, thickness: 0.4, ior: 1.4, transparent: true, opacity: 0.9 }));
-      m.position.set(...c); m.castShadow = true; this.obsGroup.add(m);
+      m.position.set(...c); m.castShadow = true; m.material.emissive = new THREE.Color(0x38bdf8); m.material.emissiveIntensity = 0; this.obsGroup.add(m);
       const halo = new THREE.Mesh(new THREE.SphereGeometry(r + 0.06, 32, 16), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.08, depthWrite: false })); halo.position.set(...c); this.obsGroup.add(halo);
+      m.userData = { k, halo };
     }
   }
   buildCloud() { // reachable workspace: hand positions of random configurations
@@ -148,11 +171,20 @@ export class Arm3D {
   ik() {
     const t0 = performance.now(), n = this.n, tgt = this.target.position, P = this.P, e = [tgt.x - P[n][0], tgt.y - P[n][1], tgt.z - P[n][2]];
     const en = norm(e), step = Math.min(1, 0.06 / Math.max(en, 1e-9)); for (let k = 0; k < 3; k++) e[k] *= step; // cap the Cartesian step
-    const J = this.jac(), lam = 0.06, M = [0, 0, 0, 0, 0, 0, 0, 0, 0];
-    for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) { let s = 0; for (let i = 0; i < n; i++) s += J[r][i] * J[c][i]; M[r * 3 + c] = s + (r === c ? lam * lam : 0); }
-    this.JJt = M.slice(); this.JJt[0] -= lam * lam; this.JJt[4] -= lam * lam; this.JJt[8] -= lam * lam;
-    const Mi = inv3(M), y = mv(Mi, e), dq = new Float64Array(n);
-    for (let i = 0; i < n; i++) dq[i] = J[0][i] * y[0] + J[1][i] * y[1] + J[2][i] * y[2];
+    const J = this.jac(), lam = 0.06;
+    // optional orientation task: the last link should point straight down. Its direction changes as ω × d,
+    // so the angular-velocity rows (one joint axis per column) are stacked under the position rows, weighted.
+    this.oriErr = null;
+    if (this.opts.down) {
+      const P1 = this.P[n - 1], d = sub(P[n], P1), dn = norm(d), dir = [d[0] / dn, d[1] / dn, d[2] / dn], w = cross(dir, [0, -1, 0]), ang = Math.acos(Math.max(-1, Math.min(1, -dir[1]))), Wt = 0.35;
+      this.oriErr = ang;
+      const sc = Math.min(1, 0.15 / Math.max(ang, 1e-9)), wn = norm(w) || 1;
+      for (let r = 0; r < 3; r++) { const row = new Float64Array(n); for (let i = 0; i < n; i++) row[i] = this.A[i][r] * Wt; J.push(row); e.push(w[r] / wn * ang * sc * Wt); }
+    }
+    const m = J.length, M = Array.from({ length: m }, (_, r) => Array.from({ length: m }, (_, c) => { let s = 0; for (let i = 0; i < n; i++) s += J[r][i] * J[c][i]; return s + (r === c ? lam * lam : 0); }));
+    this.JJt = [0, 1, 2].flatMap(r => [0, 1, 2].map(c => M[r][c] - (r === c ? lam * lam : 0))); // position block, for the ellipsoid
+    const y = solve(M, e), dq = new Float64Array(n);
+    for (let i = 0; i < n; i++) for (let r = 0; r < m; r++) dq[i] += J[r][i] * y[r];
     // secondary task: obstacle repulsion on points along every link + gentle joint centring
     const d0 = new Float64Array(n); let minClr = Infinity;
     for (let i = 0; i < n; i++) d0[i] = -0.04 * this.q[i] / LIM;
@@ -167,9 +199,8 @@ export class Arm3D {
     }
     for (const o of this.obs) minClr = Math.min(minClr, norm(sub(P[n], o.c)) - o.r);
     // project d0 into the null space: d0 − J⁺(J d0)
-    const Jd = [0, 0, 0]; for (let r = 0; r < 3; r++) for (let i = 0; i < n; i++) Jd[r] += J[r][i] * d0[i];
-    const z = mv(Mi, Jd);
-    for (let i = 0; i < n; i++) dq[i] += d0[i] - (J[0][i] * z[0] + J[1][i] * z[1] + J[2][i] * z[2]);
+    const Jd = J.map(row => { let s = 0; for (let i = 0; i < n; i++) s += row[i] * d0[i]; return s; }), z = solve(M, Jd);
+    for (let i = 0; i < n; i++) { let s = 0; for (let r = 0; r < m; r++) s += J[r][i] * z[r]; dq[i] += d0[i] - s; }
     let mx = 0; for (let i = 0; i < n; i++) mx = Math.max(mx, Math.abs(dq[i])); const sc = mx > 0.12 ? 0.12 / mx : 1;
     for (let i = 0; i < n; i++) this.q[i] = Math.max(-LIM, Math.min(LIM, this.q[i] + dq[i] * sc));
     this.fk(); this.ikMs = performance.now() - t0; this.err = en; this.minClr = minClr;
@@ -292,6 +323,11 @@ export class Arm3D {
     }
     this.scene.add(this.treeObj); this.fk();
   }
+  grab(obj) {
+    this.tc.attach(obj); const h = this.tc.getHelper ? this.tc.getHelper() : this.tc;
+    const on = obj !== this.target || this.opts.task === 'follow'; h.visible = on; this.tc.enabled = on;
+    this.obsGroup.children.forEach(o => { if (o.userData.k != null) o.material.emissiveIntensity = o === obj ? 0.5 : 0; });
+  }
   setTask(t) {
     if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach(); }
   nextReach() { for (let g = 0; g < 80; g++) { const th = this.rnd() * 6.283, r = 0.3 + this.rnd() * 0.6, p = [Math.cos(th) * r, 0.15 + this.rnd() * 1.0, Math.sin(th) * r]; if (this.obs.every(o => norm(sub(p, o.c)) > o.r + 0.08) && norm(p) < this.def.len.reduce((a, b) => a + b) * 0.85) { this.target.position.set(...p); this.reachT = 0; return; } } }
@@ -316,5 +352,5 @@ export class Arm3D {
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { return { ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
