@@ -3,7 +3,7 @@ import { CELL_M } from './grid.js';
 
 // Graphite theme: a quieter sheet (solid walls with faint hatching, no outer drafting frame)
 const SLEEK = !!globalThis.SF_PAL;
-export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3'), RULE = (globalThis.SF_PAL?.rule || '#d9d2c0'), ACC = '#e2552c', COBALT = '#1f4e8c';
+export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3'), RULE = (globalThis.SF_PAL?.rule || '#d9d2c0'), ACC = (globalThis.SF_PAL?.acc || '#e2552c'), COBALT = '#1f4e8c';
 
 export class Sheet {
   constructor(canvas) {

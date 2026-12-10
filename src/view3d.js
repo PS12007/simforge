@@ -29,7 +29,7 @@ export class View3D {
     body.position.y = 0.55; r.add(body);
     const edge = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 30), new THREE.LineBasicMaterial({ color: '#1b2430' })); edge.position.copy(body.position); r.add(edge);
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.5, 20), new THREE.MeshStandardMaterial({ color: '#1b2430' })); head.position.y = SENSOR_Z * 0.85; r.add(head);
-    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3), new THREE.MeshStandardMaterial({ color: '#e2552c' })); nose.rotation.z = -Math.PI / 2; nose.position.set(0.9, 0.6, 0); r.add(nose);
+    const nose = new THREE.Mesh(new THREE.ConeGeometry(0.3, 0.7, 3), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); nose.rotation.z = -Math.PI / 2; nose.position.set(0.9, 0.6, 0); r.add(nose);
     this.robot = r; this.scene.add(r);
     // point cloud
     this.maxPts = 16 * 360;
@@ -38,7 +38,7 @@ export class View3D {
     g.setAttribute('color', new THREE.BufferAttribute(new Float32Array(this.maxPts * 3), 3));
     this.cloud = new THREE.Points(g, new THREE.PointsMaterial({ size: 0.34, vertexColors: true, sizeAttenuation: true }));
     this.scene.add(this.cloud);
-    this.trailLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#e2552c' })); this.scene.add(this.trailLine);
+    this.trailLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); this.scene.add(this.trailLine);
     this.pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: '#1b2430', dashSize: 0.6, gapSize: 0.4 })); this.scene.add(this.pathLine);
     this.moverGroup = new THREE.Group(); this.scene.add(this.moverGroup);
     this.follow = true; this.spin = 0;
@@ -103,9 +103,9 @@ export class View3D {
     });
     // goal beacon
     if (goal) {
-      const beacon = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: '#e2552c' }));
+      const beacon = new THREE.Mesh(new THREE.TorusGeometry(1.2, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') }));
       beacon.rotation.x = -Math.PI / 2; beacon.position.set(goal[0] + 0.5, 0.05, goal[1] + 0.5); this.world.add(beacon);
-      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 8), new THREE.MeshBasicMaterial({ color: '#e2552c' })); pole.position.set(goal[0] + 0.5, 2, goal[1] + 0.5); this.world.add(pole);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 4, 8), new THREE.MeshBasicMaterial({ color: (globalThis.SF_PAL?.acc || '#e2552c') })); pole.position.set(goal[0] + 0.5, 2, goal[1] + 0.5); this.world.add(pole);
     }
 
   }

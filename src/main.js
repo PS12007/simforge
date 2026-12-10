@@ -857,7 +857,7 @@ function thumb(grid, start, goal) {
   const k = 2, cv = document.createElement('canvas'); cv.width = grid.w * k; cv.height = grid.h * k; const c = cv.getContext('2d');
   c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, cv.width, cv.height);
   c.fillStyle = '#1b2430'; for (let i = 0; i < grid.c.length; i++) if (grid.c[i] === 1) c.fillRect((i % grid.w) * k, ((i / grid.w) | 0) * k, k, k);
-  c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = '#e2552c'; c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
+  c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = (globalThis.SF_PAL?.acc || '#e2552c'); c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
   return cv;
 }
 function renderLibrary() {
@@ -878,9 +878,8 @@ function renderLibrary() {
   }
 }
 $('#theme').onclick = () => {
-  const dark = document.documentElement.dataset.theme !== 'graphite';
-  document.documentElement.dataset.theme = dark ? 'graphite' : 'paper';
-  localStorage.setItem('sf.theme', dark ? 'graphite' : 'paper'); location.reload(); // canvases pick their palette at load
+  const order = ['ice', 'graphite', 'paper'], next = order[(order.indexOf(document.documentElement.dataset.theme) + 1) % 3];
+  localStorage.setItem('sf.theme', next); location.reload(); // canvases pick their palette at load
 };
 $('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
 $('#lib-save').onclick = () => {
@@ -968,7 +967,7 @@ function drawFleetChart() {
   const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
   const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 160, L = 30, B = 20, T = 10, Rr = 8;
   cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
-  const runs = [['ind', '#e2552c'], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c'], ['exn', '#b7791f'], ['exa', '#7c3aed']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
+  const runs = [['ind', (globalThis.SF_PAL?.acc || '#e2552c')], ['pri', '#2f7d4f'], ['cbs', '#1f4e8c'], ['exn', '#b7791f'], ['exa', '#7c3aed']].filter(([k]) => F[k] && F[k].ok), n = F.tasks.length;
   const Tm = Math.max(1, ...runs.map(([k]) => F[k].makespan)), X = t => L + (W - L - Rr) * t / Tm, Y = v => H - B - (H - B - T) * v / n;
   c.strokeStyle = '#c9c2b0'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
   c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'right'; c.fillText(n, L - 4, T + 8); c.fillText(0, L - 4, H - B); c.textAlign = 'center'; c.fillText(Tm + ' steps', W - 40, H - 5);
@@ -1296,7 +1295,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
   { group: 'Actions', icon: '▤', label: 'Scenario library', hint: 'L', run: () => $('#library').click() },
   { group: 'Actions', icon: '⌫', label: 'Clear the map', hint: 'C', run: () => $('#clear').click() },
-  { group: 'Actions', icon: '◐', label: document.documentElement.dataset.theme === 'graphite' ? 'Switch to Paper theme' : 'Switch to Graphite theme', hint: 'N', run: () => $('#theme').click() },
+  { group: 'Actions', icon: '◐', label: `Next theme (now ${({ ice: 'Ice', graphite: 'Graphite', paper: 'Paper' })[document.documentElement.dataset.theme]})`, keys: 'ice graphite paper dark light', hint: 'N', run: () => $('#theme').click() },
   { group: 'Actions', icon: '?', label: 'Keyboard guide', hint: '?', run: () => $('#guide').showModal() },
   { group: 'Actions', icon: '✦', label: 'Take the 1-minute tour', run: () => tour() },
   ...CHALLENGES.map(c => ({ group: 'Maps', icon: c.code.split('-')[0], label: `${c.name} (${c.code})`, keys: c.desc, run: () => { $('#challenge').value = c.id; loadChallenge(c.id, +$('#seed').value || 7); } })),
