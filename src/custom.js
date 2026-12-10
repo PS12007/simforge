@@ -139,6 +139,46 @@ export const EXAMPLES = {
   return out;
 }
 `,
+  'Bug 2 (wall follower)': `function plan(map, start, goal, api) {
+  // Bug 2 (Lumelsky & Stepanov 1987): no map, no search. Drive along the straight "m-line"
+  // to the goal; when you bump into something, follow the wall (left hand on it) until you
+  // meet the m-line again closer to the goal, then leave. Complete, but often very long.
+  const W = map.w, K = (x, y) => y * W + x, free = (x, y) => !map.blocked(x, y);
+  // 1. the m-line as a 4-connected chain of cells
+  const line = [[...start]], idx = new Map([[K(...start), 0]]);
+  const n = Math.ceil(Math.hypot(goal[0] - start[0], goal[1] - start[1]) * 4);
+  for (let i = 1; i <= n; i++) {
+    const x = Math.floor(start[0] + .5 + (goal[0] - start[0]) * i / n), y = Math.floor(start[1] + .5 + (goal[1] - start[1]) * i / n);
+    const [px, py] = line.at(-1); if (x === px && y === py) continue;
+    if (x !== px && y !== py) { line.push([x, py]); idx.set(K(x, py), line.length - 1); }
+    line.push([x, y]); idx.set(K(x, y), line.length - 1);
+  }
+  api.edge(start[0] + .5, start[1] + .5, goal[0] + .5, goal[1] + .5);   // draw the m-line
+  const D = [[1, 0], [0, 1], [-1, 0], [0, -1]];                       // E S W N (clockwise)
+  let [x, y] = start, i = 0; const path = [[x, y]];
+  for (let steps = 0; steps < 20000; steps++) {
+    if (x === goal[0] && y === goal[1]) return path;
+    const [nx, ny] = line[i + 1];
+    if (free(nx, ny)) { x = nx; y = ny; i++; path.push([x, y]); api.visit(x, y); continue; }
+    // 2. hit an obstacle: turn right until free, so the wall is on our left
+    const hit = i, hx = x, hy = y;
+    let d = D.findIndex(([dx, dy]) => dx === nx - x && dy === ny - y);
+    for (let r = 0; r < 4 && !free(x + D[d][0], y + D[d][1]); r++) d = (d + 1) % 4;
+    let left = false;
+    for (let k = 0; k < 20000 && !left; k++) {
+      // left-hand rule: try left, straight, right, back
+      for (const t of [3, 0, 1, 2]) { const e = (d + t) % 4; if (free(x + D[e][0], y + D[e][1])) { d = e; break; } }
+      x += D[d][0]; y += D[d][1]; path.push([x, y]); api.visit(x, y);
+      if (x === goal[0] && y === goal[1]) return path;
+      const j = idx.get(K(x, y));
+      if (j !== undefined && j > hit) { i = j; left = true; }        // back on the m-line, closer
+      else if (x === hx && y === hy) return [];                      // full lap: goal unreachable
+    }
+    if (!left) return [];
+  }
+  return [];
+}
+`,
   'Potential field (naive)': `function plan(map, start, goal, api) {
   // Attractive pull to the goal + repulsion from nearby obstacles. Gets stuck in traps!
   let x = start[0] + 0.5, y = start[1] + 0.5; const path = [[x, y]];
