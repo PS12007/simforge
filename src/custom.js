@@ -68,6 +68,77 @@ export const EXAMPLES = {
   return out;
 }
 `,
+  'Jump Point Search': `function plan(map, start, goal, api) {
+  // JPS: like A*, but slide along straight/diagonal lines and only stop at "jump points",
+  // where a wall creates a forced turn. Same optimal length as A*, far fewer expansions.
+  const W = map.w, K = (x, y) => y * W + x, free = (x, y) => !map.blocked(x, y);
+  const [gx, gy] = goal;
+  function jump(x, y, dx, dy) {
+    for (;;) {
+      if (!free(x, y)) return null;
+      if (x === gx && y === gy) return [x, y];
+      if (dx && dy) {                       // diagonal: stop if a straight scan finds something
+        if (jump(x + dx, y, dx, 0) || jump(x, y + dy, 0, dy)) return [x, y];
+        if (!(free(x + dx, y) && free(x, y + dy))) return null;   // no corner cutting
+      } else if (dx) {                      // horizontal: forced neighbour above/below?
+        if ((free(x, y - 1) && !free(x - dx, y - 1)) || (free(x, y + 1) && !free(x - dx, y + 1))) return [x, y];
+      } else {                              // vertical
+        if ((free(x - 1, y) && !free(x - 1, y - dy)) || (free(x + 1, y) && !free(x + 1, y - dy))) return [x, y];
+      }
+      x += dx; y += dy;
+    }
+  }
+  const DIRS = [[1,0],[-1,0],[0,1],[0,-1],[1,1],[1,-1],[-1,1],[-1,-1]];
+  const g = new Map([[K(...start), 0]]), parent = new Map(), closed = new Set(), open = new api.Heap();
+  open.push(api.octile(...start, gx, gy), start);
+  while (open.size) {
+    const [x, y] = open.pop(), k = K(x, y);
+    if (closed.has(k)) continue; closed.add(k); api.visit(x, y);   // only jump points count
+    if (x === gx && y === gy) {
+      const path = [[x, y]]; let c = k;
+      while (parent.has(c)) { c = parent.get(c); path.push([c % W, Math.floor(c / W)]); }
+      return path.reverse();               // straight segments between jump points
+    }
+    for (const [dx, dy] of DIRS) {
+      if (dx && dy && !(free(x + dx, y) && free(x, y + dy))) continue;
+      const jp = jump(x + dx, y + dy, dx, dy); if (!jp) continue;
+      const nk = K(...jp), ng = g.get(k) + api.octile(x, y, ...jp);
+      if (ng < (g.get(nk) ?? Infinity)) { g.set(nk, ng); parent.set(nk, k); api.edge(x + .5, y + .5, jp[0] + .5, jp[1] + .5); open.push(ng + api.octile(...jp, gx, gy), jp); }
+    }
+  }
+  return [];
+}
+`,
+  'A* + string pulling': `function plan(map, start, goal, api) {
+  // Plan on the grid with A*, then pull the path taut: from each anchor, skip ahead to the
+  // farthest waypoint still in line of sight. Cheap post-processing, close to Theta* quality.
+  const W = map.w, K = (x, y) => y * W + x;
+  const g = new Map([[K(...start), 0]]), parent = new Map(), closed = new Set(), open = new api.Heap();
+  open.push(0, start);
+  let raw = null;
+  while (open.size) {
+    const [x, y] = open.pop(), k = K(x, y);
+    if (closed.has(k)) continue; closed.add(k); api.visit(x, y);
+    if (x === goal[0] && y === goal[1]) {
+      raw = [[x, y]]; let c = k;
+      while (parent.has(c)) { c = parent.get(c); raw.push([c % W, Math.floor(c / W)]); }
+      raw.reverse(); break;
+    }
+    for (const [nx, ny, cost] of api.neighbors(x, y)) {
+      const nk = K(nx, ny), ng = g.get(k) + cost;
+      if (ng < (g.get(nk) ?? Infinity)) { g.set(nk, ng); parent.set(nk, k); open.push(ng + api.octile(nx, ny, goal[0], goal[1]), [nx, ny]); }
+    }
+  }
+  if (!raw) return [];
+  const c = p => [p[0] + .5, p[1] + .5], out = [c(raw[0])];
+  for (let i = 0; i < raw.length - 1;) {
+    let j = raw.length - 1;
+    while (j > i + 1 && !api.lineFree(...c(raw[i]), ...c(raw[j]))) j--;
+    api.edge(...c(raw[i]), ...c(raw[j])); out.push(c(raw[j])); i = j;
+  }
+  return out;
+}
+`,
   'Potential field (naive)': `function plan(map, start, goal, api) {
   // Attractive pull to the goal + repulsion from nearby obstacles. Gets stuck in traps!
   let x = start[0] + 0.5, y = start[1] + 0.5; const path = [[x, y]];
