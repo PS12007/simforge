@@ -213,6 +213,45 @@ function sparkline(curve) {
 }
 function edgeInk(n) { const a = Math.max(0.06, Math.min(0.42, 0.42 * 6000 / Math.max(1, n / 4))); return `rgba(27,36,48,${a.toFixed(3)})`; }
 function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length, edgeInk(r.edges.length)); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
+// ── side by side: every planner's search on its own mini map, advanced by one shared node counter ──
+let SBS = null;
+function openSBS() {
+  const rows = S.results.filter(x => x.p.id !== 'hand');
+  if (!rows.length) { runPlanners(false); return toast('Ran the planners first; press Side by side again'); }
+  const g = S.world.grid, grid = $('#sbs-grid');
+  grid.innerHTML = rows.map((x, i) => `<div class="sbs-card" data-i="${i}"><div class="sbs-top"><span class="sw" style="background:${x.p.color}"></span><b>${x.p.name}</b><small class="sbs-st">searching…</small></div><canvas></canvas><div class="sbs-meta"><span class="sbs-n">0</span><span>${x.r.ok ? fmtM(x.len) + ' m' : 'no path'}</span></div></div>`).join('');
+  $('#sbs').showModal();
+  const cards = [...grid.querySelectorAll('.sbs-card')].map((el, i) => {
+    const cv = el.querySelector('canvas'), dpr = devicePixelRatio || 1, W = cv.clientWidth, H = Math.round(W * g.h / g.w);
+    cv.width = W * dpr; cv.height = H * dpr; cv.style.height = H + 'px';
+    const base = document.createElement('canvas'); base.width = cv.width; base.height = cv.height; const b = base.getContext('2d'), s = W / g.w * dpr;
+    b.fillStyle = '#ffffff'; b.fillRect(0, 0, base.width, base.height); b.fillStyle = '#c9d6e6';
+    for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (g.c[y * g.w + x] === 1) b.fillRect(x * s, y * s, s + .5, s + .5);
+    return { el, cv, ctx: cv.getContext('2d'), base, s, res: rows[i], done: false, at: 0 };
+  });
+  SBS = { cards, c: 0, rank: 0 };
+}
+function stepSBS() {
+  if (!SBS || !$('#sbs').open) return;
+  SBS.c += Math.max(6, SBS.c * 0.035);
+  for (const k of SBS.cards) {
+    const r = k.res.r, nCells = Math.min(r.cells.length, Math.floor(SBS.c)), nEdges = Math.min(r.edges.length, Math.floor(SBS.c) * 4), g = S.world.grid, c = k.ctx, s = k.s, col = k.res.p.color;
+    c.drawImage(k.base, 0, 0);
+    c.fillStyle = col; c.globalAlpha = .22;
+    for (let j = 0; j < nCells; j++) { const q = r.cells[j]; c.fillRect((q % g.w) * s, ((q / g.w) | 0) * s, s, s); }
+    c.globalAlpha = .55; c.strokeStyle = col; c.lineWidth = Math.max(.6, s * .25); c.beginPath();
+    for (let j = 0; j < nEdges; j += 4) { c.moveTo(r.edges[j] * s, r.edges[j + 1] * s); c.lineTo(r.edges[j + 2] * s, r.edges[j + 3] * s); }
+    c.stroke(); c.globalAlpha = 1;
+    const fin = nCells >= r.cells.length && nEdges >= r.edges.length;
+    if (fin && r.ok) { c.strokeStyle = col; c.lineWidth = Math.max(2, s * .9); c.lineJoin = 'round'; c.beginPath(); r.path.forEach(([x, y], j) => j ? c.lineTo(x * s, y * s) : c.moveTo(x * s, y * s)); c.stroke(); }
+    const dot = ([x, y], f) => { c.fillStyle = f; c.strokeStyle = '#0b1220'; c.lineWidth = 1.2 * (devicePixelRatio || 1); c.beginPath(); c.arc((x + .5) * s, (y + .5) * s, Math.max(3, s * 1.2), 0, 7); c.fill(); c.stroke(); };
+    dot(S.world.start, '#ffffff'); dot(S.world.goal, '#0284c7');
+    k.el.querySelector('.sbs-n').textContent = `${Math.max(nCells, nEdges / 4 | 0).toLocaleString()} ${r.cells.length ? 'expanded' : 'tree edges'}`;
+    if (fin && !k.done) { k.done = true; k.el.classList.add('fin'); k.el.querySelector('.sbs-st').textContent = `#${++SBS.rank} done`; }
+  }
+}
+$('#sbs-open').onclick = openSBS;
+$('#sbs-again').onclick = () => { if (SBS) { SBS.c = 0; SBS.rank = 0; SBS.cards.forEach(k => { k.done = false; k.el.classList.remove('fin'); k.el.querySelector('.sbs-st').textContent = 'searching…'; }); } };
 function stepAnim() {
   const a = S.anim; if (!a || a.done) return;
   const r = a.res.r, sp = +$('#anim-speed').value, rate = Math.pow(1.9, sp) * 1.2;
@@ -1236,6 +1275,7 @@ function frame(now) {
     if (S.mode === 'cover' && S.covRunning && S.cov) { const k = +$('#cover-speed').value, n = Math.ceil(k / 3); for (let i = 0; i < n && !S.cov.done; i++) S.cov.step((k / 60) / n); if (S.cov.done) coverFinished(); }
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
+    stepSBS();
     if (S.mode === 'arm') { armLab.tick(1 / 60); armLab.draw(); } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
@@ -1390,6 +1430,7 @@ const palette = createPalette(() => [
   ...MODE_INFO.map(([id, name, what], i) => ({ group: 'Modes', icon: String(i + 1).padStart(2, '0'), label: `${name} · ${what}`, hint: String(i + 1), run: () => setMode(id) })),
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
   { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
+  { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
   { group: 'Actions', icon: '▤', label: 'Scenario library', hint: 'L', run: () => $('#library').click() },

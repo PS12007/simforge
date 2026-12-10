@@ -102,6 +102,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="algos" id="algos"></div>
       <div class="row gap">
         <button class="btn primary" id="run-plan">Run planners <kbd>Space</kbd></button>
+        <button class="btn" id="sbs-open" title="Watch every selected planner search at once, with the same node budget">Side by side</button>
         <label class="field inline"><span>Replay</span><input type="range" id="anim-speed" min="1" max="10" value="6"></label>
       </div>
       <div class="row gap wrap">
@@ -328,6 +329,11 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
   </div>
 </dialog>
 
+<dialog id="sbs" class="sbs">
+  <div class="sbs-head"><div><h3>Side by side <em>same node budget</em></h3><p class="note">Every planner gets the same number of search steps per frame, so the order they finish in is the order of how much searching they needed. Cells are expansions; lines are tree edges.</p></div>
+    <div class="row gap"><button class="btn" id="sbs-again">Replay</button><form method="dialog"><button class="btn primary">Close</button></form></div></div>
+  <div class="sbs-grid" id="sbs-grid"></div>
+</dialog>
 <dialog id="guide">
   <div class="guide">
     <h3>SimForge field guide</h3>

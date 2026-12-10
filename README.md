@@ -67,6 +67,7 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 - **Episodes**: tick *Record dataset* in Drive to get a time-stamped pose, command (v, ω) and every LiDAR range at 30 Hz, in metres. Export as JSON, poses CSV or scans CSV.
 - **Benchmarks**: one CSV row per run.
 - **Import**: any PNG/JPG floor plan; dark pixels become walls.
+- **Side by side** (Plan mode, or the command palette): every selected planner's search plays at once, each on its own mini map. One shared node counter drives them all, so they finish in the order of how much searching they needed, and each card is ranked as it completes. On Warehouse seed 7: Greedy BFS finishes first (119 expansions), RRT second, Theta* third with the shortest route (30.09 m), and PRM last (3,678 roadmap edges).
 - **Command palette** (Ctrl K / ⌘ K, or /): fuzzy search across all 9 modes, every challenge map, every planner ("Run Theta\* alone") and the main actions, with recent picks remembered. Arrow keys move, Enter runs.
 - **Two themes**, Ice and Rainbow (N, the ◐ button or the command palette switches between them; the choice is remembered). Both are frosted white with the same fonts: Bricolage Grotesque headings, Hanken Grotesk text, and Martian Mono for numbers, also used on every canvas.
   - **Ice** (default): ice-blue LED outlines that glow on hover and focus, slowly turning icy rings on the active tab, main buttons and command palette, and an ice-blue strip under the top bar.
