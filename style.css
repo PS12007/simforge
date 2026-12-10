@@ -394,3 +394,4 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .budget-row .seg { margin-top: 0; } .budget-row .seg button { padding: 4px 10px; font: 500 12px var(--mono); }
 .sweep { margin: 8px 0 4px; padding: 8px; background: var(--sheet); border: 1px solid var(--rule2); }
 .sweep .note { font: 11px var(--mono); color: var(--ink2); margin-top: 4px; }
+.budget-row { flex-wrap: wrap; row-gap: 6px; } .budget-row .lbl { white-space: nowrap; } .budget-row .check { white-space: nowrap; }

@@ -124,6 +124,21 @@ function sampleFree(g, r) {
   for (let k = 0; k < 200; k++) { const x = 1 + r() * (g.w - 2), y = 1 + r() * (g.h - 2); if (!g.get(Math.floor(x), Math.floor(y))) return [x, y]; }
   return [g.w / 2, g.h / 2];
 }
+// Bridge test (Hsu et al. 2003): two blocked endpoints whose free midpoint lies in a narrow gap.
+// Half the samples come from the bridge test when opts.bridge is on, half stay uniform.
+function sampleBridge(g, r) {
+  for (let k = 0; k < 60; k++) {
+    const x1 = 1 + r() * (g.w - 2), y1 = 1 + r() * (g.h - 2);
+    if (!g.get(Math.floor(x1), Math.floor(y1))) continue;
+    const a = r() * Math.PI * 2, d = 1.5 + Math.abs(gauss(r)) * 2.5, x2 = x1 + Math.cos(a) * d, y2 = y1 + Math.sin(a) * d;
+    if (!g.get(Math.floor(x2), Math.floor(y2))) continue;
+    const mx = (x1 + x2) / 2, my = (y1 + y2) / 2;
+    if (!g.get(Math.floor(mx), Math.floor(my))) return [mx, my];
+  }
+  return sampleFree(g, r);
+}
+const gauss = r => Math.sqrt(-2 * Math.log(r() || 1e-9)) * Math.cos(2 * Math.PI * r());
+const sampler = opts => opts.bridge ? (g, r) => (r() < 0.5 ? sampleBridge(g, r) : sampleFree(g, r)) : sampleFree;
 
 class SpatialHash {
   constructor(cell = 4) { this.cell = cell; this.m = new Map(); }
@@ -154,9 +169,9 @@ function rrtCore(g, start, goal, opts, star) {
   const xs = [start[0]], ys = [start[1]], par = [-1], cost = [0], kids = [[]];
   const hash = new SpatialHash(4); hash.add(0, start[0], start[1]);
   const edges = []; let goalNode = -1, it = 0; const tmp = [];
-  const gamma = opts.rewire ?? 7;
+  const gamma = opts.rewire ?? 7, sample = sampler(opts);
   for (; it < maxIt; it++) {
-    const [qx, qy] = r() < bias ? goal : sampleFree(g, r);
+    const [qx, qy] = r() < bias ? goal : sample(g, r);
     const ni = nearestIdx(xs, ys, xs.length, hash, qx, qy);
     let dx = qx - xs[ni], dy = qy - ys[ni]; const d = Math.hypot(dx, dy) || 1;
     const k = Math.min(1, step / d); const nx = xs[ni] + dx * k, ny = ys[ni] + dy * k;
@@ -217,9 +232,9 @@ export function rrtconnect(g, start, goal, opts = {}) {
     edges.push(t.xs[ni], t.ys[ni], nx, ny);
     return { s: k === 1 ? 'reached' : 'advanced', i: id };
   }
-  let a = 0, it = 0, meet = null;
+  let a = 0, it = 0, meet = null; const sample = sampler(opts);
   for (; it < maxIt && !meet; it++) {
-    const [qx, qy] = sampleFree(g, r);
+    const [qx, qy] = sample(g, r);
     const e = extend(T[a], qx, qy);
     if (e.s !== 'trapped') {
       const tx = T[a].xs[e.i], ty = T[a].ys[e.i]; let c;
@@ -240,7 +255,8 @@ export function rrtconnect(g, start, goal, opts = {}) {
 export function prm(g, start, goal, opts = {}) {
   const t0 = performance.now(); const r = rng(opts.seed ?? 1), N = opts.samples ?? 700, K = opts.k ?? 10;
   const xs = [start[0], goal[0]], ys = [start[1], goal[1]];
-  for (let i = 0; i < N; i++) { const [x, y] = sampleFree(g, r); xs.push(x); ys.push(y); }
+  const sample = sampler(opts);
+  for (let i = 0; i < N; i++) { const [x, y] = sample(g, r); xs.push(x); ys.push(y); }
   const n = xs.length, adj = Array.from({ length: n }, () => []), edges = [];
   const hash = new SpatialHash(6); for (let i = 0; i < n; i++) hash.add(i, xs[i], ys[i]);
   const tmp = [];
