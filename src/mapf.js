@@ -275,3 +275,54 @@ export function executePlan(plan, { p = 0.2, seed = 1, mode = 'adg', maxTicks = 
   const c = countConflicts(real);
   return { ok: true, paths: real, makespan: ticks, soc: finish.reduce((s, v) => s + v, 0), conflicts: c.n, where: c.where, waits, delays, ms: 0, method: mode };
 }
+
+// ── Lifelong MAPF: a warehouse that never stops ──────────────────────────────────────────────────
+// Robots shuttle between pick stations. Whenever one arrives it completes a job, gets a fresh station
+// no other robot is heading to, and replans in space-time around every other robot's committed route
+// (a token-passing scheme after Ma, Li, Kumar & Koenig 2017). A robot that cannot find a route stays
+// parked and retries next tick; every other plan already assumed it would be parked there, so the
+// fleet stays collision-free by construction. mode 'ind' plans each robot alone for comparison.
+export class Lifelong {
+  constructor(g, n, seed, mode = 'tp') {
+    this.g = g; this.mode = mode; this.r = rng(seed * 31 + 7);
+    const st = makeTasks(g, n, seed); this.n = st.length;
+    const sta = makeTasks(g, Math.max(8, n * 2), seed + 101);
+    this.stations = [...sta.map(x => x.s), ...sta.map(x => x.t)];
+    this.pos = st.map(x => x.s.slice()); this.t = 0; this.jobs = 0; this.crashes = 0; this.waitTicks = 0; this.replans = 0; this.failed = 0; this.ms = 0;
+    this.goal = new Array(this.n).fill(null); this.path = this.pos.map(p => [p.slice()]); this.t0 = new Array(this.n).fill(0);
+    this.fail = new Array(this.n).fill(0); this.hcache = new Map(); this.log = [0]; this.done = new Array(this.n).fill(0);
+    for (let i = 0; i < this.n; i++) this.assign(i);
+  }
+  h(goal) { const k = goal[1] * this.g.w + goal[0]; let d = this.hcache.get(k); if (!d) { d = bfsSteps(this.g, goal); this.hcache.set(k, d); } return d; }
+  at(i, t) { const p = this.path[i]; return p[Math.max(0, Math.min(p.length - 1, t - this.t0[i]))]; }
+  assign(i) {
+    const taken = new Set(this.goal.map((q, j) => j !== i && q ? q.join() : '')), [px, py] = this.pos[i];
+    const cand = this.stations.filter(s => !taken.has(s.join()) && Math.max(Math.abs(s[0] - px), Math.abs(s[1] - py)) > 3 && this.h(s)[py * this.g.w + px] >= 0);
+    this.goal[i] = cand[Math.floor(this.r() * cand.length)] || this.goal[i];
+    this.plan(i);
+  }
+  plan(i) {
+    const t0 = performance.now(); let res = null;
+    if (this.mode === 'tp') {
+      res = new Reservations(this.g.w);
+      for (let j = 0; j < this.n; j++) if (j !== i) { const p = this.path[j], k = Math.min(p.length - 1, Math.max(0, this.t - this.t0[j])); res.add(p.slice(k)); }
+    }
+    const out = stAstar(this.g, this.pos[i], this.goal[i], this.h(this.goal[i]), res, 300, 40000);
+    this.replans++; this.ms += performance.now() - t0;
+    if (out.path) { this.path[i] = out.path; this.t0[i] = this.t; this.fail[i] = 0; return true; }
+    this.path[i] = [this.pos[i].slice()]; this.t0[i] = this.t; this.fail[i]++; this.failed++; return false;
+  }
+  step() {
+    this.t++;
+    for (let i = 0; i < this.n; i++) this.pos[i] = this.at(i, this.t).slice();
+    for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (Math.max(Math.abs(this.pos[i][0] - this.pos[j][0]), Math.abs(this.pos[i][1] - this.pos[j][1])) <= 1) this.crashes++;
+    for (let i = 0; i < this.n; i++) {
+      const arrived = this.t - this.t0[i] >= this.path[i].length - 1;
+      if (this.fail[i]) { this.waitTicks++; if (this.fail[i] >= 6) this.assign(i); else this.plan(i); }
+      else if (arrived && this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.jobs++; this.done[i]++; this.assign(i); }
+    }
+    this.log.push(this.jobs);
+  }
+  // jobs per 100 ticks over the last `win` ticks
+  rate(win = 200) { const k = Math.max(0, this.log.length - 1 - win); return (this.jobs - this.log[k]) * 100 / Math.max(1, this.log.length - 1 - k); }
+}

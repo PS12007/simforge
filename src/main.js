@@ -10,7 +10,7 @@ import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
 import { speedProfile, speedColor } from './profile.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
-import { makeTasks, solveIndependent, solvePrioritized, executePlan, FLEET_COLORS } from './mapf.js';
+import { makeTasks, solveIndependent, solvePrioritized, executePlan, FLEET_COLORS, Lifelong } from './mapf.js';
 import { ArmLab, ARM } from './arm.js';
 import { createPalette } from './palette.js';
 
@@ -892,6 +892,7 @@ $('#lib-save').onclick = () => {
 let cbsWorker = null;
 const fmtCpu = ms => ms < 1000 ? ms.toFixed(0) + ' ms' : (ms / 1000).toFixed(1) + ' s';
 function newFleet(reroll) {
+  stopLife(true);
   if (reroll) S.fleetSeed = (S.fleetSeed || S.seed) + 1;
   const tasks = makeTasks(S.inflated, +$('#fleet-n').value, S.fleetSeed || S.seed, $('#fleet-kind').value);
   const ind = solveIndependent(S.inflated, tasks), pri = solvePrioritized(S.inflated, tasks, S.seed);
@@ -905,6 +906,7 @@ function newFleet(reroll) {
   cbsWorker.postMessage({ type: 'cbs', key, tasks, grid: S.inflated.toJSON() });
 }
 function toggleFleet() {
+  if (S.life) return toggleLife();
   const F = S.fleet; if (!F) return newFleet();
   const r = F[F.show], T = r && r.ok ? Math.max(...r.paths.map(p => p.length - 1)) : 0;
   if (F.t >= T) F.t = 0;
@@ -926,7 +928,7 @@ function renderFleet() {
     : F.cbs && F.cbs.budget ? ` <b>CBS</b> hit its budget after ${F.cbs.nodes.toLocaleString()} nodes (big robots in narrow corridors make conflicts multiply). It still proved the optimum is at least ${F.cbs.lb} steps${F.pri.ok ? `, so prioritized is at most ${((F.pri.soc / F.cbs.lb - 1) * 100).toFixed(1)}% above optimal` : ''}.` : '');
   drawFleetChart();
 }
-$('#fleet-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr || !S.fleet) return; S.fleet.show = tr.dataset.k; S.fleet.t = 0; S.fleet.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet(); });
+$('#fleet-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr || !S.fleet) return; stopLife(true); S.fleet.show = tr.dataset.k; S.fleet.t = 0; S.fleet.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet(); });
 $('#fleet-go').onclick = toggleFleet;
 $('#fleet-exec').onclick = () => {
   const F = S.fleet; if (!F) return;
@@ -962,6 +964,51 @@ function drawFleet(c) {
   });
   const T = Math.max(...r.paths.map(p => p.length - 1));
   hud([[`${({ pri: 'prioritized', cbs: 'CBS', ind: 'independent', exn: 'naive timing, delayed', exa: 'dependency graph, delayed' })[F.show]} · step ${Math.floor(F.t)}/${T}`], [r.conflicts ? `${r.conflicts} collision steps` : 'collision-free', r.conflicts ? 'acc' : '']]);
+}
+// ── lifelong warehouse ──
+function stopLife(clear) { if (!S.life) return; S.life.running = false; setBtn('#life-go', 'Run lifelong', false); $('#life-go').querySelector('kbd')?.remove(); if (clear) { S.life = null; $('#life-tele').hidden = true; } }
+function toggleLife() {
+  if (S.life && S.life.running) { S.life.running = false; $('#life-go').textContent = 'Resume'; $('#life-go').classList.remove('running'); return; }
+  if (!S.life || S.life.mode !== $('#life-mode').value || S.life.rev !== S.mapRev) {
+    if (S.fleet) S.fleet.playing = false; setBtn('#fleet-go', 'Play', false);
+    const sim = new Lifelong(S.inflated, Math.max(4, +$('#fleet-n').value), S.fleetSeed || S.seed, $('#life-mode').value);
+    S.life = { sim, acc: 0, running: false, mode: $('#life-mode').value, rev: S.mapRev };
+  }
+  S.life.running = true; $('#life-go').textContent = 'Pause'; $('#life-go').classList.add('running'); $('#life-tele').hidden = false; lifeTele();
+}
+$('#life-go').onclick = toggleLife;
+$('#life-mode').onchange = () => { if (S.life) { stopLife(true); toggleLife(); } };
+function lifeTele() {
+  const L = S.life && S.life.sim; if (!L) return;
+  const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#life-tele').innerHTML = [
+    cell('Jobs done', L.jobs), cell('Throughput', L.rate().toFixed(1), '/100 ticks'), cell('Crashes', L.crashes, '', L.crashes ? 'bad' : 'good'),
+    cell('Tick', L.t), cell('Waiting', L.fail.filter(Boolean).length, ` of ${L.n}`), cell('Replan CPU', L.replans ? (L.ms / L.replans).toFixed(1) : '—', 'ms'),
+  ].join('');
+}
+function drawLifelong(c) {
+  const L = S.life.sim, cp = sheet.cp, f = S.life.running ? Math.min(1, S.life.acc) : 0;
+  c.save(); c.strokeStyle = COBALT; c.lineWidth = 1.2; c.globalAlpha = .55;
+  for (const [x, y] of L.stations) { const X = sheet.X(x + .5), Y = sheet.Y(y + .5), k = cp * .9; c.beginPath(); c.moveTo(X, Y - k); c.lineTo(X + k, Y); c.lineTo(X, Y + k); c.lineTo(X - k, Y); c.closePath(); c.stroke(); }
+  c.restore();
+  const pos = [];
+  for (let i = 0; i < L.n; i++) {
+    const col = FLEET_COLORS[i % FLEET_COLORS.length], a = L.at(i, L.t), b = L.at(i, L.t + 1), x = a[0] + (b[0] - a[0]) * f + .5, y = a[1] + (b[1] - a[1]) * f + .5; pos.push([x, y]);
+    // remaining route, then the target station filled in
+    const p = L.path[i], k0 = Math.max(0, L.t - L.t0[i]);
+    if (p.length - 1 > k0) { c.save(); c.strokeStyle = col; c.globalAlpha = .4; c.lineWidth = 1.3; c.setLineDash([3, 3]); c.beginPath(); c.moveTo(sheet.X(x), sheet.Y(y)); for (let k = k0 + 1; k < p.length; k++) c.lineTo(sheet.X(p[k][0] + .5), sheet.Y(p[k][1] + .5)); c.stroke(); c.restore(); }
+    const [gx, gy] = L.goal[i], X = sheet.X(gx + .5), Y = sheet.Y(gy + .5), k = cp * .9;
+    c.save(); c.fillStyle = col; c.globalAlpha = .8; c.beginPath(); c.moveTo(X, Y - k); c.lineTo(X + k, Y); c.lineTo(X, Y + k); c.lineTo(X - k, Y); c.closePath(); c.fill(); c.restore();
+  }
+  for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++) if (Math.max(Math.abs(pos[i][0] - pos[j][0]), Math.abs(pos[i][1] - pos[j][1])) < 1.5) {
+    c.save(); c.strokeStyle = '#e11d48'; c.lineWidth = 2.5; c.beginPath(); c.arc(sheet.X((pos[i][0] + pos[j][0]) / 2), sheet.Y((pos[i][1] + pos[j][1]) / 2), cp * 2.4, 0, 7); c.stroke(); c.restore();
+  }
+  pos.forEach(([x, y], i) => {
+    const col = FLEET_COLORS[i % FLEET_COLORS.length], X = sheet.X(x), Y = sheet.Y(y), rr = cp * .9;
+    c.save(); c.fillStyle = col; c.strokeStyle = L.fail[i] ? '#e11d48' : '#1b2430'; c.lineWidth = L.fail[i] ? 2 : 1.2; c.beginPath(); c.arc(X, Y, rr, 0, 7); c.fill(); c.stroke();
+    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px IBM Plex Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(L.done[i], X, Y + .5); c.restore();
+  });
+  hud([[`lifelong · ${L.mode === 'tp' ? 'token passing' : 'no coordination'} · tick ${L.t}`], [`${L.jobs} jobs · ${L.rate().toFixed(1)}/100 ticks`, 'acc'], ...(L.crashes ? [[`${L.crashes} crashes`]] : [])]);
 }
 function drawFleetChart() {
   const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
@@ -1130,6 +1177,12 @@ function frame(now) {
       for (let i = 0; i < steps && !S.slam.done; i++) S.slam.step(1 / 20);
       if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
     }
+    if (S.mode === 'fleet' && S.life && S.life.running) {
+      S.life.acc += dt * +$('#fleet-speed').value * 1.2; let n = 0;
+      while (S.life.acc >= 1 && n++ < 4) { S.life.acc -= 1; S.life.sim.step(); }
+      if (S.life.acc > 1) S.life.acc = 1;
+      if (n) lifeTele();
+    }
     if (S.mode === 'fleet' && S.fleet && S.fleet.playing) {
       const F = S.fleet, r = F[F.show], T = r && r.ok ? Math.max(...r.paths.map(p => p.length - 1)) : 0;
       F.t = Math.min(T, F.t + dt * +$('#fleet-speed').value * 1.2);
@@ -1261,7 +1314,7 @@ function draw() {
       hud([[`${L.N} particles`], [L.converged ? 'converged' : 'searching…', 'acc']]);
     } else hud([['press space · robot is lost']]);
   }
-  if (S.mode === 'fleet') drawFleet(c);
+  if (S.mode === 'fleet') (S.life ? drawLifelong(c) : drawFleet(c));
   if (S.mode === 'cover') { drawCoverage(c); hud(S.cov ? [[`${S.cov.pct().toFixed(1)}% covered`], [fmtTime(S.cov.t), 'acc']] : [['press space to start cleaning']]); }
   drawWaypoints();
   if (S.mode !== 'slam' && S.mode !== 'loc' && S.mode !== 'cover' && S.mode !== 'fleet') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
@@ -1291,6 +1344,7 @@ const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', 
 const palette = createPalette(() => [
   ...MODE_INFO.map(([id, name, what], i) => ({ group: 'Modes', icon: String(i + 1).padStart(2, '0'), label: `${name} · ${what}`, hint: String(i + 1), run: () => setMode(id) })),
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
+  { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
   { group: 'Actions', icon: '▤', label: 'Scenario library', hint: 'L', run: () => $('#library').click() },
