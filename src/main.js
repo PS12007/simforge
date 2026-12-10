@@ -34,6 +34,7 @@ function afterMapChange(full) {
   S.custom = null; renderResults();
   resetMission(); resetSlam();
   if (full) fit();
+  if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal);
   if (S.mode === 'plan' && S.autoRun) runPlanners(false);
 }
 function fit() { sheet.resize(S.world.grid); sheet.dirty = true; S.anim && (S.anim.k = 0); }
@@ -335,6 +336,7 @@ function setMode(m) {
   $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
   const bench = m === 'bench'; $('#sheetwrap').hidden = bench; $('#report').hidden = !bench;
+  const can3d = m === 'drive' || m === 'slam'; $('#viewswitch').hidden = !can3d; if (!can3d && S.view === '3d') setView('2d');
   if (bench) renderReport();
   S.driving = S.driving && m === 'drive'; S.slamming = S.slamming && m === 'slam';
   if (S.mission && m !== 'drive') setBtn('#drive-go', 'Resume', false);
@@ -403,6 +405,36 @@ $$('[data-export]').forEach(b => b.onclick = () => {
   if (b.dataset.export === 'scans') download('simforge_scans.csv', 't,' + Array.from({ length: m.lidar.beams }, (_, i) => 'r' + i).join(',') + '\n' + m.log.map(f => [f.t, ...f.ranges.map(sc)].join(',')).join('\n'));
 });
 
+// ── 3D view ──────────────────────────────────────────────────────
+S.view = '2d'; let v3 = null, v3loading = null;
+async function setView(v) {
+  S.view = v; $$('#viewswitch [data-v]').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  $('#follow-wrap').hidden = v !== '3d';
+  if (v === '3d') {
+    $('#view3d').hidden = false;
+    if (!v3) {
+      v3loading = v3loading || import('./view3d.js').then(m => { v3 = new m.View3D($('#view3d')); $('#view3d').insertAdjacentHTML('beforeend', '<div class="view3d-cap">16-layer spinning LiDAR · ±15° · drag to orbit, scroll to zoom</div>'); return v3; })
+        .catch(err => { toast('3D view needs the three.js CDN: ' + err.message); setView('2d'); });
+      await v3loading;
+    }
+    if (v3) { v3.resize(); v3.placed = false; v3.setWorld(S.world.grid, S.world.goal); }
+  } else $('#view3d').hidden = true;
+}
+$$('#viewswitch [data-v]').forEach(b => b.onclick = () => setView(b.dataset.v));
+$('#follow').onchange = () => { if (v3) v3.follow = $('#follow').checked; };
+function draw3d() {
+  if (!v3 || S.view !== '3d') return;
+  if (S.mode === 'drive') {
+    const m = S.mission, w = S.world;
+    if (m) v3.update({ pose: m.pose, truth: m.truth, range: m.lidar.range, trail: m.trail, path: m.path, movers: $('#drive-movers').checked ? m.movers : [] });
+    else { const t = w.grid.clone(); if ($('#drive-movers').checked) composeTruth(w.grid, w.movers, t); v3.update({ pose: { x: w.start[0] + .5, y: w.start[1] + .5, th: Math.atan2(w.goal[1] - w.start[1], w.goal[0] - w.start[0]) }, truth: t, range: 40, movers: $('#drive-movers').checked ? w.movers : [] }); }
+  } else if (S.mode === 'slam') {
+    const s = S.slam, w = S.world;
+    v3.update(s ? { pose: s.pose, truth: s.truth, range: s.lidar.range, trail: s.estTrail } : { pose: { x: w.start[0] + .5, y: w.start[1] + .5, th: 0 }, truth: w.grid, range: 32 });
+  }
+  v3.render();
+}
+
 // ── helpers ──────────────────────────────────────────────────────
 function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <kbd>Space</kbd>`; b.classList.toggle('running', running); }
 let toastT; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
@@ -427,7 +459,7 @@ function frame(now) {
       if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
     }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
-    draw();
+    draw(); draw3d();
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } }
   }
   requestAnimationFrame(frame);

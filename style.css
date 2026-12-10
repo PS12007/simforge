@@ -235,3 +235,11 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 }
 [hidden] { display: none !important; }
 #anim-speed { width: 110px; }
+
+.view3d { position: absolute; inset: 0; border: 1px solid var(--rule); box-shadow: 6px 6px 0 rgba(27,36,48,.07); background: var(--sheet); }
+.view3d canvas { display: block; }
+.viewswitch { position: absolute; right: 8px; top: 4px; display: flex; align-items: center; gap: 0; z-index: 3; background: var(--card); border: 1px solid var(--ink); }
+.viewswitch button { border: 0; background: none; padding: 5px 10px; font: 600 10.5px var(--mono); cursor: pointer; color: var(--ink2); }
+.viewswitch button.on { background: var(--ink); color: var(--sheet); }
+.viewswitch .check { padding: 0 8px; font: 500 11px var(--mono); }
+.view3d-cap { position: absolute; left: 10px; bottom: 8px; font: 500 10px var(--mono); color: var(--ink2); background: rgba(251,249,243,.85); padding: 3px 6px; pointer-events: none; }
