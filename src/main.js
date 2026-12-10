@@ -333,7 +333,7 @@ function updateSlamTele() {
 }
 
 // ── Bench ────────────────────────────────────────────────────────
-const benchSel = { ch: new Set(CHALLENGES.filter(c => !c.terrain).map(c => c.id)), pl: new Set(PLANNERS.map(p => p.id)) };
+const benchSel = { ch: new Set(CHALLENGES.filter(c => !c.terrain && !c.gen).map(c => c.id)), pl: new Set(PLANNERS.map(p => p.id)) };
 function renderBenchPickers() {
   $('#bench-ch').innerHTML = CHALLENGES.map(c => `<span class="chip-t ${benchSel.ch.has(c.id) ? 'on' : ''}" data-ch="${c.id}" title="${c.desc}"><small>${c.code}</small>${c.name}</span>`).join('');
   $('#bench-pl').innerHTML = PLANNERS.map(p => `<span class="chip-t ${benchSel.pl.has(p.id) ? 'on' : ''}" data-pl="${p.id}">${p.name}</span>`).join('');

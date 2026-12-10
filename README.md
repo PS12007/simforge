@@ -39,7 +39,9 @@ All planners search the **inflated** map: obstacles are dilated by one cell (0.2
 
 ## Challenge maps
 
-`F-01` Open Field · `M-02` Labyrinth · `W-03` Warehouse (rack rows + forklifts) · `P-04` Pine Forest · `B-05` Bug Trap · `N-06` Needle Gap · `O-07` Office Floor. Every map is procedurally generated from a seed, so `#maze/42` is the same maze for everyone.
+`F-01` Open Field · `M-02` Labyrinth · `W-03` Warehouse (rack rows + forklifts) · `P-04` Pine Forest · `B-05` Bug Trap · `N-06` Needle Gap · `O-07` Office Floor · `T-08` Swamp Crossing (terrain). Every map is procedurally generated from a seed, so `#maze/42` is the same maze for everyone.
+
+**Generated worlds** (`src/gen.js`), where each seed is a whole new layout: `G-09` Caverns (cellular-automaton caves; pockets the robot can never reach are filled in), `G-10` Rooms (binary-space-partition floor plan with corridors and a few loops) and `G-11` Braided Maze (recursive backtracker plus 12% extra openings). Start and goal are always connected for the robot's footprint: 120 of 120 seeds were solvable in tests, at under 4 ms each to generate and plan. Press **R** for a new one. They are left out of the default Bench set so leaderboards stay comparable, but you can tick them in.
 
 **Score** for each run = 70 × (best length ÷ your length) + 20 × speed relative to the fastest + 10 × clearance (capped at 0.5 m). A failed run scores 0. Each planner's score is the average over all runs.
 

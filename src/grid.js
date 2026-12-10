@@ -1,4 +1,5 @@
 // Occupancy grid world + standardized challenge maps.
+import * as GEN from './gen.js';
 // One cell = 0.25 m. Coordinates are in cell units; cell (x,y) spans [x,x+1)×[y,y+1).
 
 export const CELL_M = 0.25;
@@ -211,6 +212,9 @@ export const CHALLENGES = [
       return { grid: g, start: [47, 5], goal: [47, 54], movers: [] };
     },
   },
+  { id: 'caves', name: 'Caverns', code: 'G-09', gen: true, desc: 'Generated: cellular-automaton caves. Organic walls, dead-end pockets filled in. Every seed is a new cave.', build: s => GEN.caves(s) },
+  { id: 'rooms', name: 'Rooms', code: 'G-10', gen: true, desc: 'Generated: binary-space-partition rooms joined by corridors, with a few shortcut loops. Every seed is a new floor plan.', build: s => GEN.rooms(s) },
+  { id: 'braid', name: 'Braided Maze', code: 'G-11', gen: true, desc: 'Generated: recursive-backtracker maze with 12% extra openings, so there are many routes and only one is shortest.', build: s => GEN.maze(s) },
 ];
 
 function clearAround(g, x, y, r) { g.rect(x - r, y - r, x + r, y + r, 0); border(g); }
