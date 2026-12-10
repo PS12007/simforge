@@ -23,11 +23,11 @@ python -m http.server 5190   # then open http://localhost:5190
 | 07 | **Cover** | Coverage planning for a robot vacuum: boustrophedon lanes plus an edge clean-up pass, random bounce, or greedy nearest-dirt. Shows live coverage %, overlap, and missed spots. |
 | 08 | **Arm** | A two-link arm next to its configuration space, a 180×180 torus of (θ1, θ2) poses. Discs in the workspace become coloured C-space obstacles. A* plans on the torus, with wrap-around. Click the workspace to set a goal (inverse kinematics picks the better elbow pose), drag the discs to warp C-space live, or hover C-space to see that pose as a ghost arm. Planners: A* on the grid, RRT or RRT-Connect (trees drawn in C-space), plus optional random-shortcut smoothing; a table compares joint travel, nodes and time. |
 
-## Planners (13)
+## Planners (14)
 
 | Family | Planners |
 |---|---|
-| Grid search | A\*, Dijkstra, BFS (4-connected), Greedy best-first, Weighted A\* (ε = 2.5), Theta\* (any-angle) |
+| Grid search | A\*, Dijkstra, BFS (4-connected), Greedy best-first, Weighted A\* (ε = 2.5), Theta\* (any-angle), JPS (Jump Point Search, Harabor & Grastien 2011, no-corner-cutting variant with neighbour pruning; matches A\*'s length on all 21 map/seed checks while expanding 9–238 nodes against A\*'s 262–2,609) |
 | Incremental | D\* Lite (Koenig & Likhachev 2002); in Drive it repairs locally when the LiDAR changes the map |
 | Sampling | RRT, RRT\* (choose-parent + rewiring, cost propagation through children), RRT-Connect, PRM (k-nearest roadmap + A\*) |
 | Kinematic | Hybrid A\* (Dolgov et al. 2008): (x, y, θ) search with car-like arcs (minimum turn radius 0.8 m), forward and reverse with a cusp penalty, and a max(Euclidean, obstacle-aware Dijkstra) heuristic. Plan mode draws the car's footprint along the route. |

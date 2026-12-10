@@ -4,6 +4,7 @@
 import { rng , TERRAIN_K } from './grid.js';
 import { qlearn } from './rl.js';
 import { hybridAstar } from './hybrid.js';
+import { jps } from './jps.js';
 
 const SQ2 = Math.SQRT2;
 const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, SQ2], [1, -1, SQ2], [-1, 1, SQ2], [-1, -1, SQ2]];
@@ -337,6 +338,7 @@ export const PLANNERS = [
   { id: 'bfs', name: 'BFS', fam: 'grid', fn: bfs, color: '#6b7280', blurb: '4-connected breadth-first wavefront. Fewest steps, not shortest metres.' },
   { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#b7791f', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
   { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#9c4221', blurb: 'A* with h×2.5. Trades optimality (bounded) for speed.' },
+  { id: 'jps', name: 'JPS', fam: 'grid', fn: (g, s, t) => jps(g, s, t), color: '#0e7490', blurb: 'Jump Point Search: A* that slides along straight and diagonal lines and only stops at jump points, where a wall forces a turn. Same optimal path as A*, far fewer heap pushes on open ground.' },
   { id: 'theta', name: 'Theta*', fam: 'grid', fn: thetastar, color: '#2f855a', blurb: 'Any-angle A*: parents skip ahead by line of sight. Taut paths.' },
   { id: 'dstar', name: 'D* Lite', fam: 'incremental', fn: dstarlite, color: '#6b46c1', blurb: 'Searches goal→start and repairs locally when the map changes.' },
   { id: 'rrt', name: 'RRT', fam: 'sampling', fn: rrt, color: '#c53030', blurb: 'Rapidly-exploring random tree. Finds a path fast; jagged, not optimal.' },
