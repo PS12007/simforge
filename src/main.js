@@ -1449,6 +1449,7 @@ $('#q-clear').onclick = () => quad && quad.clearGoals();
 $('#q-poly').onchange = () => { if (quad) quad.opts.poly = $('#q-poly').checked; };
 $('#q-prints').onchange = () => { if (quad) quad.opts.prints = $('#q-prints').checked; };
 $('#q-reset').onclick = () => quad && quad.reset();
+$('#q-tilt').onchange = () => { if (quad) quad.opts.tilt = $('#q-tilt').checked; };
 $('#q-sway').onchange = () => { if (quad) { quad.opts.sway = $('#q-sway').checked; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } };
 function quadTele() {
   const s = quad.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -1463,7 +1464,7 @@ function quadTele() {
     ...(s.pillars ? [cell('Pillar clearance', s.minClr != null ? (s.minClr * 100).toFixed(1) : '—', s.minClr != null ? ' cm' : '', s.minClr == null ? '' : s.minClr > 0 ? 'good' : 'bad')] : []),
     ...(s.plan ? [s.plan.ok ? cell('Route', s.plan.len.toFixed(2), ` m · ${Math.round(s.plan.ms)}ms`) : cell('Route', s.plan.why, '', 'bad')] : []),
     cell('Distance', s.dist.toFixed(1), 'm'),
-    cell('Terrain', s.terrain), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'), ...(s.pillars ? [cell('Pillar bumps', s.bumps, '', s.bumps ? 'bad' : 'good')] : []),
+    cell('Terrain', s.terrain), cell('Pitch / roll', `${s.pitch.toFixed(0)}/${s.roll.toFixed(0)}`, '°'), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'), ...(s.pillars ? [cell('Pillar bumps', s.bumps, '', s.bumps ? 'bad' : 'good')] : []),
     cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),
   ].join('');
   const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / 12, rainbow = document.documentElement.dataset.theme === 'rainbow';

@@ -20,12 +20,13 @@ const TILE = 0.32, hash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) 
 export const TERRAIN = {
   flat: { name: 'Flat', h: () => 0 },
   hills: { name: 'Hills', h: (x, z) => 0.05 * Math.sin(0.9 * x + 0.4) * Math.cos(0.8 * z) + 0.02 * Math.sin(2.3 * x + 1.7 * z) },
+  steps: { name: 'Steps', h: x => { const k = ((Math.floor(x / TILE) % 12) + 12) % 12; return 0.045 * Math.min(k, 12 - k); } }, // 6 steps up, 6 down, 27 cm at the top
   blocks: { name: 'Blocks', h: (x, z) => { const i = Math.floor(x / TILE), j = Math.floor(z / TILE); return Math.floor(hash(i, j) * 4) * 0.03; } },
 };
 
 export class Quad3D {
   constructor(host) {
-    this.host = host; this.opts = { avoid: true, patrol: false, terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
+    this.host = host; this.opts = { avoid: true, patrol: false, terrain: 'flat', sway: true, tilt: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -182,17 +183,23 @@ export class Quad3D {
   // foothold selection on blocks: keep the foot at least 10 cm inside its tile, so the shin does not cut through
   // the side of a taller neighbour (and the foot never sits on an edge)
   foothold(p) {
+    if (this.opts.terrain === 'steps') { const i = Math.floor(p[0] / TILE); return [Math.max(i * TILE + 0.1, Math.min((i + 1) * TILE - 0.1, p[0])), p[1], p[2]]; }
     if (this.opts.terrain !== 'blocks') return p;
     const m = 0.1, cl = v => { const i = Math.floor(v / TILE), lo = i * TILE + m, hi = (i + 1) * TILE - m; return Math.max(lo, Math.min(hi, v)); };
     return [cl(p[0]), p[1], cl(p[2])];
   }
   ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
-  reset() { this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
+  reset() { this.pitch = this.roll = 0; this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
   heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
   // body frame (x forward, y up, z left) → world, three.js convention for a rotation of `yaw` about +Y
-  toWorld([x, y, z], pos = this.bpos(), yaw = this.yaw, h = this.h ?? H) { const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
+  toWorld([x, y, z], pos, yaw = this.yaw, h = this.h ?? H) {
+    if (pos === undefined) { pos = this.bpos(); const r = this.roll || 0, p = this.pitch || 0; if (r || p) { const y1 = y * Math.cos(r) - z * Math.sin(r), z1 = y * Math.sin(r) + z * Math.cos(r); const x2 = x * Math.cos(p) - y1 * Math.sin(p), y2 = x * Math.sin(p) + y1 * Math.cos(p); x = x2; y = y2; z = z1; } }
+    const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
   bpos() { return [this.pos[0] + (this.sw ? this.sw[0] : 0), this.pos[1] + (this.sw ? this.sw[1] : 0)]; }
-  toBody([wx, wy, wz]) { const c = Math.cos(this.yaw), s = Math.sin(this.yaw), b = this.bpos(), dx = wx - b[0], dz = wz - b[1]; return [c * dx - s * dz, wy - this.h, s * dx + c * dz]; }
+  toBody([wx, wy, wz]) {
+    const c = Math.cos(this.yaw), s = Math.sin(this.yaw), b = this.bpos(), dx = wx - b[0], dz = wz - b[1]; let x = c * dx - s * dz, y = wy - this.h, z = s * dx + c * dz;
+    const r = this.roll || 0, p = this.pitch || 0; if (r || p) { const x1 = x * Math.cos(p) + y * Math.sin(p), y1 = -x * Math.sin(p) + y * Math.cos(p); x = x1; y = y1 * Math.cos(r) + z * Math.sin(r); z = -y1 * Math.sin(r) + z * Math.cos(r); }
+    return [x, y, z]; }
   gait(vv = this.cmd ? this.cmd[0] : this.opts.v) { const G = GAITS[this.opts.gait], v = Math.abs(vv); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
   update(dt) {
     const [v, w] = this.steer(); this.cmd = [v, w]; const G = this.gait(v);
@@ -202,6 +209,15 @@ export class Quad3D {
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
     const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
     this.h = this.base + H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
+    // body attitude: pitch from front-vs-hind foot heights, roll from left-vs-right (low-passed, capped at 20°)
+    { let pt = 0, rt = 0;
+      if (this.opts.tilt) {
+        const hgt = L => L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2]), F = this.legs.filter(L => L.hip[0] > 0), Hd = this.legs.filter(L => L.hip[0] < 0), Lf = this.legs.filter(L => L.hip[2] > 0), Rt = this.legs.filter(L => L.hip[2] < 0), avg = (A, f) => A.reduce((a, L) => a + f(L), 0) / A.length;
+        const c = Math.cos(this.yaw), s = Math.sin(this.yaw), bx = L => c * (L.foot[0] - this.pos[0]) - s * (L.foot[2] - this.pos[1]), bz = L => s * (L.foot[0] - this.pos[0]) + c * (L.foot[2] - this.pos[1]);
+        pt = Math.atan2(avg(F, hgt) - avg(Hd, hgt), Math.max(0.2, avg(F, bx) - avg(Hd, bx))); rt = -Math.atan2(avg(Lf, hgt) - avg(Rt, hgt), Math.max(0.1, avg(Lf, bz) - avg(Rt, bz)));
+        const cap = 0.35; pt = Math.max(-cap, Math.min(cap, pt)); rt = Math.max(-cap, Math.min(cap, rt));
+      }
+      const kk = Math.min(1, dt * 5); this.pitch = (this.pitch || 0) + (pt - (this.pitch || 0)) * kk; this.roll = (this.roll || 0) + (rt - (this.roll || 0)) * kk; }
     const Tst = G.duty / G.freq, Tsw = (1 - G.duty) / G.freq;
     // body sway (static walk): move the body toward the centroid of the three feet that stay down while the
     // next leg swings, so the centre of mass is inside their triangle before that foot lifts
@@ -264,7 +280,7 @@ export class Quad3D {
   footprint(p) { const m = this.prints[this.printK++ % this.prints.length]; m.position.set(p[0], p[1] + 0.004, p[2]); m.userData.born = this.t; }
   sync() {
     const V = a => new THREE.Vector3(...a), up = new THREE.Vector3(0, 1, 0), rainbow = document.documentElement.dataset.theme === 'rainbow';
-    const bp = this.bpos(); this.body.position.set(bp[0], this.h, bp[1]); this.body.rotation.y = this.yaw;
+    const bp = this.bpos(); this.body.position.set(bp[0], this.h, bp[1]); this.body.rotation.set(this.roll || 0, this.yaw, this.pitch || 0, 'YZX');
     const bone = (m, a, b) => { const d = V(b).sub(V(a)), L = d.length(); m.position.copy(V(a)).addScaledVector(d, 0.5); m.scale.set(1, L, 1); m.quaternion.setFromUnitVectors(up, d.normalize()); };
     const axis = new THREE.Vector3(...this.toWorld([1, 0, 0])).sub(new THREE.Vector3(...this.toWorld([0, 0, 0]))).normalize(), side = new THREE.Vector3(...this.toWorld([0, 0, 1])).sub(new THREE.Vector3(...this.toWorld([0, 0, 0]))).normalize();
     this.legs.forEach(L => {
@@ -308,7 +324,7 @@ export class Quad3D {
   // rebuild the visible terrain patch when the robot moves 2 m from its centre (or the terrain/theme changes)
   buildTerrain(force) {
     const t = this.opts.terrain, bp = this.bpos();
-    this.hills.visible = this.hillLines.visible = t === 'hills'; this.blocks.visible = t === 'blocks'; this.grid.visible = t !== 'hills';
+    this.hills.visible = this.hillLines.visible = t === 'hills'; this.blocks.visible = t === 'blocks' || t === 'steps'; this.grid.visible = t !== 'hills';
     if (t === 'flat') return;
     if (!force && this.terrC && this.terrC.t === t && Math.hypot(bp[0] - this.terrC.x, bp[1] - this.terrC.z) < 2) return;
     const cx = Math.round(bp[0] / TILE) * TILE, cz = Math.round(bp[1] / TILE) * TILE; this.terrC = { t, x: cx, z: cz };
@@ -329,8 +345,8 @@ export class Quad3D {
       const n = Math.sqrt(this.nBlk), m = new THREE.Matrix4(); let k = 0;
       for (let a = 0; a < n; a++) for (let b = 0; b < n; b++) {
         const x = cx + (a - n / 2 + 0.5) * TILE, z = cz + (b - n / 2 + 0.5) * TILE, y = this.ground(x, z);
-        m.makeScale(1, Math.max(0.002, y), 1).setPosition(x, Math.max(0.002, y) / 2, z); this.blocks.setMatrixAt(k, m);
-        if (rainbow) col.setHSL((0.5 + y * 5) % 1, 0.7, 0.86); else col.copy(lo).lerp(hi, y / 0.09 * 0.75); this.blocks.setColorAt(k++, col);
+        m.makeScale(1, Math.max(0.002, y), t === 'steps' ? 1 / 0.94 : 1).setPosition(x, Math.max(0.002, y) / 2, z); this.blocks.setMatrixAt(k, m);
+        const yn = t === 'steps' ? y / 0.27 : y / 0.09, odd = t === 'steps' && (((Math.floor(x / TILE) % 2) + 2) % 2) ? 0.06 : 0; if (rainbow) col.setHSL((0.5 + yn * 0.45) % 1, 0.7, 0.86 - odd); else col.copy(lo).lerp(hi, Math.min(1, yn * 0.8 + odd * 2)); this.blocks.setColorAt(k++, col);
       }
       this.blocks.instanceMatrix.needsUpdate = true; this.blocks.instanceColor.needsUpdate = true; this.blocks.computeBoundingSphere();
     }
@@ -341,6 +357,6 @@ export class Quad3D {
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, bumps: this.bumps || 0, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
+    return { pitch: (this.pitch || 0) * 57.3, roll: (this.roll || 0) * 57.3, gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, bumps: this.bumps || 0, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
   }
 }
