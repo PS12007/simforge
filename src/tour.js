@@ -11,6 +11,7 @@ export function startTour(api) {
     { el: '.modes button[data-mode=slam]', title: 'Map an unknown building', body: 'SLAM drops the robot somewhere with no map. It explores, builds the map as it goes, and fixes its own position using what the laser sees.' },
     { el: '.modes button[data-mode=loc]', title: '“Where am I?”', body: 'Localize gives the robot the map but not its position. Thousands of guesses (particles) compete and the wrong ones die off. Press K to kidnap the robot and watch it recover.' },
     { el: '.modes button[data-mode=cover]', title: 'Clean every inch', body: 'Cover is the robot-vacuum problem: reach every bit of floor, not just the goal. Compare lawn-mower lanes, random bouncing and greedy strategies, or split the floor between up to four robots.' },
+    { el: '.modes button[data-mode=arm]', title: 'Arms think in angles', body: 'Arm shows a two-joint robot arm next to its configuration space, where every pose is a single point. Obstacles become strange blobs there, and moving the arm becomes path-finding with A* or RRT.' },
     { el: '.modes button[data-mode=bench]', title: 'The leaderboard', body: 'Bench runs every planner on 7 standard maps and scores them. In Code you can write your own planner in JavaScript and see where it ranks.' },
   ];
   let i = 0;

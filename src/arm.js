@@ -142,7 +142,13 @@ export class ArmLab {
   layout() {
     const r = this.cv.getBoundingClientRect(), dpr = devicePixelRatio || 1;
     if (this.cv.width !== Math.round(r.width * dpr) || this.cv.height !== Math.round(r.height * dpr)) { this.cv.width = Math.round(r.width * dpr); this.cv.height = Math.round(r.height * dpr); }
-    const W = r.width, H = r.height, pad = 32, side = Math.max(120, Math.min((W - pad * 3) / 2, H - 80)), top = Math.max(40, (H - side) / 2);
+    const W = r.width, H = r.height, pad = 32;
+    if (W < 560) { // narrow: stack workspace above C-space
+      const side = Math.max(120, Math.min(W - 44, (H - 110) / 2)), x0 = (W - side) / 2 + 10;
+      this.L = { W, H, dpr, side, narrow: true, ws: { x: x0, y: 30, s: side }, cs: { x: x0, y: 30 + side + 50, s: side } };
+      return;
+    }
+    const side = Math.max(120, Math.min((W - pad * 3) / 2, H - 80)), top = Math.max(40, (H - side) / 2);
     const x0 = (W - side * 2 - pad) / 2;
     this.L = { W, H, dpr, side, ws: { x: x0, y: top, s: side }, cs: { x: x0 + side + pad, y: top, s: side } };
   }
@@ -205,8 +211,9 @@ export class ArmLab {
     this.layout(); const c = this.cv.getContext('2d'), { W, H, dpr, ws, cs } = this.L;
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
     const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'left'; c.fillText(t, x, y); };
-    label('WORKSPACE · x, y (m) · click: goal · shift-click: start · drag the discs', ws.x, ws.y - 10);
-    label('CONFIGURATION SPACE · θ1 →, θ2 ↑ (both wrap: a torus)', cs.x, cs.y - 10);
+    const nar = this.L.narrow || ws.s < 380;
+    label(nar ? 'WORKSPACE · tap: goal · drag discs' : 'WORKSPACE · x, y (m) · click: goal · shift-click: start · drag the discs', ws.x, ws.y - 10);
+    label(nar ? 'C-SPACE · θ1 →, θ2 ↑ (torus)' : 'CONFIGURATION SPACE · θ1 →, θ2 ↑ (both wrap: a torus)', cs.x, cs.y - 10);
     // workspace grid + reach circle
     c.save(); c.beginPath(); c.rect(ws.x, ws.y, ws.s, ws.s); c.clip();
     c.strokeStyle = 'rgba(31,78,140,0.08)'; c.lineWidth = 1;
