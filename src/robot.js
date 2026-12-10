@@ -34,24 +34,34 @@ export class Lidar {
   }
 }
 
-// Pure pursuit on a polyline. Returns {v, w, idx, done}
+// Pure pursuit on a polyline: project the robot onto the path (searching ahead of the last
+// segment), then walk `look` cells further along the polyline to get the carrot point.
 export function purePursuit(pose, path, idx, { look = 3, vmax = 6, wmax = 3.2 } = {}) {
   if (!path || path.length < 2) return { v: 0, w: 0, idx, done: true };
-  // advance closest index
-  let best = idx, bd = Infinity;
-  for (let i = idx; i < Math.min(path.length, idx + 30); i++) { const d = Math.hypot(path[i][0] - pose.x, path[i][1] - pose.y); if (d < bd) { bd = d; best = i; } }
-  idx = best;
+  let seg = Math.min(idx, path.length - 2), bd = Infinity, bt = 0;
+  for (let i = Math.min(idx, path.length - 2); i < Math.min(path.length - 1, idx + 25); i++) {
+    const [ax, ay] = path[i], [bx, by] = path[i + 1], dx = bx - ax, dy = by - ay, L2 = dx * dx + dy * dy || 1e-9;
+    const t = Math.max(0, Math.min(1, ((pose.x - ax) * dx + (pose.y - ay) * dy) / L2));
+    const d = Math.hypot(ax + dx * t - pose.x, ay + dy * t - pose.y);
+    if (d < bd - 1e-6) { bd = d; seg = i; bt = t; }
+  }
+  idx = seg;
   const last = path[path.length - 1];
   const dGoal = Math.hypot(last[0] - pose.x, last[1] - pose.y);
   if (dGoal < 0.6) return { v: 0, w: 0, idx, done: true };
-  let tgt = last;
-  for (let i = idx; i < path.length; i++) { if (Math.hypot(path[i][0] - pose.x, path[i][1] - pose.y) >= look) { tgt = path[i]; break; } }
+  // walk forward along the path from the projection
+  let rem = look, i = seg, px = path[i][0] + (path[i + 1][0] - path[i][0]) * bt, py = path[i][1] + (path[i + 1][1] - path[i][1]) * bt, tgt = last;
+  for (; i < path.length - 1; i++) {
+    const nx = path[i + 1][0], ny = path[i + 1][1], L = Math.hypot(nx - px, ny - py);
+    if (L >= rem) { tgt = [px + (nx - px) * rem / L, py + (ny - py) * rem / L]; break; }
+    rem -= L; px = nx; py = ny;
+  }
   let a = Math.atan2(tgt[1] - pose.y, tgt[0] - pose.x) - pose.th;
   a = Math.atan2(Math.sin(a), Math.cos(a));
   const curv = (2 * Math.sin(a)) / Math.max(look, 0.5);
   let v = vmax * Math.max(0.15, Math.cos(a)) * Math.min(1, dGoal / 3 + 0.3);
-  if (Math.abs(a) > 1.2) v = 0.4; // turn in place-ish
-  let w = Math.max(-wmax, Math.min(wmax, v * curv + 1.8 * a * (Math.abs(a) > 1.2 ? 1 : 0.2)));
+  if (Math.abs(a) > 1.0) v = 0.3; // mostly turn in place
+  const w = Math.max(-wmax, Math.min(wmax, v * curv + 2.2 * a * (Math.abs(a) > 1.0 ? 1 : 0.25)));
   return { v, w, idx, done: false };
 }
 

@@ -243,3 +243,13 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .viewswitch button.on { background: var(--ink); color: var(--sheet); }
 .viewswitch .check { padding: 0 8px; font: 500 11px var(--mono); }
 .view3d-cap { position: absolute; left: 10px; bottom: 8px; font: 500 10px var(--mono); color: var(--ink2); background: rgba(251,249,243,.85); padding: 3px 6px; pointer-events: none; }
+
+.raceboard { list-style: none; margin: 0; padding: 0; border: 1px solid var(--ink); background: var(--card); counter-reset: r; }
+.raceboard li { display: grid; grid-template-columns: 22px 14px 1fr auto auto; gap: 8px; align-items: center; padding: 6px 9px; border-bottom: 1px solid var(--rule2); font: 500 12px var(--mono); counter-increment: r; }
+.raceboard li:last-child { border-bottom: 0; }
+.raceboard li::before { content: counter(r); font: 400 18px var(--serif); color: var(--ink2); }
+.raceboard li:first-child::before { color: var(--acc); }
+.raceboard .sw { width: 14px; height: 3px; }
+.raceboard .nm { font: 500 13px var(--sans); }
+.raceboard .st { color: var(--ink3); }
+.raceboard .fin { color: var(--ok); font-weight: 700; }

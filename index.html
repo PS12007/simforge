@@ -107,8 +107,10 @@
       </div>
       <div class="row gap">
         <button class="btn primary" id="drive-go">Start mission <kbd>Space</kbd></button>
+        <button class="btn" id="drive-race" title="All planners selected in Plan drive the same mission at once">Race planners</button>
         <button class="btn" id="drive-reset">Reset</button>
       </div>
+      <ol class="raceboard" id="raceboard" hidden></ol>
       <div class="telemetry" id="drive-tele"></div>
       <div class="scope-wrap"><canvas id="scope" width="300" height="300"></canvas><div class="scope-cap">LiDAR · 180 beams · 10 m · robot frame</div></div>
       <div class="exports">

@@ -97,9 +97,29 @@ $('#run-plan').onclick = () => { S.autoRun = true; runPlanners(true); };
 
 // ── drive ────────────────────────────────────────────────────────
 function resetMission() {
-  S.driving = false; S.mission = null; setBtn('#drive-go', 'Start mission', false); updateDriveTele(); drawScope();
+  S.driving = false; S.mission = null; S.race = null; $('#raceboard').hidden = true; setBtn('#drive-go', 'Start mission', false); updateDriveTele(); drawScope();
 }
+function startRace() {
+  const ps = PLANNERS.filter(p => S.selected.has(p.id)).slice(0, 6);
+  if (ps.length < 2) return toast('Select 2+ planners in the Plan tab to race');
+  resetMission();
+  S.race = ps.map(p => ({ p, m: new Mission(S.world, { planner: p.id, movers: $('#drive-movers').checked }) }));
+  S.mission = S.race[0].m; S.driving = true; setBtn('#drive-go', 'Pause', true); $('#raceboard').hidden = false;
+  toast(`Race: ${ps.map(p => p.name).join(' vs ')}`);
+}
+$('#drive-race').onclick = startRace;
+function renderRaceboard() {
+  if (!S.race) return;
+  const rank = [...S.race].sort((a, b) => {
+    const fa = a.m.done && !a.m.failed, fb = b.m.done && !b.m.failed;
+    if (fa && fb) return a.m.t - b.m.t; if (fa !== fb) return fa ? -1 : 1;
+    return remaining(a.m) - remaining(b.m);
+  });
+  $('#raceboard').innerHTML = rank.map(r => { const s = r.m.summary(); return `<li><span class="sw" style="background:${r.p.color}"></span><span class="nm">${r.p.name}</span><span class="st">${s.replans} rp · ${s.collisions} bump</span><span class="${s.reached ? 'fin' : ''}">${s.reached ? s.time.toFixed(1) + ' s' : r.m.failed ? 'DNF' : fmtM(remaining(r.m)) + ' m'}</span></li>`; }).join('');
+}
+function remaining(m) { const p = m.path; if (!p || !p.length) return Infinity; let L = Math.hypot(p[Math.min(m.idx, p.length - 1)][0] - m.pose.x, p[Math.min(m.idx, p.length - 1)][1] - m.pose.y); for (let i = m.idx + 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; }
 function startMission() {
+  if (S.race) { if (S.race.every(r => r.m.done)) return startRace(); S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving); return; }
   if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked });
   S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving);
 }
@@ -448,7 +468,11 @@ function frame(now) {
   const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
   if (S.mode !== 'bench') {
     if (sheet.dirty) sheet.drawStatic(S.world.grid, { inflated: S.showInflate ? S.inflated : null });
-    if (S.mode === 'drive' && S.driving && S.mission) {
+    if (S.mode === 'drive' && S.driving && S.race) {
+      const steps = Math.round(+$('#drive-speed').value * 2);
+      for (const r of S.race) for (let i = 0; i < steps && !r.m.done; i++) r.m.step(1 / 120);
+      if (S.race.every(r => r.m.done)) { S.driving = false; setBtn('#drive-go', 'Race again', false); renderRaceboard(); const w = [...S.race].filter(r => r.m.summary().reached).sort((a, b) => a.m.t - b.m.t)[0]; toast(w ? `${w.p.name} wins in ${w.m.t.toFixed(1)} s` : 'Nobody finished'); }
+    } else if (S.mode === 'drive' && S.driving && S.mission) {
       const steps = Math.round(+$('#drive-speed').value * 2);
       for (let i = 0; i < steps && !S.mission.done; i++) { const px = S.mission.pose.x, py = S.mission.pose.y; S.mission.step(1 / 120, $('#drive-record').checked && i % 4 === 0); S.mission.lastV = Math.hypot(S.mission.pose.x - px, S.mission.pose.y - py) * 120; }
       if (S.mission.done) { S.driving = false; setBtn('#drive-go', 'Run again', false); toast(S.mission.failed ? 'Mission timed out' : `Arrived in ${S.mission.t.toFixed(1)} s · ${S.mission.replans} replans`); }
@@ -460,7 +484,7 @@ function frame(now) {
     }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     draw(); draw3d();
-    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } }
+    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } }
   }
   requestAnimationFrame(frame);
 }
@@ -480,7 +504,12 @@ function draw() {
     if (S.custom && !S.custom.ok && S.custom.path && S.custom.path.length > 1) sheet.path(S.custom.path, ACC, { width: 2, dash: [3, 3], nodes: false, alpha: 0.8, label: 'invalid: ' + (S.custom.error || 'failed') });
     hud(S.custom ? [['grey dashed = A* reference'], [S.custom.ok ? 'valid' : 'invalid', 'acc']] : [['ctrl+enter to run your planner']]);
   }
-  if (S.mode === 'drive') {
+  if (S.mode === 'drive' && S.race) {
+    if ($('#drive-movers').checked) sheet.movers(S.race[0].m.movers);
+    for (const r of S.race) sheet.trail(r.m.trail, r.p.color);
+    for (const r of S.race) { sheet.robot(r.m.pose, { color: r.p.color }); if (r.m.done && !r.m.failed) sheet.leader(sheet.X(r.m.pose.x), sheet.Y(r.m.pose.y), `${r.p.name} ${r.m.t.toFixed(1)}s`, r.p.color); }
+    hud([[`race · ${S.race.length} robots`], [`t ${Math.max(...S.race.map(r => r.m.t)).toFixed(1)} s`, 'acc']]);
+  } else if (S.mode === 'drive') {
     const m = S.mission;
     if (m) {
       // sensed obstacles
