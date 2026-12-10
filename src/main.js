@@ -1463,7 +1463,7 @@ function quadTele() {
     ...(s.pillars ? [cell('Pillar clearance', s.minClr != null ? (s.minClr * 100).toFixed(1) : '—', s.minClr != null ? ' cm' : '', s.minClr == null ? '' : s.minClr > 0 ? 'good' : 'bad')] : []),
     ...(s.plan ? [s.plan.ok ? cell('Route', s.plan.len.toFixed(2), ` m · ${Math.round(s.plan.ms)}ms`) : cell('Route', s.plan.why, '', 'bad')] : []),
     cell('Distance', s.dist.toFixed(1), 'm'),
-    cell('Terrain', s.terrain), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'),
+    cell('Terrain', s.terrain), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'), ...(s.pillars ? [cell('Pillar bumps', s.bumps, '', s.bumps ? 'bad' : 'good')] : []),
     cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),
   ].join('');
   const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / 12, rainbow = document.documentElement.dataset.theme === 'rainbow';

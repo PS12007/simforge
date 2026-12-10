@@ -179,8 +179,15 @@ export class Quad3D {
     const vmax = Math.max(0.15, Math.abs(this.opts.v)), w = Math.max(-1.2, Math.min(1.2, 2.2 * err)), v = vmax * Math.max(0, Math.cos(err)) ** 2 * Math.min(1, d / 0.4);
     this.goalDist = d; return [v, w];
   }
+  // foothold selection on blocks: keep the foot at least 10 cm inside its tile, so the shin does not cut through
+  // the side of a taller neighbour (and the foot never sits on an edge)
+  foothold(p) {
+    if (this.opts.terrain !== 'blocks') return p;
+    const m = 0.1, cl = v => { const i = Math.floor(v / TILE), lo = i * TILE + m, hi = (i + 1) * TILE - m; return Math.max(lo, Math.min(hi, v)); };
+    return [cl(p[0]), p[1], cl(p[2])];
+  }
   ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
-  reset() { this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
+  reset() { this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
   heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
   // body frame (x forward, y up, z left) → world, three.js convention for a rotation of `yaw` about +Y
   toWorld([x, y, z], pos = this.bpos(), yaw = this.yaw, h = this.h ?? H) { const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
@@ -191,6 +198,7 @@ export class Quad3D {
     const [v, w] = this.steer(); this.cmd = [v, w]; const G = this.gait(v);
     this.t += dt; this.phase = (this.phase + dt * G.freq) % 1;
     this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
+    for (const pl of this.pillars || []) { const dx = this.pos[0] - pl.x, dz = this.pos[1] - pl.z, d = Math.hypot(dx, dz), R = pl.r + 0.3; if (d < R && d > 1e-6) { this.pos[0] = pl.x + dx / d * R; this.pos[1] = pl.z + dz / d * R; if (!this.touching) this.bumps = (this.bumps || 0) + 1; this.touching = true; } else if (d >= R + 0.02) this.touching = false; }
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
     const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
     this.h = this.base + H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
@@ -213,7 +221,7 @@ export class Quad3D {
       if (!stance) {
         const s = (p - G.duty) / (1 - G.duty), rem = (1 - s) * Tsw, yaw2 = this.yaw + w * rem, hd2 = this.heading(yaw2);
         const pos2 = [this.pos[0] + hd[0] * v * rem, this.pos[1] + hd[1] * v * rem];
-        const nom = this.toWorld(L.nominal, pos2, yaw2, H), tgt = [nom[0] + hd2[0] * v * Tst / 2, 0, nom[2] + hd2[1] * v * Tst / 2]; tgt[1] = this.ground(tgt[0], tgt[2]);
+        const nom = this.toWorld(L.nominal, pos2, yaw2, H), tgt = this.foothold([nom[0] + hd2[0] * v * Tst / 2, 0, nom[2] + hd2[1] * v * Tst / 2]); tgt[1] = this.ground(tgt[0], tgt[2]);
         // lift, carry, lower: the foot rises first, moves across at full height, then comes down, so it clears block edges
         const e = smooth(Math.max(0, Math.min(1, (s - 0.18) / 0.64))), x = L.lift[0] + (tgt[0] - L.lift[0]) * e, z = L.lift[2] + (tgt[2] - L.lift[2]) * e;
         let top = Math.max(L.lift[1], tgt[1]); for (let k = 1; k < 10; k++) { const f = k / 10; top = Math.max(top, this.ground(L.lift[0] + (tgt[0] - L.lift[0]) * f, L.lift[2] + (tgt[2] - L.lift[2]) * f)); }
@@ -333,6 +341,6 @@ export class Quad3D {
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
+    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, bumps: this.bumps || 0, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
   }
 }
