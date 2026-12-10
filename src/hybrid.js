@@ -6,7 +6,7 @@ import { Heap } from './planners.js';
 const NTH = 72, TWO_PI = Math.PI * 2;
 export const CAR = { R: 3.2, step: 1.6 }; // min turning radius (cells ≈ 0.8 m), arc length per primitive
 
-function dijkstraField(g, gx, gy) {
+export function dijkstraField(g, gx, gy) {
   const W = g.w, N = g.w * g.h, d = new Float32Array(N).fill(Infinity), h = new Heap();
   const s = gy * W + gx; d[s] = 0; h.push(0, s);
   const D = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];

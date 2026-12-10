@@ -5,6 +5,7 @@ import { Slam } from './slam.js';
 import { Localizer } from './localize.js';
 import { Sheet, INK, ACC, COBALT } from './render.js';
 import { TEMPLATE, EXAMPLES } from './custom.js';
+import { dijkstraField } from './hybrid.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -29,7 +30,7 @@ function loadChallenge(id, seed, keepHash) {
   if (!keepHash) history.replaceState(null, '', `#${id}/${seed}`);
 }
 function afterMapChange(full) {
-  S.inflated = S.world.grid.inflate(1);
+  S.inflated = S.world.grid.inflate(1); S.mapRev = (S.mapRev || 0) + 1;
   S.world.start = nearestFree(S.inflated, S.world.start); S.world.goal = nearestFree(S.inflated, S.world.goal);
   sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
   S.custom = null; renderResults();
@@ -361,10 +362,46 @@ function moveMarker(which, p) {
   if (S.autoRun && S.mode === 'plan') runPlanners(false);
 }
 
+// ── cost-to-go contours (marching squares over the Dijkstra field) ─
+S.contours = false; let contourCache = null;
+function contourSegments() {
+  const w = S.world, key = w.goal.join(',') + '|' + sheet.cp + '|' + S.inflated.c.length + '|' + S.mapRev;
+  if (contourCache && contourCache.key === key) return contourCache;
+  const g = S.inflated, W = g.w, H = g.h, f = dijkstraField(g, w.goal[0], w.goal[1]);
+  const val = (x, y) => { const v = f[y * W + x]; return v === Infinity ? 1e6 : v; };
+  const step = 4; let maxV = 0; for (const v of f) if (v < Infinity && v > maxV) maxV = v;
+  const levels = []; for (let L = step; L < maxV; L += step) levels.push(L);
+  const segs = levels.map(() => []);
+  for (let y = 0; y < H - 1; y++) for (let x = 0; x < W - 1; x++) {
+    const a = val(x, y), b = val(x + 1, y), c = val(x + 1, y + 1), d = val(x, y + 1);
+    if (a >= 1e6 || b >= 1e6 || c >= 1e6 || d >= 1e6) continue;
+    const lo = Math.min(a, b, c, d), hi = Math.max(a, b, c, d);
+    for (let li = Math.floor(lo / step); li < levels.length && levels[li] <= hi; li++) {
+      const L = levels[li]; if (L < lo) continue;
+      const pts = [];
+      const edge = (v0, v1, x0, y0, x1, y1) => { if ((v0 < L) !== (v1 < L)) { const t = (L - v0) / (v1 - v0); pts.push([x0 + (x1 - x0) * t + 0.5, y0 + (y1 - y0) * t + 0.5]); } };
+      edge(a, b, x, y, x + 1, y); edge(b, c, x + 1, y, x + 1, y + 1); edge(c, d, x + 1, y + 1, x, y + 1); edge(d, a, x, y + 1, x, y);
+      if (pts.length >= 2) segs[li].push(pts[0], pts[1]); if (pts.length === 4) segs[li].push(pts[2], pts[3]);
+    }
+  }
+  return (contourCache = { key, levels, segs });
+}
+function drawContours(c) {
+  const { levels, segs } = contourSegments();
+  c.save(); c.lineWidth = 1;
+  levels.forEach((L, i) => {
+    const major = (i + 1) % 4 === 0; c.strokeStyle = major ? 'rgba(15,118,110,0.65)' : 'rgba(15,118,110,0.38)'; c.lineWidth = major ? 1.3 : 0.8;
+    c.beginPath(); const s = segs[i]; for (let k = 0; k < s.length; k += 2) { c.moveTo(sheet.X(s[k][0]), sheet.Y(s[k][1])); c.lineTo(sheet.X(s[k + 1][0]), sheet.Y(s[k + 1][1])); } c.stroke();
+    if (major && s.length) { const q = s[Math.floor(s.length / 2) & ~1]; const t = `${(L * 0.25).toFixed(0)} m`; c.font = '600 9px "IBM Plex Mono"'; const tw = c.measureText(t).width; c.fillStyle = 'rgba(251,249,243,0.9)'; c.fillRect(sheet.X(q[0]) - tw / 2 - 2, sheet.Y(q[1]) - 6, tw + 4, 12); c.fillStyle = '#0f766e'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, sheet.X(q[0]), sheet.Y(q[1])); }
+  });
+  c.restore();
+}
+
 // ── tools & keys ─────────────────────────────────────────────────
 function setTool(t) { S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
 $$('#rail [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('[data-toggle=inflate]').onclick = () => { S.showInflate = !S.showInflate; $('[data-toggle=inflate]').classList.toggle('on', S.showInflate); sheet.dirty = true; };
+$('[data-toggle=contours]').onclick = () => { S.contours = !S.contours; $('[data-toggle=contours]').classList.toggle('on', S.contours); if (S.contours) toast('Contours = travel distance to the goal, every 1 m. Paths cross them at right angles.'); };
 $('#clear').onclick = () => { snapshot(); const g = S.world.grid; g.c.fill(0); g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1); S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast('Blank sheet. Draw some walls.'); };
 function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textContent = S.brush; }
 function setMode(m) {
@@ -392,7 +429,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
-  else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 'c') $('#clear').click();
+  else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
   else if (k === 'r') $('#reroll').click(); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
@@ -560,6 +597,7 @@ function drawCarTrace(c, r, color) {
 }
 function draw() {
   const c = sheet.begin(), w = S.world;
+  if (S.contours && (S.mode === 'plan' || S.mode === 'code' || S.mode === 'drive')) drawContours(c);
   if (S.mode === 'plan') {
     const focus = S.results.find(x => x.p.id === S.focus);
     for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });

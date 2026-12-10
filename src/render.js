@@ -14,7 +14,7 @@ export class Sheet {
   resize(grid) {
     const r = this.cv.parentElement.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
     const m = this.margin;
-    const cp = Math.max(4, Math.min((r.width - 2 * m - 8) / grid.w, (r.height - 2 * m - 8) / grid.h));
+    const cp = Math.max(2.2, Math.min((r.width - 2 * m - 8) / grid.w, (r.height - 2 * m - 8) / grid.h));
     this.cp = cp; this.dpr = dpr; this.gw = grid.w; this.gh = grid.h;
     const W = Math.round(grid.w * cp + 2 * m), H = Math.round(grid.h * cp + 2 * m);
     for (const c of [this.cv, this.stat, this.trace]) { c.width = W * dpr; c.height = H * dpr; }

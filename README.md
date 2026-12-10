@@ -12,21 +12,24 @@ python -m http.server 5190   # then open http://localhost:5190
 
 | | Mode | What happens |
 |---|---|---|
-| 01 | **Plan** | Run any mix of 12 planners on the current map. It replays each search (blue wash shows expanded cells, grey lines show sampling trees) and compares length, nodes expanded and CPU time. |
+| 01 | **Plan** | Run any mix of 13 planners on the current map. It replays each search (blue wash shows expanded cells, grey lines show sampling trees) and compares length, nodes expanded and CPU time. |
 | 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit (projected carrot) or **DWA** steers it. DWA samples (v, ω) arcs inside the dynamic window, admits only those it can brake on in time, and falls back to a short creep recovery when it parks in a tight corner. **Race** sends several planners' robots off at once. **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
 | 03 | **SLAM** | The robot starts with no map, noisy wheel odometry (gyro bias included) and a LiDAR. It explores frontiers, builds a log-odds occupancy grid, and corrects its pose with correlative scan matching. It shows the true path, the SLAM estimate and dead reckoning side by side. Turn matching off to watch the map smear. |
 | 04 | **Bench** | A standardized leaderboard: 7 challenge maps × N seeds × every planner, plus your own, all run in a Web Worker. It reports success rate, optimality relative to the best path found, time, a per-challenge heat matrix and a CSV of raw runs. |
 | 05 | **Code** | Write `plan(map, start, goal, api)` in JavaScript, or load a `.js` file. It runs sandboxed in a worker with an 8 s timeout. The returned path is validated (starts at start, ends at goal, never crosses an inflated obstacle) and compared with A*. Save it and it joins the next benchmark. |
 | 06 | **Localize** | Monte-Carlo localization (augmented MCL, like ROS `amcl`). The robot has the map but not its pose. It starts with 12,000 particles that shrink to N; a likelihood-field LiDAR model is tempered to about 5 effective beams; low-variance resampling runs only after motion; random particles are injected when the fit drops. Press **Kidnap** to teleport the robot and watch it recover. Symmetric maps can lock onto a mirror pose. |
 
-## Planners
+## Planners (13)
 
 | Family | Planners |
 |---|---|
 | Grid search | A\*, Dijkstra, BFS (4-connected), Greedy best-first, Weighted A\* (ε = 2.5), Theta\* (any-angle) |
 | Incremental | D\* Lite (Koenig & Likhachev 2002); in Drive it repairs locally when the LiDAR changes the map |
 | Sampling | RRT, RRT\* (choose-parent + rewiring, cost propagation through children), RRT-Connect, PRM (k-nearest roadmap + A\*) |
+| Kinematic | Hybrid A\* (Dolgov et al. 2008): (x, y, θ) search with car-like arcs (minimum turn radius 0.8 m), forward and reverse with a cusp penalty, and a max(Euclidean, obstacle-aware Dijkstra) heuristic. Plan mode draws the car's footprint along the route. |
 | Learning | Tabular Q-learning trained from scratch on each map: 1,500 episodes, ε-greedy, with potential-based reward shaping F = γΦ(s′) − Φ(s), which speeds learning without changing the optimal policy |
+
+Press **T** for cost-to-go contours: isolines of travel distance to the goal, 1 m apart, drawn like a survey map.
 
 All planners search the **inflated** map: obstacles are dilated by one cell (0.25 m) for the robot's footprint, and diagonal moves cannot cut corners.
 
@@ -72,8 +75,10 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 ```
 index.html  style.css
 src/grid.js      occupancy grid, challenge generators, moving obstacles
-src/planners.js  12 planners + metrics (length, turning, clearance) + smoothing
+src/planners.js  13 planners + metrics (length, turning, clearance) + smoothing
 src/rl.js        Q-learning agent
+src/hybrid.js    Hybrid A* + Dijkstra cost field
+src/localize.js  Monte-Carlo localization (particle filter)
 src/robot.js     LiDAR ray casting, pure pursuit, Mission (sense → map → replan → drive)
 src/slam.js      log-odds mapping, scan matching, frontier exploration
 src/render.js    drafting-sheet canvas renderer
