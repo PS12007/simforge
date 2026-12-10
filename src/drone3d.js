@@ -164,7 +164,13 @@ export class Drone3D {
       const s0 = this.q.w < 0 ? -2 : 2, x = [this.p.x, this.p.y, this.p.z, this.v.x, this.v.y, this.v.z, this.q.x * s0, this.q.y * s0, this.q.z * s0, this.w.x, this.w.y, this.w.z];
       const ep = this.p.clone().sub(r.p); if (this.opts.integral) { this.ei.addScaledVector(ep, dt); this.ei.clampLength(0, 1.2); } else this.ei.set(0, 0, 0);
       const f = this.f, act = [f[0] + f[1] + f[2] + f[3] - M * G - M * ff.y, -L * (f[2] - f[3]), KM * (f[2] + f[3] - f[0] - f[1]), L * (f[0] - f[1])];
-      const xe = x.map((v, k) => v - ref[k]).concat([this.ei.x, this.ei.y, this.ei.z], this.lqr.lag ? act : []), u = K.map(row => -row.reduce((a, k, c) => a + k * xe[c], 0));
+      // the gain is only valid near hover: saturate the reference tilt, the position error (0.4 m) and velocity error (1.2 m/s)
+      // so a big error (a formation change, a dragged target) asks for a bounded tilt instead of flipping the drone
+      const tmax = Math.tan(MAXTILT) * 0.85; ref[6] = Math.max(-tmax, Math.min(tmax, ref[6])); ref[8] = Math.max(-tmax, Math.min(tmax, ref[8]));
+      const xe = x.map((v, k) => v - ref[k]).concat([this.ei.x, this.ei.y, this.ei.z], this.lqr.lag ? act : []);
+      const clampN = (i, m) => { const n = Math.hypot(xe[i], xe[i + 1], xe[i + 2]); if (n > m) for (let k = 0; k < 3; k++) xe[i + k] *= m / n; }; clampN(0, 0.4); clampN(3, 1.2);
+      const u = K.map(row => -row.reduce((a, k, c) => a + k * xe[c], 0));
+      { const tq = 6; for (let k = 1; k < 4; k++) u[k] = Math.max(-tq * [0, I.x, I.y, I.z][k] * 60, Math.min(tq * [0, I.x, I.y, I.z][k] * 60, u[k])); }
       T = Math.max(0, M * G + M * ff.y + u[0]); tau = V(u[1], u[2], u[3]).add(V().crossVectors(this.w, V(I.x * this.w.x, I.y * this.w.y, I.z * this.w.z)));
       this.Fd.copy(V(0, T, 0).applyQuaternion(this.q));
     } else {
@@ -341,7 +347,10 @@ export class Drone3D {
         const ux = dx / L, uz = dz / L, toT = [tgt.x - b.g.x, tgt.z - b.g.z], side = Math.sign(-uz * toT[0] + ux * toT[1]) || 1, k = (m - L) / (m - o.r);
         acc.x += ux * 30 * k * k + -uz * side * 12 * k; acc.z += uz * 30 * k * k + ux * side * 12 * k;
         const vr = b.gv.x * ux + b.gv.z * uz; if (vr < 0) { acc.x -= ux * vr * 6 * k; acc.z -= uz * vr * 6 * k; } }
-      b.ga = acc; }
+      // flyable reference: cap the guide's acceleration (3.5 m/s², about 20° of tilt) and its rate of change (25 m/s³);
+      // a formation change used to start with a 6 m/s² step, which the LQR turned into a step in tilt and flipped drones
+      acc.clampLength(0, 3.5); if (!b.ga) b.ga = V(); const dA = acc.sub(b.ga), jm = 25 * dt; if (dA.length() > jm) dA.setLength(jm);
+      b.ga = b.ga.clone().add(dA); }
     for (const b of S) { b.gv.addScaledVector(b.ga, dt); if (b.gv.length() > vmax) b.gv.setLength(vmax); b.g.addScaledVector(b.gv, dt);
       if (this.poles && this.opts.poleAvoid !== false) for (const o of this.poles) { const dx = b.g.x - o.x, dz = b.g.z - o.z, L = Math.hypot(dx, dz), m = o.r + 0.38; if (L < m && L > 1e-6) { b.g.x = o.x + dx / L * m; b.g.z = o.z + dz / L * m; const vr = (b.gv.x * dx + b.gv.z * dz) / L; if (vr < 0) { b.gv.x -= vr * dx / L; b.gv.z -= vr * dz / L; } } } }
     if (this.poles) { let c = Infinity; for (const b of S) for (const o of this.poles) { const cl = Math.hypot(b.p.x - o.x, b.p.z - o.z) - o.r - 0.15; c = Math.min(c, cl); if (cl < 0) { if (!b.hit) this.poleHits++; b.hit = o; } else if (b.hit === o && cl > 0.03) b.hit = null; } this.poleClrNow = c; if (this.tt > 2) this.poleClr = Math.min(this.poleClr, c);
