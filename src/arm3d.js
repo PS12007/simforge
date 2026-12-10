@@ -91,6 +91,12 @@ export class Arm3D {
     this.ell = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, roughness: 0.2, depthWrite: false }));
     this.ellWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.SphereGeometry(1, 16, 8)), new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.14 }));
     this.ell.add(this.ellWire); this.ell.matrixAutoUpdate = false; S.add(this.ell);
+    // where "hand points down" is possible: the links after the last joint that can tilt the hand hang straight
+    // down, so the wrist must lie within the remaining reach of the shoulder: a sphere around the shoulder,
+    // shifted down by that hanging length
+    this.reachMesh = new THREE.Mesh(new THREE.SphereGeometry(1, 48, 24), new THREE.MeshPhysicalMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.09, roughness: 0.3, depthWrite: false, side: THREE.DoubleSide }));
+    this.reachMesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.SphereGeometry(1, 24, 12)), new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.12 })));
+    this.reachMesh.visible = false; S.add(this.reachMesh);
     this.obsGroup = new THREE.Group(); S.add(this.obsGroup); this.armGroup = new THREE.Group(); S.add(this.armGroup);
     this.cloud = null; this.t = 0; this.seed = 3;
     const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(); let down = null;
@@ -125,6 +131,9 @@ export class Arm3D {
       this.armGroup.add(ball, ring, link); this.joints.push({ ball, ring }); this.links.push(link);
     }
     this.hand = new THREE.Mesh(new THREE.ConeGeometry(def.r * 0.75, def.r * 2.2, 24), new THREE.MeshPhysicalMaterial({ color: 0x0b1220, roughness: 0.4, clearcoat: 1 })); this.hand.castShadow = true; this.armGroup.add(this.hand);
+    // last joint whose axis can tilt the final link (a roll about the link's own +Y cannot)
+    let w = this.n - 1; while (w > 0 && def.axes[w] === Y) w--;
+    this.reach = { hang: def.len.slice(w).reduce((a, b) => a + b, 0), arm: def.len.slice(1, w).reduce((a, b) => a + b, 0) };
     this.setTheme(); this.trailK = 0; this.trailPos.fill(0); this.trail.geometry.setDrawRange(0, 0);
     if (this.cloud) { this.scene.remove(this.cloud); this.cloud = null; } if (this.opts.cloud) this.buildCloud();
     this.fk(); this.sync();
@@ -217,6 +226,12 @@ export class Arm3D {
       link.material.color.setRGB(1, near < 0.02 ? 0.72 : 1, near < 0.02 ? 0.86 : 1); // blush pink when grazing an obstacle
     }
     const tip = new THREE.Vector3(...P[this.n]), prev = new THREE.Vector3(...P[this.n - 1]);
+    if (this.opts.down && this.reach) {
+      const c = [P[1][0], P[1][1] - this.reach.hang, P[1][2]], t = this.target.position;
+      this.reachMesh.position.set(...c); this.reachMesh.scale.setScalar(this.reach.arm); this.reachMesh.visible = true;
+      this.outOfReach = Math.hypot(t.x - c[0], t.y - c[1], t.z - c[2]) > this.reach.arm;
+      this.reachMesh.material.color.set(this.outOfReach ? 0xf472b6 : 0x7dd3fc);
+    } else { this.reachMesh.visible = false; this.outOfReach = false; }
     this.hand.position.copy(tip); this.hand.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), tip.clone().sub(prev).normalize());
     // manipulability ellipsoid: axes = eigenvectors of JJᵀ, radii ∝ √eigenvalues
     if (this.JJt && this.opts.ellipsoid) {
@@ -352,5 +367,5 @@ export class Arm3D {
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { return { out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
