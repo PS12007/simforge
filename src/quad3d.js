@@ -1,0 +1,168 @@
+// A 12-DOF quadruped (three.js, lazy-loaded). Each leg: hip abduction (about the body's long axis), hip pitch
+// and knee pitch, with closed-form inverse kinematics. A gait is a phase offset per leg plus a duty factor (the
+// share of the cycle a foot is on the ground). Stance feet stay pinned to the floor; a swinging foot arcs to a
+// landing spot from Raibert's heuristic: under the hip at touchdown, plus half a stance of body travel.
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+
+export const GAITS = {
+  walk: { name: 'Walk', off: [0.25, 0.75, 0, 0.5], duty: 0.85, freq: 0.7, sway: true, stride: 0.21 }, // lateral sequence HL→FL→HR→FR, ≥ 3 feet down, body sways over them
+  trot: { name: 'Trot', off: [0, 0.5, 0.5, 0], duty: 0.55, freq: 1.8 },        // diagonal pairs
+  pace: { name: 'Pace', off: [0, 0.5, 0, 0.5], duty: 0.55, freq: 1.8 },        // same-side pairs
+  bound: { name: 'Bound', off: [0, 0, 0.5, 0.5], duty: 0.5, freq: 2.0 },       // front pair, then hind pair
+};
+const L1 = 0.2, L2 = 0.2, H = 0.29;                     // thigh, shin, body height (m)
+const LEGS = [['FL', 0.24, 0.11, -1], ['FR', 0.24, -0.11, -1], ['HL', -0.24, 0.11, 1], ['HR', -0.24, -0.11, 1]]; // name, hip x, hip z, knee direction
+const smooth = s => s * s * (3 - 2 * s);
+
+export class Quad3D {
+  constructor(host) {
+    this.host = host; this.opts = { sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
+    const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
+    host.appendChild(R.domElement);
+    const S = this.scene = new THREE.Scene();
+    const pm = new THREE.PMREMGenerator(R); S.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; S.environmentIntensity = 0.55;
+    this.cam = new THREE.PerspectiveCamera(40, 1, 0.01, 60); this.cam.position.set(1.3, 0.9, 1.5);
+    this.orbit = new OrbitControls(this.cam, R.domElement); this.orbit.target.set(0, 0.2, 0); this.orbit.enableDamping = true;
+    S.add(new THREE.HemisphereLight(0xf0f9ff, 0xc7d6e8, 1.6));
+    const sun = this.sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(2, 4, 1.5); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(sun.shadow.camera, { left: -1.5, right: 1.5, top: 1.5, bottom: -1.5, near: 0.5, far: 10 }); S.add(sun, sun.target);
+    const rim = new THREE.DirectionalLight(0x7dd3fc, 1); rim.position.set(-3, 2, -2); S.add(rim);
+    const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.15 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; S.add(floor);
+    const grid = new THREE.GridHelper(80, 320, 0x7dd3fc, 0xd6e6f5); grid.material.transparent = true; grid.material.opacity = 0.45; S.add(grid);
+    // body
+    const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.15 });
+    this.body = new THREE.Group(); S.add(this.body);
+    const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.42, 8, 24), white); shell.rotation.z = Math.PI / 2; shell.scale.set(1, 1, 1.45); shell.castShadow = true; this.body.add(shell);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.008, 0.02), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.8, toneMapped: false })); stripe.position.y = 0.075; this.body.add(stripe);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 24, 16), white); head.position.set(0.33, 0.03, 0); head.scale.set(1.2, 0.85, 1); head.castShadow = true; this.body.add(head);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.07), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0ea5e9, emissiveIntensity: 2.2, toneMapped: false })); eye.position.set(0.4, 0.04, 0); this.body.add(eye);
+    // legs
+    const ringMat = c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.7, toneMapped: false });
+    this.legs = LEGS.map(([name, hx, hz, kd], i) => {
+      const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; S.add(m); return m; };
+      const col = this.ledColor(i);
+      return {
+        name, hip: [hx, 0, hz], kd, nominal: [hx, -H, hz + Math.sign(hz) * 0.03], foot: null, lift: null, stance: true, q: [0, 0, 0],
+        hipBall: mk(new THREE.SphereGeometry(0.038, 20, 14), white), kneeBall: mk(new THREE.SphereGeometry(0.03, 20, 14), white),
+        hipRing: mk(new THREE.TorusGeometry(0.042, 0.007, 8, 32), ringMat(col)), kneeRing: mk(new THREE.TorusGeometry(0.033, 0.006, 8, 32), ringMat(col)),
+        thigh: mk(new THREE.CylinderGeometry(0.026, 0.022, 1, 18), white), shin: mk(new THREE.CylinderGeometry(0.02, 0.014, 1, 18), white),
+        toe: mk(new THREE.SphereGeometry(0.022, 18, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, toneMapped: false })),
+      };
+    });
+    // support polygon (filled fan + outline) and the centre-of-mass projection
+    this.polyFill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
+    this.polyLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0284c7 }));
+    this.com = new THREE.Mesh(new THREE.RingGeometry(0.012, 0.022, 24), new THREE.MeshBasicMaterial({ color: 0x0b1220, side: THREE.DoubleSide })); this.com.rotation.x = -Math.PI / 2;
+    S.add(this.polyFill, this.polyLine, this.com);
+    // footprints: a pool of rings that fade with age
+    this.prints = Array.from({ length: 64 }, () => { const m = new THREE.Mesh(new THREE.RingGeometry(0.014, 0.026, 20), new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide })); m.rotation.x = -Math.PI / 2; m.position.y = 0.002; S.add(m); return m; });
+    this.printK = 0;
+    this.reset();
+    this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
+  }
+  ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * 0.22) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
+  reset() { this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.stance = true; } this.update(0); }
+  heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
+  // body frame (x forward, y up, z left) → world, three.js convention for a rotation of `yaw` about +Y
+  toWorld([x, y, z], pos = this.bpos(), yaw = this.yaw, h = this.h ?? H) { const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
+  bpos() { return [this.pos[0] + (this.sw ? this.sw[0] : 0), this.pos[1] + (this.sw ? this.sw[1] : 0)]; }
+  toBody([wx, wy, wz]) { const c = Math.cos(this.yaw), s = Math.sin(this.yaw), b = this.bpos(), dx = wx - b[0], dz = wz - b[1]; return [c * dx - s * dz, wy - this.h, s * dx + c * dz]; }
+  gait() { const G = GAITS[this.opts.gait], v = Math.abs(this.opts.v); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
+  update(dt) {
+    const G = this.gait(), v = this.opts.v, w = this.opts.w;
+    this.t += dt; this.phase = (this.phase + dt * G.freq) % 1;
+    this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
+    this.h = H + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
+    const Tst = G.duty / G.freq, Tsw = (1 - G.duty) / G.freq;
+    // body sway (static walk): move the body toward the centroid of the three feet that stay down while the
+    // next leg swings, so the centre of mass is inside their triangle before that foot lifts
+    let tgt = [0, 0];
+    if (G.sway && this.opts.sway) {
+      let next = 0, best = Infinity;
+      this.legs.forEach((L, i) => { const p = (this.phase + G.off[i]) % 1, till = p >= G.duty ? 0 : G.duty - p; if (till < best) { best = till; next = i; } });
+      const others = this.legs.filter((_, i) => i !== next), cx = others.reduce((a, L) => a + L.foot[0], 0) / 3, cz = others.reduce((a, L) => a + L.foot[2], 0) / 3;
+      tgt = [cx - this.pos[0], cz - this.pos[1]]; const n = Math.hypot(...tgt), cap = 0.1; if (n > cap) tgt = tgt.map(v => v * cap / n);
+    }
+    const k = Math.min(1, dt * 14); this.sw = [this.sw[0] + (tgt[0] - this.sw[0]) * k, this.sw[1] + (tgt[1] - this.sw[1]) * k];
+    this.legs.forEach((L, i) => {
+      const p = (this.phase + G.off[i]) % 1, stance = p < G.duty;
+      if (stance && !L.stance) { L.foot = [L.foot[0], 0, L.foot[2]]; this.footprint(L.foot); }   // touchdown: pin it
+      if (!stance && L.stance) L.lift = L.foot.slice();                                            // lift-off
+      L.stance = stance;
+      if (!stance) {
+        const s = (p - G.duty) / (1 - G.duty), rem = (1 - s) * Tsw, yaw2 = this.yaw + w * rem, hd2 = this.heading(yaw2);
+        const pos2 = [this.pos[0] + hd[0] * v * rem, this.pos[1] + hd[1] * v * rem];
+        const nom = this.toWorld(L.nominal, pos2, yaw2, H), tgt = [nom[0] + hd2[0] * v * Tst / 2, 0, nom[2] + hd2[1] * v * Tst / 2];
+        const e = smooth(s); L.foot = [L.lift[0] + (tgt[0] - L.lift[0]) * e, this.opts.lift * Math.sin(Math.PI * s), L.lift[2] + (tgt[2] - L.lift[2]) * e];
+      }
+      this.solveLeg(L);
+    });
+    this.stability(dt);
+  }
+  // closed-form leg IK in the body frame: abduction from the lateral offset, then a planar 2-link solve
+  solveLeg(L) {
+    const f = this.toBody(L.foot), r = [f[0] - L.hip[0], f[1] - L.hip[1], f[2] - L.hip[2]];
+    const ab = Math.atan2(r[2], -r[1]), d = Math.hypot(r[1], r[2]); let x = r[0], dd = d, D = Math.hypot(x, dd);
+    const Dmax = L1 + L2 - 1e-3; if (D > Dmax) { x *= Dmax / D; dd *= Dmax / D; D = Dmax; } L.reachOK = Math.hypot(r[0], d) <= L1 + L2;
+    const a = Math.atan2(x, dd), b = Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + D * D - L2 * L2) / (2 * L1 * D))));
+    const th = a + L.kd * b, knee = Math.PI - Math.acos(Math.max(-1, Math.min(1, (L1 * L1 + L2 * L2 - D * D) / (2 * L1 * L2))));
+    L.q = [ab, th, L.kd * knee];
+    const u = [0, -Math.cos(ab), Math.sin(ab)], hip = this.toWorld(L.hip);
+    const kb = [L.hip[0] + L1 * Math.sin(th), L.hip[1] + u[1] * L1 * Math.cos(th), L.hip[2] + u[2] * L1 * Math.cos(th)];
+    const fb = [L.hip[0] + x, L.hip[1] + u[1] * dd, L.hip[2] + u[2] * dd];
+    L.P = [hip, this.toWorld([kb[0], kb[1], kb[2]]), this.toWorld([fb[0], fb[1], fb[2]])];
+  }
+  // static stability margin: signed distance from the centre-of-mass projection to the support polygon's edges
+  stability(dt) {
+    const pts = this.legs.filter(L => L.stance).map(L => [L.foot[0], L.foot[2]]), c = this.bpos();
+    this.nStance = pts.length; this.margin = null;
+    if (pts.length >= 3) {
+      const m = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+      pts.sort((p, q) => Math.atan2(p[1] - m[1], p[0] - m[0]) - Math.atan2(q[1] - m[1], q[0] - m[0]));
+      let mg = Infinity;
+      for (let i = 0; i < pts.length; i++) { const a = pts[i], b = pts[(i + 1) % pts.length], ex = b[0] - a[0], ez = b[1] - a[1], L = Math.hypot(ex, ez); mg = Math.min(mg, (ex * (c[1] - a[1]) - ez * (c[0] - a[0])) / L); }
+      this.margin = mg;
+    }
+    this.poly = pts;
+    if (this.t > 1.5) { this.allT += dt; if (this.margin != null && this.margin > 0) this.statT += dt; if (this.margin != null) this.minMargin = Math.min(this.minMargin, this.margin); }
+  }
+  footprint(p) { const m = this.prints[this.printK++ % this.prints.length]; m.position.set(p[0], 0.002, p[2]); m.userData.born = this.t; }
+  sync() {
+    const V = a => new THREE.Vector3(...a), up = new THREE.Vector3(0, 1, 0), rainbow = document.documentElement.dataset.theme === 'rainbow';
+    const bp = this.bpos(); this.body.position.set(bp[0], this.h, bp[1]); this.body.rotation.y = this.yaw;
+    const bone = (m, a, b) => { const d = V(b).sub(V(a)), L = d.length(); m.position.copy(V(a)).addScaledVector(d, 0.5); m.scale.set(1, L, 1); m.quaternion.setFromUnitVectors(up, d.normalize()); };
+    const axis = new THREE.Vector3(...this.toWorld([1, 0, 0])).sub(new THREE.Vector3(...this.toWorld([0, 0, 0]))).normalize(), side = new THREE.Vector3(...this.toWorld([0, 0, 1])).sub(new THREE.Vector3(...this.toWorld([0, 0, 0]))).normalize();
+    this.legs.forEach(L => {
+      const [hp, kp, fp] = L.P; bone(L.thigh, hp, kp); bone(L.shin, kp, fp);
+      L.hipBall.position.set(...hp); L.kneeBall.position.set(...kp); L.toe.position.set(...fp);
+      L.hipRing.position.set(...hp); L.hipRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), axis);
+      L.kneeRing.position.set(...kp); L.kneeRing.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), side);
+      const c = L.stance ? (rainbow ? 0x4ade80 : 0x38bdf8) : 0xf472b6; L.toe.material.color.set(c); L.toe.material.emissive.set(c);
+    });
+    // support polygon
+    const show = this.opts.poly && this.poly.length >= 2; this.polyFill.visible = this.polyLine.visible = show;
+    if (show) {
+      const P = this.poly.map(([x, z]) => [x, 0.004, z]), fan = [];
+      for (let i = 1; i + 1 < P.length; i++) fan.push(...P[0], ...P[i], ...P[i + 1]);
+      this.polyFill.geometry.setAttribute('position', new THREE.Float32BufferAttribute(fan, 3)); this.polyFill.geometry.computeBoundingSphere();
+      this.polyLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P.flat(), 3)); this.polyLine.geometry.computeBoundingSphere();
+      const stable = this.margin != null && this.margin > 0, col = stable ? 0x38bdf8 : 0xf472b6;
+      this.polyFill.material.color.set(col); this.polyLine.material.color.set(stable ? 0x0284c7 : 0xdb2777);
+    }
+    this.com.position.set(bp[0], 0.005, bp[1]); this.com.visible = this.opts.poly;
+    for (const m of this.prints) { const age = this.t - (m.userData.born ?? -99); m.material.opacity = this.opts.prints ? Math.max(0, 0.7 * (1 - age / 6)) : 0; m.material.color.set(rainbow ? new THREE.Color().setHSL((age * 0.15 + 0.5) % 1, 0.8, 0.6) : 0x38bdf8); }
+    // camera and shadow follow the robot
+    const b = new THREE.Vector3(this.pos[0], 0.2, this.pos[1]), d = b.clone().sub(this.orbit.target); this.cam.position.add(d); this.orbit.target.copy(b);
+    this.sun.position.set(this.pos[0] + 2, 4, this.pos[1] + 1.5); this.sun.target.position.set(this.pos[0], 0, this.pos[1]);
+  }
+  setTheme() { this.legs.forEach((L, i) => { const c = this.ledColor(i); for (const r of [L.hipRing, L.kneeRing]) { r.material.color.copy(c); r.material.emissive.copy(c); } }); }
+  resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
+  stats() {
+    const G = this.gait();
+    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK) };
+  }
+}

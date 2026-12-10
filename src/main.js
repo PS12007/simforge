@@ -1363,7 +1363,8 @@ async function setArmView(v) {
   S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v === '3d'; $('#arm3d').hidden = v !== '3d'; $('#arm2d-ui').hidden = v === '3d'; $('#arm3d-ui').hidden = v !== '3d';
+  $('#armcv').hidden = v !== '2d'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  if (v === 'quad') return setQuad();
   if (v === '3d' && !arm3d) {
     $('#a3-cap').textContent = 'loading three.js…';
     arm3dLoading = arm3dLoading || import('./arm3d.js').then(mod => { arm3d = new mod.Arm3D($('#arm3d')); arm3d.setTask($('#a3-task').value); $('#a3-cap').textContent = 'click a sphere to move it · click the target to grab it back · orbit · scroll to zoom'; });
@@ -1372,6 +1373,38 @@ async function setArmView(v) {
   if (arm3d) arm3d.resize();
 }
 $$('#arm-view button').forEach(b => b.onclick = () => setArmView(b.dataset.v));
+// ── 12-DOF quadruped ──
+let quad = null, quadLoading = null;
+async function setQuad() {
+  document.querySelector('section[data-for="arm"] h2').innerHTML = 'Walker <em>12 joints, 4 gaits</em>';
+  status('Arm · 12-DOF quadruped: gait phases, closed-form leg IK, support polygon');
+  if (!quad) { quadLoading = quadLoading || import('./quad3d.js').then(mod => { quad = new mod.Quad3D($('#quad3d')); }); await quadLoading; }
+  quad.resize();
+}
+const qset = (id, key, fmt) => { $(id).oninput = () => { $(id + '-v').textContent = fmt(+$(id).value); if (quad) quad.opts[key] = +$(id).value; }; };
+qset('#q-v', 'v', x => x.toFixed(2) + ' m/s'); qset('#q-w', 'w', x => x.toFixed(2) + ' rad/s'); qset('#q-lift', 'lift', x => Math.round(x * 100) + ' cm');
+$$('#q-gait button').forEach(b => b.onclick = () => { $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
+$('#q-poly').onchange = () => { if (quad) quad.opts.poly = $('#q-poly').checked; };
+$('#q-prints').onchange = () => { if (quad) quad.opts.prints = $('#q-prints').checked; };
+$('#q-reset').onclick = () => quad && quad.reset();
+$('#q-sway').onchange = () => { if (quad) { quad.opts.sway = $('#q-sway').checked; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } };
+function quadTele() {
+  const s = quad.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#q-tele').innerHTML = [
+    cell('Gait', s.gait), cell('Stride', s.freq.toFixed(2), ' Hz'), cell('Duty', Math.round(s.duty * 100), '%'),
+    cell('Feet down', s.n, ' / 4'),
+    cell('Stability', s.margin != null ? (s.margin * 100).toFixed(1) : 'dynamic', s.margin != null ? 'cm' : '', s.margin != null && s.margin > 0 ? 'good' : 'bad'),
+    cell('Statically stable', s.staticShare != null ? Math.round(s.staticShare * 100) : '—', '% of time', s.staticShare > 0.95 ? 'good' : ''),
+    cell('Distance', s.dist.toFixed(1), 'm'),
+    cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),
+  ].join('');
+  const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / 12, rainbow = document.documentElement.dataset.theme === 'rainbow';
+  c.clearRect(0, 0, W, Hh); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(10, mid); c.lineTo(W - 10, mid); c.stroke();
+  s.q.forEach((q, i) => { const leg = (i / 3) | 0, f = Math.max(-1, Math.min(1, q / 2.2)), x = 10 + i * bw + bw * 0.15, w = bw * 0.6, hh = f * (mid - 8);
+    c.fillStyle = rainbow ? `hsl(${[190, 262, 318, 150][leg]} 80% ${50 + (i % 3) * 8}%)` : `hsl(${198 + leg * 6} 85% ${42 + (i % 3) * 10}%)`;
+    c.beginPath(); c.roundRect(x, hh > 0 ? mid - hh : mid, w, Math.max(1.5, Math.abs(hh)), 3); c.fill(); });
+  c.fillStyle = '#7b8aa0'; c.font = '500 11px "Martian Mono", monospace'; c.textAlign = 'center'; ['FL', 'FR', 'HL', 'HR'].forEach((n, k) => c.fillText(n, 10 + (k * 3 + 1.5) * bw, Hh - 4));
+}
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
 $('#a3-task').onchange = a3(A => { A.setTask($('#a3-task').value); if ($('#a3-task').value === 'plan') A.planMotion(); });
@@ -1458,7 +1491,7 @@ function frame(now) {
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
-    if (S.mode === 'arm') { if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
+    if (S.mode === 'arm') { if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
@@ -1613,7 +1646,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
@@ -1622,6 +1655,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '▶', label: SPACE_LABEL[S.mode], hint: 'Space', run: () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true })) },
   { group: 'Actions', icon: '◇', label: 'Run the lifelong warehouse (Fleet)', keys: 'pick jobs throughput token passing', run: () => { setMode('fleet'); if (!S.life || !S.life.running) toggleLife(); } },
   { group: 'Actions', icon: '⤓', label: 'Save figure: map + results as PNG', keys: 'export image png report download', run: () => { setMode('plan'); saveFigure(); } },
+  { group: 'Actions', icon: '⟁', label: 'Walker: 12-DOF quadruped with walk, trot, pace and bound gaits', keys: 'quadruped legs dog gait walking robot 3d', run: () => { setMode('arm'); setArmView('quad'); } },
   { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
   { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
