@@ -8,6 +8,7 @@ import { TEMPLATE, EXAMPLES } from './custom.js';
 import { dijkstraField } from './hybrid.js';
 import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
+import { Coverage, COVER_STRATS } from './coverage.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -38,7 +39,7 @@ function afterMapChange(full) {
   if ($('#wp-info')) waypointsChanged();
   sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
   S.custom = null; S.hand = null; renderResults();
-  resetMission(); resetSlam(); resetLoc();
+  resetMission(); resetSlam(); resetLoc(); resetCover(true);
   if (full) fit();
   if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal, S.world.waypoints || []);
   if (S.mode === 'plan' && S.autoRun) runPlanners(false);
@@ -562,7 +563,7 @@ $('#wp-opt').onclick = () => {
   toast(pct > 0.05 ? `Tour ${fmtM(r.before)} m → ${fmtM(r.after)} m (−${pct.toFixed(0)}%) · ${r.exact ? 'exact search' : 'nearest-neighbour + 2-opt'}` : `Already optimal: ${fmtM(r.after)} m`);
 };
 function drawWaypoints() {
-  const W = S.world.waypoints; if (!W || !W.length || S.mode === 'slam' || S.mode === 'loc' || S.mode === 'bench') return;
+  const W = S.world.waypoints; if (!W || !W.length || S.mode === 'slam' || S.mode === 'loc' || S.mode === 'bench' || S.mode === 'cover') return;
   const c = sheet.ctx, m = S.mode === 'drive' ? (S.race ? S.race[0].m : S.mission) : null, done = m ? m.si : 0;
   const P = [S.world.start, ...W, S.world.goal].map(q => [sheet.X(q[0] + .5), sheet.Y(q[1] + .5)]);
   c.save(); c.setLineDash([2, 5]); c.strokeStyle = 'rgba(31,78,140,0.45)'; c.lineWidth = 1.2; c.beginPath(); P.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.stroke(); c.setLineDash([]);
@@ -592,6 +593,7 @@ function setMode(m) {
   const bench = m === 'bench'; $('#sheetwrap').hidden = bench; $('#report').hidden = !bench;
   const can3d = m === 'drive' || m === 'slam'; $('#viewswitch').hidden = !can3d; if (!can3d && S.view === '3d') setView('2d');
   if (bench) renderReport();
+  if (S.covRunning && m !== 'cover') { S.covRunning = false; setBtn('#cover-go', 'Resume', false); }
   S.driving = S.driving && m === 'drive'; S.slamming = S.slamming && m === 'slam'; if (S.locRunning && m !== 'loc') { S.locRunning = false; setBtn('#loc-go', 'Resume', false); }
   if (S.mission && m !== 'drive') setBtn('#drive-go', 'Resume', false);
   if (S.slam && m !== 'slam') setBtn('#slam-go', 'Resume', false);
@@ -599,20 +601,20 @@ function setMode(m) {
   if (m !== 'plan' && m !== 'code') S.anim = null;
   if (m === 'plan' && S.results.length) replay(S.focus, true);
   requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
-  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter' }[m]);
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning' }[m]);
 }
 $$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key.toLowerCase();
-  if ('123456'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc'][+k - 1]);
+  if ('1234567'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc', 'cover'][+k - 1]);
   else if (k === 'k' && S.mode === 'loc') $('#loc-kidnap').click();
   else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
   else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
-  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
+  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
 $('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed').value || 7);
@@ -761,6 +763,80 @@ $('#lib-save').onclick = () => {
   localStorage.setItem('sf.lib', JSON.stringify(l.slice(0, 40))); renderLibrary(); toast(`Saved “${name}”`);
 };
 
+// ── Cover (coverage planning) ────────────────────────────────────
+S.covStrat = 'lawn'; S.cov = null; S.covRunning = false; S.covRuns = [];
+function renderCoverStrats() {
+  $('#cover-strats').innerHTML = COVER_STRATS.map(c => `<label class="${c.id === S.covStrat ? 'on' : ''}" data-id="${c.id}"><span class="sw" style="background:${c.color}"></span><b>${c.name}</b><small>${c.blurb}</small></label>`).join('');
+}
+$('#cover-strats').addEventListener('click', e => { const l = e.target.closest('label[data-id]'); if (!l) return; S.covStrat = l.dataset.id; renderCoverStrats(); resetCover(); });
+function resetCover(all) { S.covRunning = false; S.cov = null; if (all) S.covRuns = []; if ($('#cover-go')) { setBtn('#cover-go', 'Start', false); updateCoverTele(); drawCoverChart(); } }
+function startCover() {
+  if (!S.cov || S.cov.done) S.cov = new Coverage(S.world, S.covStrat, S.seed);
+  S.covRunning = !S.covRunning; setBtn('#cover-go', S.covRunning ? 'Pause' : 'Resume', S.covRunning);
+}
+function coverFinished() {
+  S.covRunning = false; setBtn('#cover-go', 'Run again', false);
+  const c = S.cov, st = COVER_STRATS.find(x => x.id === c.strategy);
+  S.covRuns = [...S.covRuns.filter(r => r.id !== c.strategy), { id: c.strategy, name: st.name, color: st.color, curve: c.curve, pct: c.pct(), t: c.t, ov: c.overlap(), lanesT: c.lanesT, lanesPct: c.lanesPct }];
+  toast(`${st.name}: ${c.pct().toFixed(1)}% in ${fmtTime(c.t)}, overlap ×${c.overlap().toFixed(2)}`);
+  updateCoverTele(); drawCoverChart();
+}
+const fmtTime = t => t >= 60 ? `${Math.floor(t / 60)}m ${String(Math.round(t % 60)).padStart(2, '0')}s` : `${t.toFixed(0)}s`;
+$('#cover-go').onclick = startCover;
+$('#cover-reset').onclick = () => resetCover(true);
+$('#cover-all').onclick = () => {
+  const keep = S.covStrat;
+  for (const st of [...COVER_STRATS.filter(x => x.id !== keep), COVER_STRATS.find(x => x.id === keep)]) { S.cov = new Coverage(S.world, st.id, S.seed); while (!S.cov.done) S.cov.step(1 / 20); S.covStrat = st.id; coverFinished(); }
+  S.covStrat = keep; renderCoverStrats();
+  const best = S.covRuns.filter(r => r.pct >= 97).sort((a, b) => a.t - b.t)[0];
+  $('#cover-explain').innerHTML = best ? `Fastest to ≥97%: <b>${best.name}</b> in ${fmtTime(best.t)}. Overlap is how many times the brush swept each cleaned cell on average (×1.00 = perfect).` : '';
+};
+function updateCoverTele() {
+  const c = S.cov, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#cover-tele').innerHTML = [
+    cell('Covered', c ? c.pct().toFixed(1) : '—', '%', c && c.pct() >= 99 ? 'good' : ''),
+    cell('Time', c ? fmtTime(c.t) : '—'),
+    cell('Status', !c ? 'idle' : c.done ? (c.pct() >= 97 ? 'clean' : 'gave up') : S.covRunning ? (c.cleanup ? 'clean-up' : 'sweeping') : 'paused', '', c && c.done ? (c.pct() >= 97 ? 'good' : 'bad') : ''),
+    cell('Distance', c ? fmtM(c.dist) : '—', 'm'),
+    cell('Overlap', c ? '×' + c.overlap().toFixed(2) : '—', '', c && c.overlap() > 2.5 ? 'bad' : ''),
+    cell('Floor', c ? (c.total * 0.0625).toFixed(0) : '—', 'm²'),
+  ].join('');
+}
+function drawCoverChart() {
+  const cv = $('#cover-chart'); if (!cv || !cv.clientWidth) return; const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 180, L = 38, B = 22, T = 12, Rr = 10;
+  if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; }
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, W, H);
+  const runs = [...S.covRuns.filter(r => !S.cov || r.id !== S.cov.strategy || S.cov.done)];
+  if (S.cov && !S.cov.done) runs.push({ curve: S.cov.curve.concat([[S.cov.t, S.cov.pct()]]), color: COVER_STRATS.find(x => x.id === S.cov.strategy).color, live: true });
+  const tMax = Math.max(120, ...runs.map(r => r.curve[r.curve.length - 1][0]));
+  const X = t => L + (W - L - Rr) * t / tMax, Y = p => T + (H - T - B) * (1 - p / 100);
+  c.strokeStyle = 'rgba(31,78,140,0.12)'; c.lineWidth = 1; c.font = '500 10px "IBM Plex Mono"'; c.fillStyle = '#6b7280';
+  for (const p of [0, 25, 50, 75, 100]) { c.beginPath(); c.moveTo(L, Y(p) + .5); c.lineTo(W - Rr, Y(p) + .5); c.stroke(); c.textAlign = 'right'; c.fillText(p + '%', L - 4, Y(p) + 3); }
+  const step = [30, 60, 120, 300, 600].find(s => (W - L - Rr) * s / tMax >= 46) || 600; c.textAlign = 'center';
+  for (let t = 0; t <= tMax; t += step) c.fillText(t % 60 ? `${t}s` : `${t / 60}m`, X(t), H - 6);
+  for (const r of runs) {
+    c.strokeStyle = r.color; c.lineWidth = r.live ? 2.4 : 1.8; c.beginPath(); r.curve.forEach(([t, p], i) => i ? c.lineTo(X(t), Y(p)) : c.moveTo(X(t), Y(p))); c.stroke();
+    if (r.lanesT) { c.fillStyle = r.color; c.beginPath(); c.arc(X(r.lanesT), Y(r.lanesPct), 3, 0, 7); c.fill(); }
+  }
+  // legend, bottom-right inside the plot
+  c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'right';
+  runs.filter(r => !r.live).forEach((r, i) => { const y = H - B - 8 - i * 14, x = W - Rr - 4; c.fillStyle = 'rgba(251,249,243,0.9)'; c.fillRect(x - 170, y - 10, 172, 13); c.fillStyle = r.color; c.fillText(`${r.name} · ${r.pct.toFixed(1)}% · ${fmtTime(r.t)}`, x, y); });
+}
+function drawCoverage(c) {
+  const cov = S.cov; if (!cov) return; const cp = sheet.cp, W = cov.W;
+  for (let i = 0; i < cov.cov.length; i++) {
+    const n = cov.cov[i]; if (!n) { if (cov.done && cov.target[i]) { c.fillStyle = 'rgba(226,85,44,0.55)'; c.fillRect(sheet.X(i % W) + cp * .3, sheet.Y((i / W) | 0) + cp * .3, cp * .4, cp * .4); } continue; }
+    c.fillStyle = `rgba(31,78,140,${Math.min(0.55, 0.12 + (n - 1) * 0.0025 + (n > 30 ? 0.1 : 0) + (n > 120 ? 0.15 : 0))})`; c.fillRect(sheet.X(i % W), sheet.Y((i / W) | 0), cp + .5, cp + .5);
+  }
+  const col = COVER_STRATS.find(x => x.id === cov.strategy).color;
+  c.save(); c.strokeStyle = col; c.globalAlpha = 0.5; c.lineWidth = 1; c.beginPath(); cov.trail.forEach(([x, y], i) => i ? c.lineTo(sheet.X(x), sheet.Y(y)) : c.moveTo(sheet.X(x), sheet.Y(y))); c.stroke(); c.restore();
+  const X = sheet.X(cov.pose.x), Y = sheet.Y(cov.pose.y), r = 1.5 * cp;
+  c.save(); c.fillStyle = '#fbf9f3'; c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
+  c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
+  c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(cov.pose.th) * r, Y + Math.sin(cov.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke(); c.restore();
+}
+renderCoverStrats();
+
 // ── helpers ──────────────────────────────────────────────────────
 function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <kbd>Space</kbd>`; b.classList.toggle('running', running); }
 let toastT; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
@@ -789,11 +865,12 @@ function frame(now) {
       for (let i = 0; i < steps && !S.slam.done; i++) S.slam.step(1 / 20);
       if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
     }
+    if (S.mode === 'cover' && S.covRunning && S.cov) { const k = +$('#cover-speed').value, n = Math.ceil(k / 3); for (let i = 0; i < n && !S.cov.done; i++) S.cov.step((k / 60) / n); if (S.cov.done) coverFinished(); }
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     draw(); draw3d();
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
-    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } }
+    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
   requestAnimationFrame(frame);
 }
@@ -914,8 +991,10 @@ function draw() {
       hud([[`${L.N} particles`], [L.converged ? 'converged' : 'searching…', 'acc']]);
     } else hud([['press space · robot is lost']]);
   }
+  if (S.mode === 'cover') { drawCoverage(c); hud(S.cov ? [[`${S.cov.pct().toFixed(1)}% covered`], [fmtTime(S.cov.t), 'acc']] : [['press space to start cleaning']]); }
   drawWaypoints();
-  if (S.mode !== 'slam' && S.mode !== 'loc') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
+  if (S.mode !== 'slam' && S.mode !== 'loc' && S.mode !== 'cover') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
+  if (S.mode === 'cover' && !S.cov) sheet.marker(w.start, 'start');
   if (S.hover && S.mode !== 'drive' && S.mode !== 'slam' && (S.tool === 'wall' || S.tool === 'erase')) sheet.cursor(S.hover[0], S.hover[1], S.brush, S.tool);
 }
 
