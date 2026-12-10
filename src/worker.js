@@ -3,7 +3,7 @@ import { Grid, buildChallenge } from './grid.js';
 import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, budgetOpts } from './planners.js';
 import { compile, runCustom } from './custom.js';
 import { speedProfile } from './profile.js';
-import { solveCBS } from './mapf.js';
+import { solveCBS, Lifelong } from './mapf.js';
 
 function metrics(raw, r) {
   return r.ok ? { ok: true, drive: speedProfile(r.path).T, len: pathLength(r.path), turn: pathTurning(r.path), clear: pathClearance(raw, r.path), exp: r.expanded, ms: r.ms } : { ok: false, exp: r.expanded, ms: r.ms, error: r.error };
@@ -29,6 +29,16 @@ self.onmessage = (e) => {
       }
     }
     self.postMessage({ type: 'bench-done', rows });
+  }
+  if (m.type === 'lifesweep') {
+    // throughput vs fleet size, both coordination modes, streamed point by point
+    const g = Grid.fromJSON(m.grid);
+    for (const n of m.ns) for (const mode of ['tp', 'ind']) {
+      const t0 = performance.now(), L = new Lifelong(g, n, m.seed, mode);
+      for (let k = 0; k < m.ticks; k++) L.step();
+      self.postMessage({ type: 'lifesweep-point', key: m.key, n: L.n, asked: n, mode, rate: L.jobs * 100 / m.ticks, crashes: L.crashes, waits: L.waitTicks, ms: performance.now() - t0 });
+    }
+    self.postMessage({ type: 'lifesweep-done', key: m.key });
   }
   if (m.type === 'cbs') {
     const r = solveCBS(Grid.fromJSON(m.grid), m.tasks, { maxNodes: 6000, maxMs: 4000 });

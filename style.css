@@ -410,6 +410,7 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 #fleet-results tr { cursor: pointer; } #fleet-results tr.on td { background: var(--acc-soft); }
 #fleet-results .bad { color: var(--acc); font-weight: 600; } #fleet-results .good { color: var(--ok); font-weight: 600; }
 #fleet-chart { width: 100%; height: 160px; display: block; }
+#life-chart { width: 100%; height: 190px; display: block; }
 #fleet-results { table-layout: auto; } #fleet-results td, #fleet-results th { padding-left: 4px; padding-right: 4px; white-space: nowrap; }
 
 /* ══ Graphite: the default theme ══════════════════════════════════════════════════════════════

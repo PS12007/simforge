@@ -986,6 +986,42 @@ function lifeTele() {
     cell('Tick', L.t), cell('Waiting', L.fail.filter(Boolean).length, ` of ${L.n}`), cell('Replan CPU', L.replans ? (L.ms / L.replans).toFixed(1) : '—', 'ms'),
   ].join('');
 }
+// throughput vs fleet size (worker); the point of the chart: where congestion starts to bite
+let lifeWorker = null;
+$('#life-scale').onclick = () => {
+  if (lifeWorker) { lifeWorker.terminate(); lifeWorker = null; $('#life-scale').textContent = 'Scale test'; $('#life-scale-cap').textContent = 'cancelled'; return; }
+  const key = Date.now(), pts = { key, tp: [], ind: [], map: $('#tb-name').textContent }; S.lifeScale = pts;
+  $('#life-scale-box').hidden = false; $('#life-scale').textContent = 'Cancel';
+  lifeWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  lifeWorker.onmessage = e => {
+    const d = e.data; if (d.key !== key) return;
+    if (d.type === 'lifesweep-point') { pts[d.mode].push(d); $('#life-scale-cap').textContent = `running… ${d.n} robots, ${d.mode === 'tp' ? 'token passing' : 'no coordination'} · ${(d.ms / 1000).toFixed(1)} s`; drawLifeChart(); }
+    if (d.type === 'lifesweep-done') {
+      lifeWorker.terminate(); lifeWorker = null; $('#life-scale').textContent = 'Scale test';
+      const best = pts.tp.reduce((a, b) => b.rate > a.rate ? b : a, pts.tp[0]), crash = pts.ind.reduce((a, b) => a + b.crashes, 0);
+      $('#life-scale-cap').textContent = `${pts.map}: token passing peaks at ${best.rate.toFixed(1)} jobs/100 ticks with ${best.n} robots · uncoordinated robots crashed ${crash} times in total`;
+      drawLifeChart();
+    }
+  };
+  lifeWorker.postMessage({ type: 'lifesweep', key, grid: S.inflated.toJSON(), ns: [2, 4, 6, 8, 10, 12, 14, 16], seed: S.fleetSeed || S.seed, ticks: 300 });
+};
+function drawLifeChart() {
+  const cv = $('#life-chart'), P = S.lifeScale; if (!cv || !cv.clientWidth || !P) return;
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 190, L = 34, B = 24, T = 14, Rr = 12;
+  cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const all = [...P.tp, ...P.ind], ymax = Math.max(5, ...all.map(p => p.rate)) * 1.1, X = n => L + (W - L - Rr) * (n - 2) / 14, Y = v => H - B - (H - B - T) * v / ymax;
+  c.strokeStyle = 'rgba(27,36,48,.25)'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
+  c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'center';
+  for (let n = 2; n <= 16; n += 2) c.fillText(n, X(n), H - B + 13);
+  c.textAlign = 'right'; for (const v of [0, ymax / 2, ymax]) { c.fillText(v.toFixed(0), L - 5, Y(v) + 3); c.strokeStyle = 'rgba(27,36,48,.07)'; c.beginPath(); c.moveTo(L, Y(v)); c.lineTo(W - Rr, Y(v)); c.stroke(); }
+  const line = (pts, col, dash) => {
+    if (!pts.length) return; c.save(); c.strokeStyle = col; c.lineWidth = 2; c.setLineDash(dash); c.beginPath(); pts.forEach((p, i) => i ? c.lineTo(X(p.n), Y(p.rate)) : c.moveTo(X(p.n), Y(p.rate))); c.stroke(); c.restore();
+    for (const p of pts) { c.fillStyle = col; c.beginPath(); c.arc(X(p.n), Y(p.rate), 3, 0, 7); c.fill(); }
+  };
+  line(P.ind, '#e11d48', [4, 3]); line(P.tp, COBALT, []);
+  c.fillStyle = '#e11d48'; c.font = '9px IBM Plex Mono'; c.textAlign = 'center'; for (const p of P.ind) if (p.crashes) c.fillText(`✕${p.crashes}`, X(p.n), Y(p.rate) - 7);
+  c.textAlign = 'left'; c.font = '10px IBM Plex Mono'; c.fillStyle = COBALT; c.fillText('— token passing', L + 6, T + 2); c.fillStyle = '#e11d48'; c.fillText('- - none (✕ = crashes)', L + 6, T + 14);
+}
 function drawLifelong(c) {
   const L = S.life.sim, cp = sheet.cp, f = S.life.running ? Math.min(1, S.life.acc) : 0;
   c.save(); c.strokeStyle = COBALT; c.lineWidth = 1.2; c.globalAlpha = .55;

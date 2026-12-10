@@ -235,8 +235,10 @@ if (t === "ice") window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffff
       <div class="row gap wrap">
         <label class="field inline"><span>Coordination</span><select id="life-mode"><option value="tp">Token passing</option><option value="ind">None (independent)</option></select></label>
         <button class="btn" id="life-go">Run lifelong</button>
+        <button class="btn" id="life-scale" title="Run both coordination modes for 2–16 robots in a background worker and plot throughput">Scale test</button>
       </div>
       <div class="telemetry" id="life-tele" hidden></div>
+      <div class="scope-wrap" id="life-scale-box" hidden><canvas id="life-chart" width="600" height="190"></canvas><div class="scope-cap" id="life-scale-cap">jobs per 100 ticks vs robots · 300 ticks each</div></div>
     </section>
 
     <section data-for="arm" hidden>
