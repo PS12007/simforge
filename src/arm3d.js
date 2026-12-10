@@ -8,6 +8,9 @@ import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Line2 } from 'three/addons/lines/Line2.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
+import { LineGeometry } from 'three/addons/lines/LineGeometry.js';
 
 const X = [1, 0, 0], Y = [0, 1, 0], Z = [0, 0, 1];
 export const ROBOTS = {
@@ -87,7 +90,8 @@ export class Arm3D {
     // end-effector trail
     this.trailN = 600; this.trailPos = new Float32Array(this.trailN * 3); this.trailCol = new Float32Array(this.trailN * 3); this.trailK = 0;
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3)); tg.setAttribute('color', new THREE.BufferAttribute(this.trailCol, 3));
-    this.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })); S.add(this.trail);
+    this.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })); S.add(this.trail); this.trail.visible = false;
+    this.fat = new Line2(new LineGeometry(), new LineMaterial({ vertexColors: true, linewidth: 5, transparent: true, opacity: 0.95, toneMapped: false, worldUnits: false })); this.fat.frustumCulled = false; S.add(this.fat); this.fat.visible = false;
     // manipulability ellipsoid
     this.ell = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 20), new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.18, roughness: 0.2, depthWrite: false }));
     this.ellWire = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.SphereGeometry(1, 16, 8)), new THREE.LineBasicMaterial({ color: 0x0284c7, transparent: true, opacity: 0.14 }));
@@ -273,11 +277,36 @@ export class Arm3D {
       const cnt = this.trailArr.length, c = new THREE.Color(), rainbow = document.documentElement.dataset.theme === 'rainbow';
       for (let m = 0; m < cnt; m++) { const f = 1 - m / Math.max(1, cnt - 1); this.trailPos.set(this.trailArr[m], m * 3); c.setHSL(rainbow ? (0.55 + m / this.trailN * 0.95) % 1 : 0.56, 0.9, 0.5 + 0.42 * f); this.trailCol.set([c.r, c.g, c.b], m * 3); }
       this.trail.geometry.setDrawRange(0, cnt); this.trail.geometry.attributes.position.needsUpdate = true; this.trail.geometry.attributes.color.needsUpdate = true;
-      this.trail.visible = true;
-    } else this.trail.visible = false;
+      if (cnt >= 2) { // the thick glowing ribbon (rebuilt each frame from the same points; fades toward the tail)
+        const pos = this.trailPos.subarray(0, cnt * 3), col = this.trailCol.subarray(0, cnt * 3);
+        if (this.fat.geometry) this.fat.geometry.dispose(); const g = new LineGeometry(); g.setPositions(pos); g.setColors(col); this.fat.geometry = g; this.fat.computeLineDistances(); this.fat.visible = true;
+      } else this.fat.visible = false;
+      this.trail.visible = false;
+    } else { this.trail.visible = false; this.fat.visible = false; }
   }
-  eightAt(s) { return [0.55 * Math.sin(s), 0.75 + 0.25 * Math.sin(2 * s), 0.38 + 0.28 * Math.cos(s)]; }
-  eightPts() { return this._e8 || (this._e8 = Array.from({ length: 48 }, (_, k) => this.eightAt(k / 48 * 6.2832))); } // obstacles keep off the traced curve
+  // traced shapes, all periodic in s (period 2π), placed in front of the base where every robot can reach
+  eightAt(s) {
+    const sh = this.opts.shape || 'eight', TAU = 2 * Math.PI;
+    if (sh === 'trefoil') { const x = Math.sin(s) + 2 * Math.sin(2 * s), y = Math.cos(s) - 2 * Math.cos(2 * s), z = -Math.sin(3 * s); return [0.15 * x, 0.78 + 0.11 * y, 0.45 + 0.13 * z]; }
+    if (sh === 'heart') { const x = 16 * Math.sin(s) ** 3, y = 13 * Math.cos(s) - 5 * Math.cos(2 * s) - 2 * Math.cos(3 * s) - Math.cos(4 * s); return [0.027 * x, 0.8 + 0.027 * y, 0.5]; }
+    if (sh === 'star') { const u = ((s / TAU) % 1 + 1) % 1 * 10, i = Math.floor(u), f = u - i, v = k => { const a = Math.PI / 2 + k * Math.PI / 5, r = k % 2 ? 0.17 : 0.42; return [r * Math.cos(a), r * Math.sin(a)]; }, a = v(i), b = v(i + 1); return [a[0] + (b[0] - a[0]) * f, 0.8 + a[1] + (b[1] - a[1]) * f, 0.5]; }
+    if (sh === 'spiral') { const u = ((s / TAU) % 1 + 1) % 1, h = u < 0.5 ? 2 * u : 2 - 2 * u, a = 6 * Math.PI * u, r = 0.32 - 0.18 * h; return [r * Math.cos(a), 0.45 + 0.6 * h, 0.5 + r * Math.sin(a)]; }
+    if (sh === 'lissajous') return [0.45 * Math.sin(3 * s), 0.78 + 0.24 * Math.sin(2 * s + 0.5), 0.45 + 0.14 * Math.cos(s)];
+    return [0.55 * Math.sin(s), 0.75 + 0.25 * Math.sin(2 * s), 0.38 + 0.28 * Math.cos(s)];
+  }
+  eightPts() { const k0 = this.opts.shape || 'eight'; if (this._e8k !== k0) { this._e8k = k0; this._e8 = Array.from({ length: 96 }, (_, k) => this.eightAt(k / 96 * 6.2832)); } return this._e8; }
+  // switch shape: move any sphere that sits on the new curve, and draw the curve as a faint guide
+  setShape(sh) {
+    this.opts.shape = sh; const pts = this.eightPts();
+    if (this.obs.some(o => pts.some(q => norm(sub(q, o.c)) < o.r + 0.1))) this.newObstacles();
+    this.trailArr = []; this.drawGuide(); this.trackErr = []; }
+  drawGuide() {
+    if (this.guide) { this.scene.remove(this.guide); this.guide.geometry.dispose(); }
+    const pos = []; for (let k = 0; k <= 400; k++) pos.push(...this.eightAt(k / 400 * 6.2832));
+    const g = new LineGeometry(); g.setPositions(pos);
+    this.guide = new Line2(g, new LineMaterial({ color: 0x7dd3fc, linewidth: 1.6, transparent: true, opacity: 0.45, dashed: true, dashSize: 0.02, gapSize: 0.014, depthWrite: false }));
+    this.guide.computeLineDistances(); this.guide.material.resolution.set(this.host.clientWidth || 800, this.host.clientHeight || 600); this.guide.visible = this.opts.task === 'eight'; this.scene.add(this.guide);
+  } // obstacles keep off the traced curve
   // ── joint-space motion planning ──
   // collision: every link is a capsule (segment + radius); obstacles are spheres; joints must stay above the floor
   collides(q) {
@@ -488,11 +517,12 @@ export class Arm3D {
     if (this.treeObj && t !== 'plan') { this.scene.remove(this.treeObj); this.treeObj = null; } this.exec = null; this.opts.task = t; this.trailK = 0; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'follow'; this.tc.enabled = t === 'follow'; if (t === 'reach') this.nextReach();
     this.startMarker.visible = t === 'plan'; if (this.ghost) this.ghost.visible = t === 'plan';
     if (t === 'plan') { this.startMarker.position.set(...this.P[this.n]); this.holdStart = false; this.grab(this.target); }
-    if (t === 'pick') this.setupPick(); }
+    if (t === 'pick') this.setupPick();
+    if (!this.guide) this.drawGuide(); this.guide.visible = t === 'eight'; this.trackErr = []; }
   nextReach() { for (let g = 0; g < 80; g++) { const th = this.rnd() * 6.283, r = 0.3 + this.rnd() * 0.6, p = [Math.cos(th) * r, 0.15 + this.rnd() * 1.0, Math.sin(th) * r]; if (this.obs.every(o => norm(sub(p, o.c)) > o.r + 0.08) && norm(p) < this.def.len.reduce((a, b) => a + b) * 0.85) { this.target.position.set(...p); this.reachT = 0; return; } } }
   tick(dt) {
     this.t += dt;
-    if (this.opts.task === 'eight') { this.target.position.set(...this.eightAt(this.t * 0.7)); }
+    if (this.opts.task === 'eight') { this.target.position.set(...this.eightAt(this.t * 0.7)); if (this.t > 3 && this.err != null) { (this.trackErr ||= []).push(this.err); if (this.trackErr.length > 1800) this.trackErr.shift(); } }
     if (this.opts.task === 'reach' && ((this.err ?? 1) < 0.01 || (this.reachT = (this.reachT || 0) + dt) > 4)) { this.reached = (this.reached || 0) + ((this.err ?? 1) < 0.01 ? 1 : 0); this.nextReach(); }
     if (this.opts.task === 'pick') { this.tickPick(dt); this.sync(); return; }
     if (this.opts.task === 'plan') { // execute the planned joint path at a fixed joint speed, then hold
@@ -512,7 +542,7 @@ export class Arm3D {
     for (let k = 0; k < 4; k++) this.ik();
     this.sync();
   }
-  resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
+  resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.fat?.material.resolution.set(w, h); this.guide?.material.resolution.set(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { return { pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { const te = this.trackErr || []; return { shape: this.opts.shape || 'eight', track: te.length ? { rms: Math.sqrt(te.reduce((a, e) => a + e * e, 0) / te.length), max: Math.max(...te) } : null, pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
