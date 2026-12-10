@@ -319,13 +319,15 @@
     <div class="cols">
       <div>
         <h4>Modes</h4>
-        <p><kbd>1</kbd> Plan: race planners on the map.<br><kbd>2</kbd> Drive: a robot runs a mission with live LiDAR.<br><kbd>3</kbd> SLAM: explore an unknown world and map it.<br><kbd>4</kbd> Bench: the standardized leaderboard.<br><kbd>5</kbd> Code: bring your own algorithm.<br><kbd>6</kbd> Localize: particle-filter localization.</p>
+        <p><kbd>1</kbd> Plan: race planners on the map.<br><kbd>2</kbd> Drive: a robot runs a mission with live LiDAR.<br><kbd>3</kbd> SLAM: explore an unknown world and map it.<br><kbd>4</kbd> Bench: the standardized leaderboard.<br><kbd>5</kbd> Code: bring your own algorithm.<br><kbd>6</kbd> Localize: particle-filter localization.<br><kbd>7</kbd> Cover: robot-vacuum coverage, 1–4 robots.<br><kbd>8</kbd> Arm: two-link arm and its configuration space.<br><kbd>9</kbd> Fleet: many robots without collisions.</p>
         <h4>Editing</h4>
-        <p><kbd>W</kbd> wall · <kbd>E</kbd> erase · <kbd>B</kbd> box · <kbd>S</kbd> start · <kbd>G</kbd> goal<br><kbd>Ctrl Z</kbd> undo · <kbd>[</kbd> <kbd>]</kbd> brush size · <kbd>I</kbd> safety margin · <kbd>C</kbd> clear · <kbd>R</kbd> reroll seed<br>Right-drag erases with any tool.</p>
+        <p><kbd>W</kbd> wall · <kbd>E</kbd> erase · <kbd>B</kbd> box · <kbd>S</kbd> start · <kbd>G</kbd> goal<br><kbd>Ctrl Z</kbd> undo · <kbd>[</kbd> <kbd>]</kbd> brush size · <kbd>I</kbd> safety margin · <kbd>C</kbd> clear · <kbd>R</kbd> reroll seed<br>Right-drag erases with any tool.<br><kbd>M</kbd> mud &amp; grass · <kbd>P</kbd> add stops · <kbd>H</kbd> draw your own route · <kbd>L</kbd> scenario library · <kbd>N</kbd> blueprint theme · <kbd>T</kbd> cost-to-go contours</p>
       </div>
       <div>
         <h4>Reading the sheet</h4>
         <p>Hatched blocks are obstacles. The pale red band is the robot's safety margin, the inflated map that planners actually search. Blue wash shows cells a search expanded; darker means earlier. Thin grey lines are sampling trees.</p>
+        <h4>Planner controls</h4>
+        <p>Replay Weighted A* for an ε slider and its trade-off chart. The sampling budget (½–8×) and the bridge test tune RRT and PRM; replay one to run a reliability sweep. Speed profile turns paths into drive times. G-09 to G-11 are generated maps: every seed is a new layout.</p>
         <h4>Units</h4>
         <p>One cell = 0.25 m, major grid = 1 m. Rulers are in metres. The robot has a 0.22 m radius and drives at up to 1.5 m/s.</p>
       </div>
