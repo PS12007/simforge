@@ -111,7 +111,7 @@ $('#run-plan').onclick = () => { S.autoRun = true; runPlanners(true); };
 
 // ── drive ────────────────────────────────────────────────────────
 function resetMission() {
-  S.driving = false; S.mission = null; S.race = null; $('#raceboard').hidden = true; setBtn('#drive-go', 'Start mission', false); updateDriveTele(); drawScope();
+  S.driving = false; S.mission = null; S.race = null; S.scrub = null; $('#raceboard').hidden = true; setBtn('#drive-go', 'Start mission', false); updateDriveTele(); drawScope();
 }
 function startRace() {
   const ps = PLANNERS.filter(p => S.selected.has(p.id)).slice(0, 6);
@@ -122,6 +122,15 @@ function startRace() {
   toast(`Race: ${ps.map(p => p.name).join(' vs ')}`);
 }
 $('#drive-race').onclick = startRace;
+S.scrub = null;
+function syncScrub() {
+  const m = S.mission, show = !!(m && !S.race && m.snaps && m.snaps.length > 5 && !S.driving);
+  $('#scrub-wrap').hidden = !show; if (!show) { S.scrub = null; return; }
+  const sc = $('#scrub'); sc.max = m.snaps.length - 1; if (S.scrub == null) sc.value = sc.max;
+  $('#scrub-t').textContent = m.snaps[+sc.value].t.toFixed(1) + ' s';
+}
+$('#scrub').oninput = () => { S.scrub = +$('#scrub').value; syncScrub(); };
+$('#scrub-live').onclick = () => { S.scrub = null; syncScrub(); };
 function renderRaceboard() {
   if (!S.race) return;
   const rank = [...S.race].sort((a, b) => {
@@ -577,7 +586,7 @@ function frame(now) {
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     draw(); draw3d();
-    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } }
+    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } }
   }
   requestAnimationFrame(frame);
 }
@@ -618,8 +627,16 @@ function draw() {
     for (const r of S.race) { sheet.robot(r.m.pose, { color: r.p.color }); if (r.m.done && !r.m.failed) sheet.leader(sheet.X(r.m.pose.x), sheet.Y(r.m.pose.y), `${r.p.name} ${r.m.t.toFixed(1)}s`, r.p.color); }
     hud([[`race · ${S.race.length} robots`], [`t ${Math.max(...S.race.map(r => r.m.t)).toFixed(1)} s`, 'acc']]);
   } else if (S.mode === 'drive') {
-    const m = S.mission;
-    if (m) {
+    const m = S.mission, sn = m && S.scrub != null && m.snaps ? m.snaps[S.scrub] : null;
+    if (sn) {
+      if ($('#drive-movers').checked) sheet.movers(m.movers.map((q, i) => ({ ...q, x: sn.mv[i][0], y: sn.mv[i][1] })));
+      sheet.path(sn.path, INK, { width: 1.3, dash: [5, 4], nodes: false, alpha: 0.7 });
+      sheet.trail(m.trail, 'rgba(226,85,44,0.25)'); sheet.trail(m.trail.slice(0, sn.tl), ACC);
+      const L = m.lidar, ghost = { beams: L.beams, range: L.range, angle: i => L.angle(i), ranges: sn.r };
+      sheet.lidar({ x: sn.x, y: sn.y, th: sn.th }, ghost, { rays: $('#drive-rays').checked });
+      sheet.robot({ x: sn.x, y: sn.y, th: sn.th });
+      hud([[`replay t ${sn.t.toFixed(1)} s`, 'acc'], [`${sn.rp} replans so far`]]);
+    } else if (m) {
       // sensed obstacles
       c.fillStyle = 'rgba(31,78,140,0.55)';
       for (let i = 0; i < m.sensed.length; i++) if (m.sensed[i]) c.fillRect(sheet.X(i % w.grid.w) + 1, sheet.Y((i / w.grid.w) | 0) + 1, sheet.cp - 2, sheet.cp - 2);

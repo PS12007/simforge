@@ -239,6 +239,8 @@ export class Mission {
     }
     this.minClear = Math.min(this.minClear, footprintClear(this.truth, this.pose.x, this.pose.y));
     if (this.trail.length === 0 || Math.hypot(this.trail[this.trail.length - 1][0] - this.pose.x, this.trail[this.trail.length - 1][1] - this.pose.y) > 0.3) this.trail.push([this.pose.x, this.pose.y]);
+    this.snapT = (this.snapT || 0) + dt;
+    if (this.snapT >= 1 / 30) { this.snapT = 0; (this.snaps || (this.snaps = [])).push({ t: this.t, x: this.pose.x, y: this.pose.y, th: this.pose.th, tl: this.trail.length, mv: this.movers.map(m => [m.x, m.y]), path: this.path, r: Float32Array.from(this.lidar.ranges), rp: this.replans }); }
     if (record) this.log.push({ t: +this.t.toFixed(3), x: +this.pose.x.toFixed(3), y: +this.pose.y.toFixed(3), th: +this.pose.th.toFixed(4), v: +c.v.toFixed(3), w: +c.w.toFixed(3), ranges: Array.from(this.lidar.ranges, r => +r.toFixed(3)) });
     if (this.t > 240) { this.failed = true; this.done = true; }
   }

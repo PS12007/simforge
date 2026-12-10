@@ -277,3 +277,8 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
   .world-pick select { max-width: 150px; }
   .results { font-size: 11px; }
 }
+
+.scrub { display: grid; grid-template-columns: auto 1fr auto auto; gap: 10px; align-items: center; border: 1px solid var(--ink); background: var(--card); padding: 6px 10px; }
+.scrub .mini-h { border: 0; padding: 0; margin: 0; }
+.scrub b { font: 600 12px var(--mono); min-width: 52px; text-align: right; }
+.scrub input { width: 100%; }
