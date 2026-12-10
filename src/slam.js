@@ -94,7 +94,9 @@ export class Slam {
       }
       for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]]) {
         const nx = x + dx, ny = y + dy; if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue;
-        const v = ny * w + nx; if (par[v] >= 0 || !freeish(v) || blocked(v)) continue;
+        const v = ny * w + nx; if (par[v] >= 0) continue;
+        const near = Math.hypot(nx + 0.5 - this.est.x, ny + 0.5 - this.est.y) < 2.5; // let the robot leave a smeared spot
+        if (near ? lo[v] > 1.5 : (!freeish(v) || blocked(v))) continue;
         par[v] = u; q[qt++] = v;
       }
     }
@@ -108,9 +110,15 @@ export class Slam {
   step(dt) {
     if (this.done) return;
     this.t += dt;
-    if (!this.path || this.idx >= this.path.length - 1 || this.replanT <= 0) { this.replanT = 1.2; if (!this.planFrontier()) { this.done = true; return; } }
+    if (!this.path || this.idx >= this.path.length - 1 || this.replanT <= 0) {
+      this.replanT = 1.2;
+      if (this.planFrontier()) this.fails = 0;
+      else if ((this.fails = (this.fails || 0) + 1) > 5) { this.done = true; return; }
+    }
     this.replanT -= dt;
-    const c = purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 2.5 });
+    // no frontier reachable right now: spin in place to look around, then retry
+    const c = this.path ? purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 2.5 }) : { v: 0, w: 1.6, idx: 0, done: false };
+    if (!this.path) this.replanT = Math.min(this.replanT, 0.6);
     this.idx = c.idx; if (c.done) { this.path = null; }
     // true motion with collision
     const nth = this.pose.th + c.w * dt;
