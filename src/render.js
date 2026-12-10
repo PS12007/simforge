@@ -1,6 +1,8 @@
 // Drafting-sheet renderer: paper, grid, hatched obstacles, rulers, zone marks, annotations.
 import { CELL_M } from './grid.js';
 
+// Graphite theme: a quieter sheet (solid walls with faint hatching, no outer drafting frame)
+const SLEEK = !!globalThis.SF_PAL;
 export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3'), RULE = (globalThis.SF_PAL?.rule || '#d9d2c0'), ACC = '#e2552c', COBALT = '#1f4e8c';
 
 export class Sheet {
@@ -29,7 +31,7 @@ export class Sheet {
   makeHatch(ctx) {
     const p = document.createElement('canvas'), s = Math.round(7 * this.dpr); p.width = p.height = s;
     const c = p.getContext('2d'); c.fillStyle = (globalThis.SF_PAL?.wall || '#ece5d3'); c.fillRect(0, 0, s, s);
-    c.strokeStyle = 'rgba(27,36,48,0.55)'; c.lineWidth = 0.9 * this.dpr;
+    c.strokeStyle = SLEEK ? 'rgba(27,36,48,0.16)' : 'rgba(27,36,48,0.55)'; c.lineWidth = 0.9 * this.dpr;
     c.beginPath(); c.moveTo(-1, s + 1); c.lineTo(s + 1, -1); c.moveTo(-1, 1); c.lineTo(1, -1); c.moveTo(s - 1, s + 1); c.lineTo(s + 1, s - 1); c.stroke();
     return ctx.createPattern(p, 'repeat');
   }
@@ -77,14 +79,14 @@ export class Sheet {
     c.stroke();
     // sheet frame + rulers
     c.strokeStyle = INK; c.lineWidth = 1.6; c.strokeRect(x0 - .5, y0 - .5, grid.w * cp + 1, grid.h * cp + 1);
-    c.lineWidth = 0.8; c.strokeRect(6.5, 6.5, this.W - 13, this.H - 13);
-    c.fillStyle = INK2; c.font = '500 9px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
-    c.strokeStyle = INK2; c.beginPath();
+    if (!SLEEK) { c.lineWidth = 0.8; c.strokeRect(6.5, 6.5, this.W - 13, this.H - 13); }
+    c.fillStyle = INK2; c.font = SLEEK ? '500 9px "Geist Mono", monospace' : '500 9px "IBM Plex Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle';
+    c.strokeStyle = SLEEK ? 'rgba(74,85,99,0.45)' : INK2; c.beginPath();
     for (let x = 0; x <= grid.w; x++) { const m1 = x % 4 === 0, len = m1 ? 7 : 3, X = x0 + x * cp + .5; c.moveTo(X, y0 - 1); c.lineTo(X, y0 - 1 - len); c.moveTo(X, y1 + 1); c.lineTo(X, y1 + 1 + len); if (x % 8 === 0) { c.fillText(`${x * CELL_M}`, X, y0 - 15); } }
     for (let y = 0; y <= grid.h; y++) { const m1 = y % 4 === 0, len = m1 ? 7 : 3, Y = y0 + y * cp + .5; c.moveTo(x0 - 1, Y); c.lineTo(x0 - 1 - len, Y); c.moveTo(x1 + 1, Y); c.lineTo(x1 + 1 + len, Y); if (y % 8 === 0 && y) { c.save(); c.translate(x0 - 16, Y); c.rotate(-Math.PI / 2); c.fillText(`${y * CELL_M}`, 0, 0); c.restore(); } }
     c.stroke();
     // zone letters on bottom/right margin
-    c.font = '600 9px "IBM Plex Mono", monospace'; c.fillStyle = 'rgba(74,85,99,0.8)';
+    c.font = SLEEK ? '500 9px "Geist Mono", monospace' : '600 9px "IBM Plex Mono", monospace'; c.fillStyle = SLEEK ? 'rgba(74,85,99,0.45)' : 'rgba(74,85,99,0.8)';
     const cols = 8, rows = 5;
     for (let i = 0; i < cols; i++) c.fillText(String(i + 1), x0 + (i + 0.5) * grid.w * cp / cols, y1 + 16);
     for (let j = 0; j < rows; j++) c.fillText('ABCDE'[j], x1 + 16, y0 + (j + 0.5) * grid.h * cp / rows);

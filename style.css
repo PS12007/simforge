@@ -487,7 +487,8 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 [data-theme="graphite"] .rail-sep { border-top: 1px solid var(--rule2); }
 
 /* stage */
-[data-theme="graphite"] #sheet { border: 0; border-radius: 12px; box-shadow: 0 0 0 1px #2a2b31, 0 30px 80px -30px rgba(0, 0, 0, .8); }
+/* the filter inverts the shadow too, so its colours are given pre-inverted */
+[data-theme="graphite"] #sheet { border: 0; border-radius: 14px; box-shadow: 0 0 0 1px #dcdce0, 0 30px 80px -30px rgba(255, 255, 255, .9); }
 [data-theme="graphite"] .hud .chip { background: rgba(19, 20, 23, .82); color: var(--ink); border: 1px solid var(--line); border-radius: 999px; padding: 5px 10px; backdrop-filter: blur(8px); font-family: var(--mono); font-weight: 500; }
 [data-theme="graphite"] .hud .chip.acc { background: var(--acc); border-color: var(--acc); color: #120600; }
 [data-theme="graphite"] .toast { background: rgba(28, 29, 34, .92); color: var(--ink); border: 1px solid var(--line); border-radius: 10px; backdrop-filter: blur(10px); box-shadow: 0 12px 40px rgba(0, 0, 0, .5); }
