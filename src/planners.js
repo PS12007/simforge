@@ -2,6 +2,7 @@
 // result = { ok, path:[[x,y],...] (continuous, cell centres), cells:[idx...] expansion order,
 //            edges:[x1,y1,x2,y2,...] tree edges, expanded, ms }
 import { rng } from './grid.js';
+import { qlearn } from './rl.js';
 
 const SQ2 = Math.SQRT2;
 const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, SQ2], [1, -1, SQ2], [-1, 1, SQ2], [-1, -1, SQ2]];
@@ -339,6 +340,7 @@ export const PLANNERS = [
   { id: 'rrt', name: 'RRT', fam: 'sampling', fn: rrt, color: '#c53030', blurb: 'Rapidly-exploring random tree. Finds a path fast; jagged, not optimal.' },
   { id: 'rrtstar', name: 'RRT*', fam: 'sampling', fn: rrtstar, color: '#285e61', blurb: 'RRT plus choose-parent and rewiring. Asymptotically optimal.' },
   { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#975a16', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
+  { id: 'qlearn', name: 'Q-learning', fam: 'learning', fn: qlearn, color: '#b83280', blurb: 'Tabular RL agent trained from scratch on this map (1,500 episodes, potential-based shaping), then follows its greedy policy.' },
   { id: 'prm', name: 'PRM', fam: 'sampling', fn: prm, color: '#2c5282', blurb: 'Build a roadmap of random free samples, then search it.' },
 ];
 export const plannerById = id => PLANNERS.find(p => p.id === id);

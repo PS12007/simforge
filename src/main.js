@@ -61,7 +61,18 @@ function replay(id, instant) {
   if (instant) { finishAnim(); }
   renderResults();
   const ex = $('#explain'); const r = res.r;
-  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
+  const curve = r.curve ? sparkline(r.curve) : '';
+  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}${curve}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
+}
+function sparkline(curve) {
+  // rolling success rate over training
+  const W = 300, H = 58, n = curve.length, pts = []; let acc = 0; const k = 6;
+  for (let i = 0; i < n; i++) { acc += curve[i].ok; if (i >= k) acc -= curve[i - k].ok; pts.push([i / (n - 1) * W, H - 4 - (acc / Math.min(i + 1, k)) * (H - 22)]); }
+  const st = curve.map((c, i) => [i / (n - 1) * W, H - 4 - Math.min(1, c.steps / Math.max(...curve.map(c => c.steps))) * (H - 22)]);
+  return `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin:8px 0 2px;background:var(--sheet);border:1px solid var(--rule2)">
+    <polyline points="${st.map(p => p.join(',')).join(' ')}" fill="none" stroke="#8a8f96" stroke-width="1" stroke-dasharray="2 2"/>
+    <polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="#b83280" stroke-width="1.8"/>
+    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">success rate ━  steps/episode ┄  → episodes</text></svg>`;
 }
 function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
 function stepAnim() {
