@@ -439,7 +439,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
-  else if (k === 'r') $('#reroll').click(); else if (k === '?') $('#guide').showModal();
+  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
@@ -555,6 +555,39 @@ function draw3d() {
   }
   v3.render();
 }
+
+// ── scenario library ─────────────────────────────────────────────
+const libLoad = () => JSON.parse(localStorage.getItem('sf.lib') || '[]');
+function thumb(grid, start, goal) {
+  const k = 2, cv = document.createElement('canvas'); cv.width = grid.w * k; cv.height = grid.h * k; const c = cv.getContext('2d');
+  c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = '#1b2430'; for (let i = 0; i < grid.c.length; i++) if (grid.c[i] === 1) c.fillRect((i % grid.w) * k, ((i / grid.w) | 0) * k, k, k);
+  c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = '#e2552c'; c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
+  return cv;
+}
+function renderLibrary() {
+  const grid = $('#lib-grid'); grid.innerHTML = '';
+  const items = [...libLoad().map((x, i) => ({ ...x, idx: i })), ...CHALLENGES.map(c => ({ name: c.name, builtin: c.id, code: c.code }))];
+  for (const it of items) {
+    let w; if (it.builtin) w = buildChallenge(it.builtin, 7); else w = { grid: Grid.fromJSON(it.grid), start: it.start, goal: it.goal };
+    const card = document.createElement('div'); card.className = 'lib-card' + (it.builtin ? ' builtin' : '');
+    card.appendChild(thumb(w.grid, w.start, w.goal));
+    card.insertAdjacentHTML('beforeend', `<div class="meta"><b>${escapeHtml(it.name)}</b><small>${it.builtin ? it.code + ' · built-in' : new Date(it.at).toLocaleDateString() + ' · yours'}</small>${it.builtin ? '' : `<button data-del="${it.idx}">delete</button>`}</div>`);
+    card.onclick = e => {
+      if (e.target.dataset.del) { const l = libLoad(); l.splice(+e.target.dataset.del, 1); localStorage.setItem('sf.lib', JSON.stringify(l)); renderLibrary(); return; }
+      if (it.builtin) loadChallenge(it.builtin, 7);
+      else { S.world = { grid: Grid.fromJSON(it.grid), start: it.start.slice(), goal: it.goal.slice(), movers: (it.movers || []).map(m => ({ ...m })) }; S.ch = 'custom'; $('#tb-name').textContent = it.name; $('#tb-code').textContent = 'U-' + String(it.idx + 1).padStart(2, '0'); afterMapChange(true); }
+      $('#libdlg').close(); toast(`Loaded “${it.name}”`);
+    };
+    grid.appendChild(card);
+  }
+}
+$('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
+$('#lib-save').onclick = () => {
+  const name = $('#lib-name').value.trim() || `Map ${libLoad().length + 1}`, w = S.world;
+  const l = libLoad(); l.unshift({ name, at: Date.now(), grid: w.grid.toJSON(), start: w.start, goal: w.goal, movers: w.movers.map(m => ({ ...m })) });
+  localStorage.setItem('sf.lib', JSON.stringify(l.slice(0, 40))); renderLibrary(); toast(`Saved “${name}”`);
+};
 
 // ── helpers ──────────────────────────────────────────────────────
 function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <kbd>Space</kbd>`; b.classList.toggle('running', running); }

@@ -282,3 +282,19 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .scrub .mini-h { border: 0; padding: 0; margin: 0; }
 .scrub b { font: 600 12px var(--mono); min-width: 52px; text-align: right; }
 .scrub input { width: 100%; }
+
+.lib { width: min(900px, 92vw); }
+.lib-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 14px; }
+.lib-head h3 { margin: 0; } .lib-head h3 em { color: var(--acc); }
+.lib-head input { border: 1px solid var(--rule); background: var(--card); padding: 7px 9px; border-radius: 4px; min-width: 220px; }
+.lib-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; max-height: 60vh; overflow: auto; padding: 2px; }
+.lib-card { border: 1px solid var(--ink); background: var(--card); cursor: pointer; display: flex; flex-direction: column; transition: transform .08s, box-shadow .08s; }
+.lib-card:hover { transform: translate(-2px, -2px); box-shadow: 3px 3px 0 var(--ink); }
+.lib-card canvas { width: 100%; display: block; border-bottom: 1px solid var(--ink); background: var(--sheet); }
+.lib-card .meta { display: grid; grid-template-columns: 1fr auto; padding: 6px 8px; gap: 2px 6px; align-items: center; }
+.lib-card .meta b { font: 400 17px var(--serif); font-style: italic; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lib-card .meta small { font: 600 9px var(--mono); color: var(--ink3); text-transform: uppercase; letter-spacing: .08em; grid-column: 1; }
+.lib-card .meta button { grid-row: 1 / span 2; grid-column: 2; border: 0; background: none; color: var(--ink3); cursor: pointer; font: 500 11px var(--mono); }
+.lib-card .meta button:hover { color: var(--acc); }
+.lib-card.builtin { border-style: dashed; }
+#libdlg { max-width: none; }
