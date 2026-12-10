@@ -872,3 +872,17 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .cmdk-foot kbd { margin-right: 3px; }
 .cmdk-n { margin-left: auto; font-family: var(--mono); }
 @media (max-width: 1300px) { .cmdk-btn { min-width: 0; } .cmdk-btn span, .cmdk-btn kbd { display: none; } }
+
+/* ── layout fixes found by an overflow scan of every mode at 1600, 1280 and 400 px ── */
+.row.fit3 { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; }
+.row.fit3 select { width: 100%; min-width: 0; }
+#loc-chart { width: 100%; display: block; }
+.panel .row:has(.file-btn) { flex-wrap: wrap; }
+@media (max-width: 1440px) {
+  .modes button span { display: none; }
+  .modes button { padding-left: 9px !important; padding-right: 9px !important; }
+  .top { gap: 14px !important; }
+  .brand { min-width: 0 !important; }
+  .world-pick .field.seed input { width: 60px; }
+}
+@media (max-width: 1440px) { [data-theme="ice"] .modes button.on { padding-left: 7.5px !important; padding-right: 7.5px !important; } }
