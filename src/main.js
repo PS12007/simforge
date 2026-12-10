@@ -1074,13 +1074,14 @@ const armHist = { rows: {}, rev: 0 };
 const armLab = new ArmLab($('#armcv'), { toast, change: lab => armTele(lab) });
 function armTele(lab = armLab) {
   const s = lab.stats, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`, deg = a => (ARM.ang(a) * 180 / Math.PI).toFixed(0);
+  if (lab.method === 'line' && s.msg) status('Arm · straight hand line: ' + s.msg);
   $('#arm-tele').innerHTML = [
     cell('Free poses', (s.free * 100).toFixed(1), '%'),
     cell('C-space', s.csMs != null ? s.csMs.toFixed(0) : '—', 'ms'),
-    cell('Status', s.ok == null ? 'ready' : s.ok ? 'path found' : 'blocked', '', s.ok == null ? '' : s.ok ? 'good' : 'bad'),
+    cell('Status', s.ok == null ? 'ready' : s.ok ? (s.msg ? 'reached*' : 'path found') : 'blocked', '', s.ok == null ? '' : s.ok ? 'good' : 'bad'),
     cell('Joint travel', s.ok ? (s.len * 180 / Math.PI).toFixed(0) : '—', '°'),
-    s.nodes != null ? cell('Tree nodes', s.nodes.toLocaleString()) : cell('A* expanded', s.exp != null ? s.exp.toLocaleString() : '—'),
-    cell('Straight line', s.ok == null ? '—' : s.straightBlocked ? 'collides' : 'clear', '', s.straightBlocked ? 'bad' : ''),
+    lab.method === 'line' ? cell('IK steps', s.nodes != null ? s.nodes.toLocaleString() : '—') : s.nodes != null ? cell('Tree nodes', s.nodes.toLocaleString()) : cell('A* expanded', s.exp != null ? s.exp.toLocaleString() : '—'),
+    lab.method === 'line' ? cell('Hand line', s.hand != null ? s.hand.toFixed(2) : '—', 'm') : cell('Straight line', s.ok == null ? '—' : s.straightBlocked ? 'collides' : 'clear', '', s.straightBlocked ? 'bad' : ''),
     cell('Start θ', `${deg(lab.start[0])}°, ${deg(lab.start[1])}°`),
     cell('Goal θ', `${deg(lab.goal[0])}°, ${deg(lab.goal[1])}°`),
     cell('Plan', s.ms != null ? s.ms.toFixed(1) : '—', 'ms'),
@@ -1089,12 +1090,12 @@ function armTele(lab = armLab) {
   const key = (lab.method || 'astar') + (lab.smooth ? '+s' : '');
   if (lab.sceneRev !== armHist.rev) { armHist.rows = {}; armHist.rev = lab.sceneRev; }
   if (s.ok && s.ms != null) armHist.rows[key] = { len: s.len, ms: s.ms, n: s.nodes ?? s.exp };
-  const names = { astar: 'A*', rrt: 'RRT', rrtc: 'RRT-Connect' }, rows = Object.entries(armHist.rows);
+  const names = { astar: 'A*', rrt: 'RRT', rrtc: 'RRT-Connect', line: 'Straight line' }, rows = Object.entries(armHist.rows);
   const best = Math.min(...rows.map(([, r]) => r.len));
   $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
 $('#arm-plan').onclick = () => { armLab.seed = (armLab.seed || 0) + 1; armLab.plan(); };
-$('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); };
+$('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
 $('#arm-smooth').onchange = e => { armLab.smooth = e.target.checked; armLab.plan(); };
 $('#arm-rand').onclick = () => armLab.randomize(Math.floor(Math.random() * 1e6));
 $('#arm-swap').onclick = () => { [armLab.start, armLab.goal] = [armLab.goal, armLab.start]; armLab.cur = armLab.start.slice(); armLab.plan(); };

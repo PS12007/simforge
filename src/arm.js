@@ -61,7 +61,8 @@ export class ArmLab {
     return c;
   }
   plan() {
-    this.tree = null; this.visited = null;
+    this.tree = null; this.visited = null; this.failPt = null;
+    if (this.method === 'line') return this.planLine();
     if (this.method && this.method !== 'astar') return this.planSampling();
     const t0 = performance.now(), cs = this.cs, s = this.start[1] * N + this.start[0], g = this.goal[1] * N + this.goal[0];
     if (cs[s] || cs[g]) { this.path = []; this.stats.ok = false; this.stats.msg = cs[s] ? 'start pose collides' : 'goal pose collides'; this.hooks.change && this.hooks.change(this); return; }
@@ -131,6 +132,33 @@ export class ArmLab {
     this.path = ok ? this.densify(path) : [];
     this.stats = { ...this.stats, ok, exp: null, nodes: A.pts.length + B.pts.length - (connect ? 0 : 1), ms: performance.now() - t0, len: ok ? this.pathLen(path) * STEP : 0, rawLen: rawLen * STEP, msg: ok ? '' : 'gave up after ' + MAX + ' nodes' };
     let straightHits = 0; for (let k = 0; k <= 60; k++) { const q = this.lerp(this.start, this.goal, k / 60); if (this.cs[q[1] * N + q[0]]) straightHits++; } this.stats.straightBlocked = straightHits > 0;
+    this.anim = 0; this.cur = this.start.slice(); this.hooks.change && this.hooks.change(this);
+  }
+  // Cartesian straight line: move the hand along the segment from its start to its goal position in
+  // 1 cm steps, solving inverse kinematics at each step and keeping the elbow branch closest to the
+  // previous pose. It fails where the line leaves the reachable annulus, where staying on the line
+  // would need a sudden elbow flip (a singularity, arm fully stretched or folded), or where a pose collides.
+  planLine() {
+    const t0 = performance.now(), a0 = [ang(this.start[0]), ang(this.start[1])], g0 = [ang(this.goal[0]), ang(this.goal[1])];
+    const P = fk(...a0), Q = fk(...g0), D = Math.hypot(Q.hx - P.hx, Q.hy - P.hy), M = Math.max(2, Math.ceil(D / 0.01));
+    const dw = (x, y) => Math.atan2(Math.sin(x - y), Math.cos(x - y));
+    let prev = a0, cfgs = [a0], msg = "", fail = null;
+    for (let k = 1; k <= M; k++) {
+      const f = k / M, x = P.hx + (Q.hx - P.hx) * f, y = P.hy + (Q.hy - P.hy) * f, sols = ik(x, y);
+      if (!sols) { msg = `out of reach ${(f * 100).toFixed(0)}% of the way: the line leaves the reachable ring`; fail = [x, y]; break; }
+      const pick = sols.map(s => ({ s, d: Math.abs(dw(s[0], prev[0])) + Math.abs(dw(s[1], prev[1])) })).sort((p, q) => p.d - q.d)[0];
+      if (pick.d > 0.35) { msg = `singular ${(f * 100).toFixed(0)}% of the way: the elbow would have to flip`; fail = [x, y]; break; }
+      if (this.collides(...pick.s)) { msg = `collides ${(f * 100).toFixed(0)}% of the way`; fail = [x, y]; break; }
+      prev = pick.s; cfgs.push(prev);
+    }
+    const ok = !fail, cells = []; for (const q of cfgs) { const cc = [cell(q[0]), cell(q[1])]; const l = cells[cells.length - 1]; if (!l || l[0] !== cc[0] || l[1] !== cc[1]) cells.push(cc); }
+    // the line ends at the goal hand position, but possibly on the other elbow branch
+    const end = cells[cells.length - 1], otherElbow = ok && (end[0] !== this.goal[0] || end[1] !== this.goal[1]) && Math.abs(dw(prev[1], g0[1])) > 0.2;
+    if (otherElbow) msg = 'reached the goal point with the other elbow pose';
+    this.path = cells; this.failPt = fail;
+    // joint travel measured like the other planners: Euclidean length in (θ1, θ2)
+    let jl = 0; for (let i = 1; i < cfgs.length; i++) jl += Math.hypot(dw(cfgs[i][0], cfgs[i - 1][0]), dw(cfgs[i][1], cfgs[i - 1][1]));
+    this.stats = { ...this.stats, ok, exp: null, nodes: cfgs.length, ms: performance.now() - t0, len: jl, hand: D, msg, straightBlocked: false };
     this.anim = 0; this.cur = this.start.slice(); this.hooks.change && this.hooks.change(this);
   }
   // shortest-way joint interpolation (each joint takes the shorter way round)
@@ -229,6 +257,11 @@ export class ArmLab {
     // end-effector trace
     if (this.path && this.path.length > 1) { c.strokeStyle = '#e2552c'; c.lineWidth = 1.4; c.setLineDash([3, 3]); c.beginPath(); this.path.forEach((p, i) => { const { hx, hy } = fk(ang(p[0]), ang(p[1])), [x, y] = this.w2s(hx, hy); i ? c.lineTo(x, y) : c.moveTo(x, y); }); c.stroke(); c.setLineDash([]); }
     armAt(this.start, INK, 0.25, 3); armAt(this.goal, '#e2552c', 0.45, 3);
+    if (this.method === 'line') { // the intended straight hand line, and where it broke
+      const P = fk(ang(this.start[0]), ang(this.start[1])), Q = fk(ang(this.goal[0]), ang(this.goal[1])), [x1, y1] = this.w2s(P.hx, P.hy), [x2, y2] = this.w2s(Q.hx, Q.hy);
+      c.strokeStyle = 'rgba(27,36,48,0.45)'; c.lineWidth = 1; c.beginPath(); c.moveTo(x1, y1); c.lineTo(x2, y2); c.stroke();
+      if (this.failPt) { const [fx, fy] = this.w2s(...this.failPt); c.strokeStyle = '#c92a2a'; c.lineWidth = 2.4; c.beginPath(); c.moveTo(fx - 7, fy - 7); c.lineTo(fx + 7, fy + 7); c.moveTo(fx + 7, fy - 7); c.lineTo(fx - 7, fy + 7); c.stroke(); }
+    }
     if (this.hover && !this.drag) armAt(this.hover, this.cs[this.hover[1] * N + this.hover[0]] ? '#c92a2a' : '#0f766e', 0.6, 3);
     const [a, b, d, e] = armAt(this.cur, INK, 1, 7);
     armAt(this.cur, PAPER, 1, 3.5);
