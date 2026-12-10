@@ -8,7 +8,7 @@ import { TEMPLATE, EXAMPLES } from './custom.js';
 import { dijkstraField } from './hybrid.js';
 import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
-import { Coverage, COVER_STRATS } from './coverage.js';
+import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -771,22 +771,25 @@ function renderCoverStrats() {
 $('#cover-strats').addEventListener('click', e => { const l = e.target.closest('label[data-id]'); if (!l) return; S.covStrat = l.dataset.id; renderCoverStrats(); resetCover(); });
 function resetCover(all) { S.covRunning = false; S.cov = null; if (all) S.covRuns = []; if ($('#cover-go')) { setBtn('#cover-go', 'Start', false); updateCoverTele(); drawCoverChart(); } }
 function startCover() {
-  if (!S.cov || S.cov.done) S.cov = new Coverage(S.world, S.covStrat, S.seed);
+  if (!S.cov || S.cov.done) S.cov = new Coverage(S.world, S.covStrat, S.seed, +$('#cover-n').value);
   S.covRunning = !S.covRunning; setBtn('#cover-go', S.covRunning ? 'Pause' : 'Resume', S.covRunning);
 }
 function coverFinished() {
   S.covRunning = false; setBtn('#cover-go', 'Run again', false);
   const c = S.cov, st = COVER_STRATS.find(x => x.id === c.strategy);
-  S.covRuns = [...S.covRuns.filter(r => r.id !== c.strategy), { id: c.strategy, name: st.name, color: st.color, curve: c.curve, pct: c.pct(), t: c.t, ov: c.overlap(), lanesT: c.lanesT, lanesPct: c.lanesPct }];
-  toast(`${st.name}: ${c.pct().toFixed(1)}% in ${fmtTime(c.t)}, overlap ×${c.overlap().toFixed(2)}`);
+  const key = c.strategy + c.n, solo = S.covRuns.find(r => r.key === c.strategy + 1);
+  S.covRuns = [...S.covRuns.filter(r => r.key !== key), { key, n: c.n, id: c.strategy, name: st.name + (c.n > 1 ? ` ×${c.n}` : ''), color: st.color, curve: c.curve, pct: c.pct(), t: c.t, ov: c.overlap(), lanesT: c.lanesT, lanesPct: c.lanesPct }];
+  const sp = c.n > 1 && solo && solo.pct >= 97 && c.pct() >= 97 ? ` · ${(solo.t / c.t).toFixed(2)}× faster than one robot` : '';
+  toast(`${st.name}${c.n > 1 ? ` ×${c.n}` : ''}: ${c.pct().toFixed(1)}% in ${fmtTime(c.t)}, overlap ×${c.overlap().toFixed(2)}${sp}`);
   updateCoverTele(); drawCoverChart();
 }
 const fmtTime = t => t >= 60 ? `${Math.floor(t / 60)}m ${String(Math.round(t % 60)).padStart(2, '0')}s` : `${t.toFixed(0)}s`;
 $('#cover-go').onclick = startCover;
 $('#cover-reset').onclick = () => resetCover(true);
+$('#cover-n').onchange = () => resetCover();
 $('#cover-all').onclick = () => {
   const keep = S.covStrat;
-  for (const st of [...COVER_STRATS.filter(x => x.id !== keep), COVER_STRATS.find(x => x.id === keep)]) { S.cov = new Coverage(S.world, st.id, S.seed); while (!S.cov.done) S.cov.step(1 / 20); S.covStrat = st.id; coverFinished(); }
+  for (const st of [...COVER_STRATS.filter(x => x.id !== keep), COVER_STRATS.find(x => x.id === keep)]) { S.cov = new Coverage(S.world, st.id, S.seed, +$('#cover-n').value); while (!S.cov.done) S.cov.step(1 / 20); S.covStrat = st.id; coverFinished(); }
   S.covStrat = keep; renderCoverStrats();
   const best = S.covRuns.filter(r => r.pct >= 97).sort((a, b) => a.t - b.t)[0];
   $('#cover-explain').innerHTML = best ? `Fastest to ≥97%: <b>${best.name}</b> in ${fmtTime(best.t)}. Overlap is how many times the brush swept each cleaned cell on average (×1.00 = perfect).` : '';
@@ -799,14 +802,14 @@ function updateCoverTele() {
     cell('Status', !c ? 'idle' : c.done ? (c.pct() >= 97 ? 'clean' : 'gave up') : S.covRunning ? (c.cleanup ? 'clean-up' : 'sweeping') : 'paused', '', c && c.done ? (c.pct() >= 97 ? 'good' : 'bad') : ''),
     cell('Distance', c ? fmtM(c.dist) : '—', 'm'),
     cell('Overlap', c ? '×' + c.overlap().toFixed(2) : '—', '', c && c.overlap() > 2.5 ? 'bad' : ''),
-    cell('Floor', c ? (c.total * 0.0625).toFixed(0) : '—', 'm²'),
+    cell(c && c.n > 1 ? 'Robots' : 'Floor', c ? (c.n > 1 ? c.n : (c.total * 0.0625).toFixed(0)) : '—', c && c.n > 1 ? '' : 'm²'),
   ].join('');
 }
 function drawCoverChart() {
   const cv = $('#cover-chart'); if (!cv || !cv.clientWidth) return; const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 180, L = 38, B = 22, T = 12, Rr = 10;
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; }
   const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, W, H);
-  const runs = [...S.covRuns.filter(r => !S.cov || r.id !== S.cov.strategy || S.cov.done)];
+  const runs = [...S.covRuns.filter(r => !S.cov || r.key !== S.cov.strategy + S.cov.n || S.cov.done)];
   if (S.cov && !S.cov.done) runs.push({ curve: S.cov.curve.concat([[S.cov.t, S.cov.pct()]]), color: COVER_STRATS.find(x => x.id === S.cov.strategy).color, live: true });
   const tMax = Math.max(120, ...runs.map(r => r.curve[r.curve.length - 1][0]));
   const X = t => L + (W - L - Rr) * t / tMax, Y = p => T + (H - T - B) * (1 - p / 100);
@@ -815,9 +818,10 @@ function drawCoverChart() {
   const step = [30, 60, 120, 300, 600].find(s => (W - L - Rr) * s / tMax >= 46) || 600; c.textAlign = 'center';
   for (let t = 0; t <= tMax; t += step) c.fillText(t % 60 ? `${t}s` : `${t / 60}m`, X(t), H - 6);
   for (const r of runs) {
-    c.strokeStyle = r.color; c.lineWidth = r.live ? 2.4 : 1.8; c.beginPath(); r.curve.forEach(([t, p], i) => i ? c.lineTo(X(t), Y(p)) : c.moveTo(X(t), Y(p))); c.stroke();
+    c.strokeStyle = r.color; c.lineWidth = r.live ? 2.4 : 1.8; c.setLineDash(r.n > 1 ? [[0], [7, 3], [3, 3], [1, 3]][r.n - 1] || [] : []); c.beginPath(); r.curve.forEach(([t, p], i) => i ? c.lineTo(X(t), Y(p)) : c.moveTo(X(t), Y(p))); c.stroke();
     if (r.lanesT) { c.fillStyle = r.color; c.beginPath(); c.arc(X(r.lanesT), Y(r.lanesPct), 3, 0, 7); c.fill(); }
   }
+  c.setLineDash([]);
   // legend, bottom-right inside the plot
   c.font = '600 10px "IBM Plex Mono"'; c.textAlign = 'right';
   runs.filter(r => !r.live).forEach((r, i) => { const y = H - B - 8 - i * 14, x = W - Rr - 4; c.fillStyle = 'rgba(251,249,243,0.9)'; c.fillRect(x - 170, y - 10, 172, 13); c.fillStyle = r.color; c.fillText(`${r.name} · ${r.pct.toFixed(1)}% · ${fmtTime(r.t)}`, x, y); });
@@ -828,12 +832,25 @@ function drawCoverage(c) {
     const n = cov.cov[i]; if (!n) { if (cov.done && cov.target[i]) { c.fillStyle = 'rgba(226,85,44,0.55)'; c.fillRect(sheet.X(i % W) + cp * .3, sheet.Y((i / W) | 0) + cp * .3, cp * .4, cp * .4); } continue; }
     c.fillStyle = `rgba(31,78,140,${Math.min(0.55, 0.12 + (n - 1) * 0.0025 + (n > 30 ? 0.1 : 0) + (n > 120 ? 0.15 : 0))})`; c.fillRect(sheet.X(i % W), sheet.Y((i / W) | 0), cp + .5, cp + .5);
   }
-  const col = COVER_STRATS.find(x => x.id === cov.strategy).color;
-  c.save(); c.strokeStyle = col; c.globalAlpha = 0.5; c.lineWidth = 1; c.beginPath(); cov.trail.forEach(([x, y], i) => i ? c.lineTo(sheet.X(x), sheet.Y(y)) : c.moveTo(sheet.X(x), sheet.Y(y))); c.stroke(); c.restore();
-  const X = sheet.X(cov.pose.x), Y = sheet.Y(cov.pose.y), r = 1.5 * cp;
-  c.save(); c.fillStyle = '#fbf9f3'; c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
-  c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
-  c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(cov.pose.th) * r, Y + Math.sin(cov.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke(); c.restore();
+  // fleet: region borders (dashed ink where neighbouring centres belong to different robots)
+  if (cov.n > 1) {
+    c.save(); c.strokeStyle = 'rgba(27,36,48,0.55)'; c.lineWidth = 1.2; c.setLineDash([3, 3]); c.beginPath();
+    for (let i = 0; i < cov.reach.length; i++) { if (!cov.reach[i]) continue; const x = i % W, y = (i / W) | 0;
+      if (x + 1 < W && cov.reach[i + 1] && cov.owner[i + 1] !== cov.owner[i]) { c.moveTo(sheet.X(x + 1), sheet.Y(y)); c.lineTo(sheet.X(x + 1), sheet.Y(y + 1)); }
+      if (cov.reach[i + W] && cov.owner[i + W] !== cov.owner[i]) { c.moveTo(sheet.X(x), sheet.Y(y + 1)); c.lineTo(sheet.X(x + 1), sheet.Y(y + 1)); } }
+    c.stroke(); c.restore();
+  }
+  const base = COVER_STRATS.find(x => x.id === cov.strategy).color;
+  for (const b of cov.bots) {
+    const col = b.color || base;
+    c.save(); c.strokeStyle = col; c.globalAlpha = 0.5; c.lineWidth = 1; c.beginPath(); b.trail.forEach(([x, y], i) => i ? c.lineTo(sheet.X(x), sheet.Y(y)) : c.moveTo(sheet.X(x), sheet.Y(y))); c.stroke(); c.restore();
+    const X = sheet.X(b.pose.x), Y = sheet.Y(b.pose.y), r = 1.5 * cp;
+    c.save(); c.fillStyle = '#fbf9f3'; c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
+    c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
+    c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(b.pose.th) * r, Y + Math.sin(b.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke();
+    if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "IBM Plex Mono"'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }
+    c.restore();
+  }
 }
 renderCoverStrats();
 
