@@ -79,11 +79,11 @@ export class Slam {
     e.x += bx; e.y += by; e.th += bt;
   }
   // Frontier: known-free cell adjacent to unknown. BFS on the estimated map from est pose.
-  isBad(x, y) { for (const b of this.bad || []) if (Math.hypot(x + .5 - b[0], y + .5 - b[1]) < 2.5) return true; return false; }
+  isBad(x, y) { for (const b of this.bad || []) if (this.t - b[2] < 30 && Math.hypot(x + .5 - b[0], y + .5 - b[1]) < 2.5) return true; return false; } // blacklist entries expire after 30 s
   planFrontier(relaxed = false) {
     const w = this.w, h = this.h, N = w * h, lo = this.lo;
     const freeish = q => lo[q] < -0.5, unknown = q => Math.abs(lo[q]) <= 0.5;
-    const blocked = q => { const x = q % w, y = (q / w) | 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h || lo[yy * w + xx] > 0.6) return true; } return false; };
+    const M = relaxed === 2 ? 2 : 1, blocked = q => { const x = q % w, y = (q / w) | 0; for (let dy = -M; dy <= M; dy++) for (let dx = -M; dx <= M; dx++) { const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h || lo[yy * w + xx] > 0.6) return true; } return false; };
     const par = new Int32Array(N).fill(-1), q = new Int32Array(N);
     const s = Math.floor(this.est.y) * w + Math.floor(this.est.x); let qh = 0, qt = 0; q[qt++] = s; par[s] = s;
     let found = -1; const gain = this.opts.strategy === 'gain', dist = gain ? new Float32Array(N) : null, fronts = [];
@@ -97,7 +97,7 @@ export class Slam {
         const nx = x + dx, ny = y + dy; if (nx < 1 || ny < 1 || nx >= w - 1 || ny >= h - 1) continue;
         const v = ny * w + nx; if (par[v] >= 0) continue;
         const near = Math.hypot(nx + 0.5 - this.est.x, ny + 0.5 - this.est.y) < 2.5; // let the robot leave a smeared spot
-        if (near ? lo[v] > 1.5 : (!freeish(v) || (!relaxed && blocked(v)))) continue;
+        if (near ? lo[v] > 1.5 : (!freeish(v) || (relaxed !== true && blocked(v)))) continue;
         par[v] = u; q[qt++] = v; if (gain) dist[v] = dist[u] + (dx && dy ? Math.SQRT2 : 1);
       }
     }
@@ -121,7 +121,7 @@ export class Slam {
     const path = []; let i = found; while (true) { path.push([i % w + 0.5, ((i / w) | 0) + 0.5]); if (par[i] === i) break; i = par[i]; }
     path.reverse();
     // light smoothing: keep every other point
-    this.path = path.filter((_, k) => k % 2 === 0 || k === path.length - 1); this.idx = 0; this.target = [found % w + 0.5, ((found / w) | 0) + 0.5];
+    this.path = path; this.idx = 0; this.target = [found % w + 0.5, ((found / w) | 0) + 0.5];
     return true;
   }
   step(dt) {
@@ -130,12 +130,13 @@ export class Slam {
     if (!this.path || this.idx >= this.path.length - 1 || this.replanT <= 0) {
       this.replanT = 1.2;
       // relaxed retry: doorways only one cell wider than the robot fail the 1-cell margin test
-      if (this.planFrontier() || this.planFrontier(true)) this.fails = 0;
-      else if ((this.fails = (this.fails || 0) + 1) > 5) { this.done = true; return; }
+      // wide margin first (2 cells from walls), then 1 cell, then none for doorways barely wider than the robot
+      if (this.planFrontier(2) || this.planFrontier() || this.planFrontier(true)) this.fails = 0;
+      else if ((this.fails = (this.fails || 0) + 1) > 5) { if (this.bad && this.bad.some(b => this.t - b[2] < 30)) { this.bad = []; this.fails = 0; } else { this.done = true; return; } } // only blacklisted frontiers left: forgive them
     }
     this.replanT -= dt;
     // no frontier reachable right now: spin in place to look around, then retry
-    let c = this.path ? purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 2.5 }) : { v: 0, w: 1.6, idx: 0, done: false };
+    let c = this.path ? purePursuit(this.est, this.path, this.idx, { vmax: 4.5, look: 1.6 }) : { v: 0, w: 1.6, idx: 0, done: false };
     // stuck recovery: pushing into something for 1 s → back up while turning, and give up on that frontier
     if (this.recover > 0) { this.recover -= dt; c = { v: -1.5, w: 1.4 * (this.recDir || 1), idx: this.idx, done: false }; }
     if (!this.path) this.replanT = Math.min(this.replanT, 0.6);
@@ -148,7 +149,7 @@ export class Slam {
     if (!(this.recover > 0) && c.v > 0.3 && moved < 0.25 * c.v * dt) this.stuckT = (this.stuckT || 0) + dt; else this.stuckT = 0;
     if (this.stuckT > 1) {
       this.stuckT = 0; this.recover = 0.9; this.recDir = this.r() < 0.5 ? -1 : 1; this.stucks = (this.stucks || 0) + 1;
-      if (this.target) (this.bad = this.bad || []).push(this.target.slice());
+      if (this.target) (this.bad = this.bad || []).push([this.target[0], this.target[1], this.t]);
       this.path = null; this.replanT = 0.9;
     }
     // noisy odometry
