@@ -1,5 +1,5 @@
 import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth, TERRAIN } from './grid.js';
-import { PLANNERS, plannerById, pathLength, pathCost, pathTurning, pathClearance, smoothPath } from './planners.js';
+import { PLANNERS, plannerById, pathLength, pathCost, pathTurning, pathClearance, smoothPath, SAMPLING_BUDGET, budgetOpts } from './planners.js';
 import { Mission, castRay } from './robot.js';
 import { Slam } from './slam.js';
 import { Localizer } from './localize.js';
@@ -17,7 +17,7 @@ const app = $('#app'), sheet = new Sheet($('#sheet'));
 const DASHES = [null, [7, 4], [2, 3], [10, 3, 2, 3], [4, 4], [1, 4], [12, 4]];
 const fmtM = c => (c * CELL_M).toFixed(2);
 
-const S = { eps: 2.5,
+const S = { eps: 2.5, budget: 1,
   mode: 'plan', ch: 'warehouse', seed: 7, world: null, inflated: null, tool: 'wall', brush: 2, showInflate: false,
   selected: new Set(JSON.parse(localStorage.getItem('sf.sel') || 'null') || ['astar', 'dijkstra', 'theta', 'rrtstar']),
   results: [], focus: null, anim: null, hover: null,
@@ -88,7 +88,7 @@ function runPlanners(animate = true) {
   const g = S.inflated, w = S.world, s = [w.start[0] + 0.5, w.start[1] + 0.5], t = [w.goal[0] + 0.5, w.goal[1] + 0.5];
   const smooth = $('#smooth').checked;
   S.results = PLANNERS.filter(p => S.selected.has(p.id)).map((p, i) => {
-    const r = p.fn(g, s, t, p.id === 'wastar' ? { seed: S.seed, weight: S.eps } : { seed: S.seed });
+    const r = p.fn(g, s, t, p.id === 'wastar' ? { seed: S.seed, weight: S.eps } : { seed: S.seed, ...budgetOpts(p.id, S.budget) });
     if (r.ok && smooth) r.path = smoothPath(g, r.path);
     return { p, r, prof: r.ok ? speedProfile(r.path) : null, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
   });
@@ -107,7 +107,7 @@ function replay(id, instant) {
   const ex = $('#explain'); const r = res.r;
   const curve = r.curve ? sparkline(r.curve) : '';
   const sp = res.prof && $('#speedprof').checked ? speedChart(res.prof) : '';
-  const ep = res.p.id === 'wastar' ? epsChart() : '';
+  const ep = res.p.id === 'wastar' ? epsChart() : SAMPLING_BUDGET[res.p.id] ? sweepBox(res.p.id) : '';
   ex.innerHTML = `<b>${res.p.name}</b>${res.p.id === 'wastar' ? ` (ε = ${S.eps})` : ''} — ${res.p.blurb}${ep}${curve}${sp}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints${r.cusps != null ? ` · ${r.cusps} direction changes` : ''} · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : r.bad ? 'route clips the wall margin: see the ✕' : 'no path found within budget'}</span>`;
 }
 // Weighted A*: sweep ε and plot nodes expanded vs path length (relative to ε = 1, i.e. A*)
@@ -138,6 +138,42 @@ function epsChart() {
     <div class="epsn">At ε = ${cur.e}: ${cur.exp.toLocaleString()} nodes (${(cur.exp / b.exp * 100).toFixed(0)}% of A*), path ${cur.ok ? '+' + ((cur.len / b.len - 1) * 100).toFixed(1) + '%' : 'not found'} (bound +${((cur.e - 1) * 100).toFixed(0)}%)</div></div>`;
 }
 document.addEventListener('input', e => { if (e.target.id !== 'eps') return; S.eps = EPS[+e.target.value]; S.focus = 'wastar'; runPlanners(false); });
+// sampling planners: budget control + reliability sweep (runs in a worker)
+$('#budget').addEventListener('click', e => { const b = e.target.closest('button[data-k]'); if (!b) return; S.budget = +b.dataset.k; $$('#budget button').forEach(x => x.classList.toggle('on', x === b)); runPlanners(false); });
+const SWEEP_K = [0.5, 1, 2, 4, 8], SWEEP_SEEDS = 8;
+let sweepWorker = null;
+function sweepKey(id) { return id + '|' + S.mapRev + '|' + S.world.start + '|' + S.world.goal; }
+function sweepBox(id) {
+  const c = S.sweep && S.sweep.key === sweepKey(id) ? S.sweep : null, used = S.results.find(x => x.p.id === id);
+  const head = `<div class="note">Budget ${S.budget}× = ${(SAMPLING_BUDGET[id] * S.budget).toLocaleString()} ${id === 'prm' ? 'samples' : 'iterations'}${used && used.r.iters != null ? ` · used ${used.r.iters.toLocaleString()}` : ''}</div>`;
+  if (!c) return `<div class="sweep">${head}<button class="btn sm" id="sweep-run" data-id="${id}" style="margin-top:6px">Reliability vs budget: ${SWEEP_SEEDS} seeds × ${SWEEP_K.length} budgets</button></div>`;
+  const W = 300, H = 112, x0 = 26, x1 = W - 26, top = 22, bot = H - 22, X = i => x0 + (x1 - x0) * i / (SWEEP_K.length - 1), Y = f => bot - (bot - top) * f;
+  const meds = c.rows.filter(r => r.med != null).map(r => r.med), lo = Math.min(...meds), hi = Math.max(...meds), YM = v => hi > lo ? bot - (bot - top) * (0.15 + 0.7 * (hi - v) / (hi - lo)) : (top + bot) / 2;
+  const bars = c.rows.map((r, i) => `<rect x="${X(i) - 11}" y="${Y(r.ok / r.n)}" width="22" height="${Math.max(0.5, bot - Y(r.ok / r.n))}" fill="${r.k === S.budget ? '#2f7d4f' : 'rgba(47,125,79,0.3)'}"/><text x="${X(i)}" y="${Y(r.ok / r.n) - 3}" text-anchor="middle" font-family="IBM Plex Mono" font-size="8.5" fill="#2f7d4f">${r.ok}/${r.n}</text>`).join('');
+  const pts = c.rows.map((r, i) => r.med != null ? [X(i), YM(r.med)] : null).filter(Boolean);
+  const first = c.rows.find(r => r.ok === r.n);
+  return `<div class="sweep">${head}<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:${H}px;display:block;margin-top:4px">
+    <line x1="${x0 - 14}" x2="${x1 + 14}" y1="${bot}" y2="${bot}" stroke="#8a8f96"/>${bars}
+    ${pts.length > 1 ? `<polyline points="${pts.map(p => p.map(v => v.toFixed(1)).join(',')).join(' ')}" fill="none" stroke="#e2552c" stroke-width="1.6" stroke-dasharray="3 2"/>` : ''}
+    ${pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="2.4" fill="#e2552c"/>`).join('')}
+    ${c.rows.map((r, i) => `<text x="${X(i)}" y="${H - 8}" text-anchor="middle" font-family="IBM Plex Mono" font-size="9" fill="#4a5563">${r.k}×</text>`).join('')}
+    <text x="4" y="11" font-family="IBM Plex Mono" font-size="9" fill="#4a5563"><tspan fill="#2f7d4f">▮ success</tspan> · <tspan fill="#e2552c">● median length</tspan> ${meds.length ? `(${fmtM(lo)}–${fmtM(hi)} m)` : ''}</text></svg>
+    <div class="note">${c.done ? (first ? `Reliable (${first.n}/${first.n}) from ${first.k}× = ${(SAMPLING_BUDGET[id] * first.k).toLocaleString()} ${id === 'prm' ? 'samples' : 'iterations'}.` : `Never reliable here, even at 8×: a narrow-passage map.`) : 'running…'}</div></div>`;
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('#sweep-run'); if (!b) return;
+  const id = b.dataset.id, key = sweepKey(id), w = S.world;
+  if (sweepWorker) sweepWorker.terminate();
+  S.sweep = { key, rows: [], done: false };
+  sweepWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  sweepWorker.onmessage = ev => {
+    if (!S.sweep || S.sweep.key !== key) return;
+    S.sweep.rows = ev.data.rows; if (ev.data.type === 'sweep-done') { S.sweep.done = true; sweepWorker.terminate(); sweepWorker = null; }
+    if (S.focus === id) replay(id, true);
+  };
+  sweepWorker.postMessage({ type: 'sweep', id, ks: SWEEP_K, seeds: SWEEP_SEEDS, grid: S.inflated.toJSON(), start: [w.start[0] + .5, w.start[1] + .5], goal: [w.goal[0] + .5, w.goal[1] + .5] });
+  replay(id, true);
+});
 function speedChart(pr) {
   const W = 300, H = 70, n = pr.v.length, L = pr.L, X = s => 4 + (W - 8) * s / L, Y = v => H - 14 - (H - 26) * v / pr.lim.vmax;
   const pts = []; for (let i = 0; i < n; i += Math.max(1, Math.floor(n / 150))) pts.push(`${X(pr.s[i]).toFixed(1)},${Y(pr.v[i]).toFixed(1)}`); pts.push(`${X(pr.s[n - 1])},${Y(pr.v[n - 1])}`);

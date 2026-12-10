@@ -105,6 +105,8 @@
         <label class="check"><input type="checkbox" id="smooth"> Shortcut-smooth paths before scoring</label>
         <label class="check" title="Colour the replayed path by the fastest speed a robot could drive it (1.5 m/s max, 0.6 m/s² sideways grip)"><input type="checkbox" id="speedprof" checked> Speed profile</label>
       </div>
+      <div class="row gap budget-row"><span class="lbl" title="Iterations for RRT / RRT* / RRT-Connect, samples for PRM">Sampling budget</span>
+        <div class="seg" id="budget"><button data-k="0.5">½×</button><button data-k="1" class="on">1×</button><button data-k="2">2×</button><button data-k="4">4×</button><button data-k="8">8×</button></div></div>
       <table class="results" id="plan-results"><thead><tr><th></th><th>Planner</th><th>Length</th><th>Expanded</th><th>Time</th></tr></thead><tbody></tbody></table>
       <div class="explain" id="explain"></div>
     </section>

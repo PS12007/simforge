@@ -351,6 +351,10 @@ export const PLANNERS = [
 export const plannerById = id => PLANNERS.find(p => p.id === id);
 
 // ── Metrics ───────────────────────────────────────────────────────
+// default sampling budgets (tree iterations, or roadmap samples for PRM) and a scaled-options helper
+export const SAMPLING_BUDGET = { rrt: 6000, rrtstar: 4000, rrtc: 5000, prm: 700 };
+export const budgetOpts = (id, k) => SAMPLING_BUDGET[id] ? (id === 'prm' ? { samples: Math.round(SAMPLING_BUDGET[id] * k) } : { iters: Math.round(SAMPLING_BUDGET[id] * k) }) : {};
+
 // terrain-weighted cost of a polyline: ∫ k(x) ds (equals length on plain floor)
 const TK = TERRAIN_K;
 export function segCost(g, x0, y0, x1, y1) {

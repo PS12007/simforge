@@ -389,3 +389,8 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .epsl { display: flex; align-items: center; gap: 8px; font: 600 12px var(--mono); margin-top: 4px; }
 .epsl input { flex: 1; accent-color: var(--acc); } .epsl b { min-width: 30px; text-align: right; }
 .epsn { font: 11px var(--mono); color: var(--ink2); margin-top: 4px; }
+
+.budget-row { align-items: center; margin-top: 2px; } .budget-row .lbl { font: 600 10.5px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--ink3); }
+.budget-row .seg { margin-top: 0; } .budget-row .seg button { padding: 4px 10px; font: 500 12px var(--mono); }
+.sweep { margin: 8px 0 4px; padding: 8px; background: var(--sheet); border: 1px solid var(--rule2); }
+.sweep .note { font: 11px var(--mono); color: var(--ink2); margin-top: 4px; }

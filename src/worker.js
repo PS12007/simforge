@@ -1,6 +1,6 @@
 // Off-main-thread runner: benchmark sweeps and user-code execution.
 import { Grid, buildChallenge } from './grid.js';
-import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance } from './planners.js';
+import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, budgetOpts } from './planners.js';
 import { compile, runCustom } from './custom.js';
 import { speedProfile } from './profile.js';
 
@@ -28,6 +28,18 @@ self.onmessage = (e) => {
       }
     }
     self.postMessage({ type: 'bench-done', rows });
+  }
+  if (m.type === 'sweep') {
+    // reliability of a sampling planner vs its budget: success rate and median length over seeds
+    const g = Grid.fromJSON(m.grid), fn = plannerById(m.id).fn, rows = [];
+    for (const k of m.ks) {
+      const lens = []; let ms = 0;
+      for (let seed = 1; seed <= m.seeds; seed++) { const r = fn(g, m.start, m.goal, { seed, ...budgetOpts(m.id, k) }); ms += r.ms; if (r.ok) lens.push(pathLength(r.path)); }
+      lens.sort((a, b) => a - b);
+      rows.push({ k, ok: lens.length, n: m.seeds, med: lens.length ? lens[lens.length >> 1] : null, ms: ms / m.seeds });
+      self.postMessage({ type: 'sweep-progress', rows });
+    }
+    self.postMessage({ type: 'sweep-done', rows });
   }
   if (m.type === 'custom') {
     const g = Grid.fromJSON(m.grid); const raw = Grid.fromJSON(m.raw);
