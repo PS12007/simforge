@@ -154,7 +154,7 @@ export class Sheet {
     if (kind === 'start') {
       c.fillStyle = PAPER; c.strokeStyle = INK; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill(); c.stroke();
       c.beginPath(); c.moveTo(x - r - 4, y); c.lineTo(x + r + 4, y); c.moveTo(x, y - r - 4); c.lineTo(x, y + r + 4); c.stroke();
-      c.fillStyle = INK; c.font = '700 9px "Martian Mono"'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('S', x, y + 0.5);
+      c.fillStyle = INK; c.font = '700 9px "Martian Mono", monospace'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('S', x, y + 0.5);
     } else {
       c.strokeStyle = ACC; c.fillStyle = PAPER;
       c.beginPath(); c.arc(x, y, r + 3, 0, 7); c.fill(); c.stroke();
@@ -224,7 +224,7 @@ export class Sheet {
     c.beginPath(); c.moveTo(x0 + nx, y0 + ny); c.lineTo(x1 + nx, y1 + ny); c.stroke();
     for (const [x, y, s] of [[x0 + nx, y0 + ny, 1], [x1 + nx, y1 + ny, -1]]) { c.save(); c.translate(x, y); c.rotate(ang); c.beginPath(); c.moveTo(0, 0); c.lineTo(7 * s, -2.5); c.lineTo(7 * s, 2.5); c.closePath(); c.fill(); c.restore(); }
     c.translate((x0 + x1) / 2 + nx, (y0 + y1) / 2 + ny); let r = ang; if (r > Math.PI / 2 || r < -Math.PI / 2) r += Math.PI; c.rotate(r);
-    c.font = '600 10px "Martian Mono"'; const tw = c.measureText(text).width; c.fillStyle = PAPER; c.fillRect(-tw / 2 - 4, -7, tw + 8, 14);
+    c.font = '600 10px "Martian Mono", monospace'; const tw = c.measureText(text).width; c.fillStyle = PAPER; c.fillRect(-tw / 2 - 4, -7, tw + 8, 14);
     c.fillStyle = INK; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(text, 0, 0.5);
     c.restore();
   }

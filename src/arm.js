@@ -60,10 +60,35 @@ export class ArmLab {
     }
     return c;
   }
+  // C-space clearance: Chebyshev distance (in cells, 2° each) to the nearest colliding pose, on the torus
+  clearance() {
+    if (this._clrFor === this.cs) return this._clr;
+    const cs = this.cs, d = new Uint16Array(N * N).fill(65535), q = new Int32Array(N * N); let h = 0, t = 0;
+    for (let i = 0; i < N * N; i++) if (cs[i]) { d[i] = 0; q[t++] = i; }
+    while (h < t) {
+      const u = q[h++], x = u % N, y = (u / N) | 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = wrap(y + dy) * N + wrap(x + dx); if (d[v] > d[u] + 1) { d[v] = d[u] + 1; q[t++] = v; } }
+    }
+    this._clrFor = cs; return (this._clr = d);
+  }
+  // clearance along the current path, in degrees of joint angle. The start and goal poses are given (and are
+  // often close to an obstacle on purpose), so the minimum skips the first and last 20° of the motion.
+  minClear() { return this.clearStats()?.min ?? null; }
+  clearStats() {
+    if (!this.path || !this.path.length) return null; const d = this.clearance(), deg = STEP * 180 / Math.PI;
+    let m = Infinity, sum = 0, n = 0;
+    for (const p of this.path) {
+      const v = d[wrap(Math.round(p[1])) * N + wrap(Math.round(p[0]))]; sum += v; n++;
+      if (this.tdist(p, this.start) > 10 && this.tdist(p, this.goal) > 10) m = Math.min(m, v);
+    }
+    return { min: m === Infinity ? null : m * deg, mean: sum / n * deg };
+  }
   plan() {
     this.tree = null; this.visited = null; this.failPt = null;
     if (this.method === 'line') return this.planLine();
-    if (this.method && this.method !== 'astar') return this.planSampling();
+    if (this.method && this.method !== 'astar' && this.method !== 'safe') return this.planSampling();
+    // 'safe': every step costs 1 + K / clearance, so A* trades joint travel for distance from collisions
+    const safe = this.method === 'safe', clr = safe ? this.clearance() : null, K = 6;
     const t0 = performance.now(), cs = this.cs, s = this.start[1] * N + this.start[0], g = this.goal[1] * N + this.goal[0];
     if (cs[s] || cs[g]) { this.path = []; this.stats.ok = false; this.stats.msg = cs[s] ? 'start pose collides' : 'goal pose collides'; this.hooks.change && this.hooks.change(this); return; }
     const gs = new Float32Array(N * N).fill(Infinity), par = new Int32Array(N * N).fill(-1), closed = new Uint8Array(N * N), open = new Heap();
@@ -77,7 +102,7 @@ export class ArmLab {
       for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
         if (!dx && !dy) continue; const nx = wrap(x + dx), ny = wrap(y + dy), v = ny * N + nx;
         if (cs[v] || closed[v]) continue; if (dx && dy && (cs[y * N + nx] || cs[ny * N + x])) continue;
-        const ng = gs[u] + (dx && dy ? Math.SQRT2 : 1); if (ng < gs[v]) { gs[v] = ng; par[v] = u; open.push(ng + h(nx, ny), v); }
+        const ng = gs[u] + (dx && dy ? Math.SQRT2 : 1) * (safe ? 1 + K / clr[v] : 1); if (ng < gs[v]) { gs[v] = ng; par[v] = u; open.push(ng + h(nx, ny), v); }
       }
     }
     const ok = !!closed[g];
@@ -238,7 +263,7 @@ export class ArmLab {
   draw() {
     this.layout(); const c = this.cv.getContext('2d'), { W, H, dpr, ws, cs } = this.L;
     c.setTransform(dpr, 0, 0, dpr, 0, 0); c.fillStyle = PAPER; c.fillRect(0, 0, W, H);
-    const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "Martian Mono"'; c.textAlign = 'left'; c.fillText(t, x, y); };
+    const label = (t, x, y) => { c.fillStyle = INK; c.font = '600 10px "Martian Mono", monospace'; c.textAlign = 'left'; c.fillText(t, x, y); };
     const nar = this.L.narrow || ws.s < 380;
     label(nar ? 'WORKSPACE · tap: goal · drag discs' : 'WORKSPACE · x, y (m) · click: goal · shift-click: start · drag the discs', ws.x, ws.y - 10);
     label(nar ? 'C-SPACE · θ1 →, θ2 ↑ (torus)' : 'CONFIGURATION SPACE · θ1 →, θ2 ↑ (both wrap: a torus)', cs.x, cs.y - 10);
@@ -283,7 +308,7 @@ export class ArmLab {
         c.stroke(); } c.restore(); }
     if (this.visited && this.path) { c.fillStyle = 'rgba(31,78,140,0.10)'; const s = cs.s / N; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (this.visited[j * N + i] && !this.cs[j * N + i]) c.fillRect(cs.x + i * s, cs.y + (N - 1 - j) * s, s + .3, s + .3); }
     // axes ticks
-    c.fillStyle = '#6b7280'; c.font = '500 9px "Martian Mono"'; c.textAlign = 'center';
+    c.fillStyle = '#6b7280'; c.font = '500 9px "Martian Mono", monospace'; c.textAlign = 'center';
     for (const [t, l] of [[-Math.PI, '−π'], [-Math.PI / 2, '−π/2'], [0, '0'], [Math.PI / 2, 'π/2'], [Math.PI, 'π']]) { const f = (t + Math.PI) / (2 * Math.PI); c.fillText(l, cs.x + f * cs.s, cs.y + cs.s + 13); c.textAlign = 'right'; c.fillText(l, cs.x - 4, cs.y + (1 - f) * cs.s + 3); c.textAlign = 'center'; }
     // path in C-space (break at wrap-around)
     if (this.path && this.path.length > 1) {

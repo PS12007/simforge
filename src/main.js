@@ -475,7 +475,7 @@ function updateDriveTele() {
 function drawScope() {
   const cv = $('#scope'), c = cv.getContext('2d'), W = cv.width, R = W / 2 - 14;
   c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, W);
-  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 9px "Martian Mono"'; c.fillStyle = '#8a8f96';
+  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 9px "Martian Mono", monospace'; c.fillStyle = '#8a8f96';
   for (let k = 1; k <= 5; k++) { c.beginPath(); c.arc(W / 2, W / 2, R * k / 5, 0, 7); c.stroke(); c.fillText(`${k * 2}m`, W / 2 + 3, W / 2 - R * k / 5 + 10); }
   c.beginPath(); c.moveTo(W / 2, 14); c.lineTo(W / 2, W - 14); c.moveTo(14, W / 2); c.lineTo(W - 14, W / 2); c.stroke();
   const m = S.mode === 'slam' ? S.slam : S.mission; if (!m) return;
@@ -657,25 +657,25 @@ async function shareCard(board, rows, chs) {
   for (let x = 24; x < W - 24; x += 16) { c.beginPath(); c.moveTo(x + .5, 24); c.lineTo(x + .5, H - 24); c.stroke(); }
   for (let y = 24; y < H - 24; y += 16) { c.beginPath(); c.moveTo(24, y + .5); c.lineTo(W - 24, y + .5); c.stroke(); }
   c.strokeStyle = INK; c.lineWidth = 2; c.strokeRect(24, 24, W - 48, H - 48); c.lineWidth = 1; c.strokeRect(32, 32, W - 64, H - 64);
-  c.fillStyle = INK; c.font = '400 54px "Bricolage Grotesque"'; c.fillText('Path planner leaderboard', 64, 108);
-  c.font = 'italic 400 54px "Bricolage Grotesque"'; c.fillStyle = ACC; c.fillText('SimForge', 64 + c.measureText('Path planner leaderboard ').width + 0, 108);
-  c.font = '600 14px "Martian Mono"'; c.fillStyle = '#4a5563';
+  c.fillStyle = INK; c.font = '400 54px "Bricolage Grotesque", sans-serif'; c.fillText('Path planner leaderboard', 64, 108);
+  c.font = 'italic 400 54px "Bricolage Grotesque", sans-serif'; c.fillStyle = ACC; c.fillText('SimForge', 64 + c.measureText('Path planner leaderboard ').width + 0, 108);
+  c.font = '600 14px "Martian Mono", monospace'; c.fillStyle = '#4a5563';
   c.fillText(`${chs.length} CHALLENGE MAPS × ${S.bench.seeds} SEED${S.bench.seeds > 1 ? "S" : ""} · ${rows.length} RUNS · SCORE = 70 OPTIMALITY + 20 SPEED + 10 CLEARANCE`, 64, 140);
   const top = board.slice(0, 8), x0 = 64, bx = 330, bw = 560, rowH = 45, y0 = 166;
   top.forEach((b, i) => {
     const y = y0 + i * rowH;
-    c.fillStyle = i === 0 ? ACC : '#8a8f96'; c.font = '400 34px "Bricolage Grotesque"'; c.fillText(String(i + 1), x0, y + 30);
-    c.fillStyle = INK; c.font = '500 22px "Hanken Grotesk"'; c.fillText(b.name, x0 + 44, y + 28);
+    c.fillStyle = i === 0 ? ACC : '#8a8f96'; c.font = '400 34px "Bricolage Grotesque", sans-serif'; c.fillText(String(i + 1), x0, y + 30);
+    c.fillStyle = INK; c.font = '500 22px "Hanken Grotesk", sans-serif'; c.fillText(b.name, x0 + 44, y + 28);
     c.fillStyle = '#e8eef6'; c.fillRect(bx, y + 8, bw, 24);
     c.fillStyle = i === 0 ? ACC : INK; c.fillRect(bx, y + 8, bw * b.score / 100, 24);
-    c.font = '700 20px "Martian Mono"'; c.fillStyle = INK; c.fillText(b.score.toFixed(1), bx + bw + 16, y + 28);
-    c.font = '500 14px "Martian Mono"'; c.fillStyle = '#4a5563'; c.fillText(`${(b.success * 100).toFixed(0)}% ok · ${b.ms.toFixed(1)} ms`, bx + bw + 92, y + 27);
+    c.font = '700 20px "Martian Mono", monospace'; c.fillStyle = INK; c.fillText(b.score.toFixed(1), bx + bw + 16, y + 28);
+    c.font = '500 14px "Martian Mono", monospace'; c.fillStyle = '#4a5563'; c.fillText(`${(b.success * 100).toFixed(0)}% ok · ${b.ms.toFixed(1)} ms`, bx + bw + 92, y + 27);
   });
   // title block
   const tbY = H - 78; c.strokeStyle = INK; c.lineWidth = 1.5; c.strokeRect(64, tbY, W - 128, 40);
   const cells = [['DRAWING', 'Planner benchmark'], ['NO.', 'B-' + String(rows.length).padStart(3, '0')], ['DATE', new Date().toISOString().slice(0, 10)], ['URL', 'ps12007.github.io/simforge']];
   let cx = 64; const cw = [330, 150, 180, W - 128 - 660];
-  cells.forEach(([k, v], i) => { c.fillStyle = '#8a8f96'; c.font = '600 10px "Martian Mono"'; c.fillText(k, cx + 10, tbY + 14); c.fillStyle = INK; c.font = i ? '600 15px "Martian Mono"' : 'italic 400 20px "Bricolage Grotesque"'; c.fillText(v, cx + 10, tbY + 33); cx += cw[i]; if (i < 3) { c.beginPath(); c.moveTo(cx, tbY); c.lineTo(cx, tbY + 40); c.stroke(); } });
+  cells.forEach(([k, v], i) => { c.fillStyle = '#8a8f96'; c.font = '600 10px "Martian Mono", monospace'; c.fillText(k, cx + 10, tbY + 14); c.fillStyle = INK; c.font = i ? '600 15px "Martian Mono", monospace' : 'italic 400 20px "Bricolage Grotesque", sans-serif'; c.fillText(v, cx + 10, tbY + 33); cx += cw[i]; if (i < 3) { c.beginPath(); c.moveTo(cx, tbY); c.lineTo(cx, tbY + 40); c.stroke(); } });
   cv.toBlob(b => download('simforge-leaderboard.png', b), 'image/png');
   toast('Leaderboard card saved');
 }
@@ -814,7 +814,7 @@ function drawContours(c) {
   levels.forEach((L, i) => {
     const major = (i + 1) % 4 === 0; c.strokeStyle = major ? 'rgba(15,118,110,0.65)' : 'rgba(15,118,110,0.38)'; c.lineWidth = major ? 1.3 : 0.8;
     c.beginPath(); const s = segs[i]; for (let k = 0; k < s.length; k += 2) { c.moveTo(sheet.X(s[k][0]), sheet.Y(s[k][1])); c.lineTo(sheet.X(s[k + 1][0]), sheet.Y(s[k + 1][1])); } c.stroke();
-    if (major && s.length) { const q = s[Math.floor(s.length / 2) & ~1]; const t = `${(L * 0.25).toFixed(0)} m`; c.font = '600 9px "Martian Mono"'; const tw = c.measureText(t).width; c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(sheet.X(q[0]) - tw / 2 - 2, sheet.Y(q[1]) - 6, tw + 4, 12); c.fillStyle = '#0f766e'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, sheet.X(q[0]), sheet.Y(q[1])); }
+    if (major && s.length) { const q = s[Math.floor(s.length / 2) & ~1]; const t = `${(L * 0.25).toFixed(0)} m`; c.font = '600 9px "Martian Mono", monospace'; const tw = c.measureText(t).width; c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(sheet.X(q[0]) - tw / 2 - 2, sheet.Y(q[1]) - 6, tw + 4, 12); c.fillStyle = '#0f766e'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t, sheet.X(q[0]), sheet.Y(q[1])); }
   });
   c.restore();
 }
@@ -977,7 +977,7 @@ function updateLocTele() {
 function drawLocChart() {
   const cv = $('#loc-chart'); if (!cv) return; const c = cv.getContext('2d'), W = cv.width, H = cv.height;
   c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, H);
-  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 16px "Martian Mono"'; c.fillStyle = '#8a8f96';
+  c.strokeStyle = '#e8eef6'; c.lineWidth = 1; c.font = '500 16px "Martian Mono", monospace'; c.fillStyle = '#8a8f96';
   const ymax = 6; // metres (log-ish clamp)
   for (const m of [0.5, 1, 2, 4]) { const y = H - 8 - Math.log1p(m) / Math.log1p(ymax) * (H - 20); c.beginPath(); c.moveTo(40, y); c.lineTo(W, y); c.stroke(); c.fillText(m + 'm', 2, y + 5); }
   const L = S.loc; if (!L || L.history.length < 2) return;
@@ -1279,7 +1279,7 @@ function drawCoverChart() {
   if (S.cov && !S.cov.done) runs.push({ curve: S.cov.curve.concat([[S.cov.t, S.cov.pct()]]), color: COVER_STRATS.find(x => x.id === S.cov.strategy).color, live: true });
   const tMax = Math.max(120, ...runs.map(r => r.curve[r.curve.length - 1][0]));
   const X = t => L + (W - L - Rr) * t / tMax, Y = p => T + (H - T - B) * (1 - p / 100);
-  c.strokeStyle = 'rgba(31,78,140,0.12)'; c.lineWidth = 1; c.font = '500 10px "Martian Mono"'; c.fillStyle = '#6b7280';
+  c.strokeStyle = 'rgba(31,78,140,0.12)'; c.lineWidth = 1; c.font = '500 10px "Martian Mono", monospace'; c.fillStyle = '#6b7280';
   for (const p of [0, 25, 50, 75, 100]) { c.beginPath(); c.moveTo(L, Y(p) + .5); c.lineTo(W - Rr, Y(p) + .5); c.stroke(); c.textAlign = 'right'; c.fillText(p + '%', L - 4, Y(p) + 3); }
   const step = [30, 60, 120, 300, 600].find(s => (W - L - Rr) * s / tMax >= 46) || 600; c.textAlign = 'center';
   for (let t = 0; t <= tMax; t += step) c.fillText(t % 60 ? `${t}s` : `${t / 60}m`, X(t), H - 6);
@@ -1289,7 +1289,7 @@ function drawCoverChart() {
   }
   c.setLineDash([]);
   // legend, bottom-right inside the plot
-  c.font = '600 10px "Martian Mono"'; c.textAlign = 'right';
+  c.font = '600 10px "Martian Mono", monospace'; c.textAlign = 'right';
   runs.filter(r => !r.live).forEach((r, i) => { const y = H - B - 8 - i * 14, x = W - Rr - 4; c.fillStyle = 'rgba(255,255,255,0.9)'; c.fillRect(x - 170, y - 10, 172, 13); c.fillStyle = r.color; c.fillText(`${r.name} · ${r.pct.toFixed(1)}% · ${fmtTime(r.t)}`, x, y); });
 }
 function drawCoverage(c) {
@@ -1314,7 +1314,7 @@ function drawCoverage(c) {
     c.save(); c.fillStyle = (globalThis.SF_PAL?.paper || '#ffffff'); c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
     c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
     c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(b.pose.th) * r, Y + Math.sin(b.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke();
-    if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "Martian Mono"'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }
+    if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "Martian Mono", monospace'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }
     c.restore();
   }
 }
@@ -1323,6 +1323,7 @@ renderCoverStrats();
 // ── Arm (configuration space) ────────────────────────────────────
 const armHist = { rows: {}, rev: 0 };
 const armLab = new ArmLab($('#armcv'), { toast, change: lab => armTele(lab) });
+document.fonts.ready.then(() => armLab.draw()); // canvas text drawn before the web fonts arrive would stay in the fallback
 function armTele(lab = armLab) {
   const s = lab.stats, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`, deg = a => (ARM.ang(a) * 180 / Math.PI).toFixed(0);
   if (lab.method === 'line' && s.msg) status('Arm · straight hand line: ' + s.msg);
@@ -1336,17 +1337,18 @@ function armTele(lab = armLab) {
     cell('Start θ', `${deg(lab.start[0])}°, ${deg(lab.start[1])}°`),
     cell('Goal θ', `${deg(lab.goal[0])}°, ${deg(lab.goal[1])}°`),
     cell('Plan', s.ms != null ? s.ms.toFixed(1) : '—', 'ms'),
+    cell('Min clearance', s.ok && lab.minClear() != null ? lab.minClear().toFixed(0) : '—', '°', s.ok && lab.minClear() != null && lab.minClear() < 5 ? 'bad' : ''),
   ].join('');
   // per-method comparison (cleared when the scene changes)
   const key = (lab.method || 'astar') + (lab.smooth ? '+s' : '');
   if (lab.sceneRev !== armHist.rev) { armHist.rows = {}; armHist.rev = lab.sceneRev; }
-  if (s.ok && s.ms != null) armHist.rows[key] = { len: s.len, ms: s.ms, n: s.nodes ?? s.exp };
-  const names = { astar: 'A*', rrt: 'RRT', rrtc: 'RRT-Connect', line: 'Straight line' }, rows = Object.entries(armHist.rows);
+  if (s.ok && s.ms != null) armHist.rows[key] = { len: s.len, ms: s.ms, n: s.nodes ?? s.exp, clr: lab.minClear() };
+  const names = { astar: 'A*', safe: 'Safest', rrt: 'RRT', rrtc: 'RRT-Connect', line: 'Straight line' }, rows = Object.entries(armHist.rows);
   const best = Math.min(...rows.map(([, r]) => r.len));
-  $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
+  $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Clearance</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td class="${r.clr != null && r.clr === Math.max(...rows.map(([, q]) => q.clr ?? -1)) ? 'best' : ''}">${r.clr != null ? r.clr.toFixed(0) + '°' : '—'}</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
 $('#arm-plan').onclick = () => { armLab.seed = (armLab.seed || 0) + 1; armLab.plan(); };
-$('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
+$('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'safe') toast('Safest motion: A* where every step costs 1 + 6 / clearance, so the arm keeps its distance from collisions at the price of more joint travel'); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
 $('#arm-smooth').onchange = e => { armLab.smooth = e.target.checked; armLab.plan(); };
 $('#arm-rand').onclick = () => armLab.randomize(Math.floor(Math.random() * 1e6));
 $('#arm-swap').onclick = () => { [armLab.start, armLab.goal] = [armLab.goal, armLab.start]; armLab.cur = armLab.start.slice(); armLab.plan(); };

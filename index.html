@@ -252,7 +252,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <button class="btn" id="arm-swap" title="Swap start and goal">Swap ⇄</button>
       </div>
       <div class="row gap wrap">
-        <label class="field inline"><span>Planner</span><select id="arm-method"><option value="astar">A* on the C-space grid</option><option value="rrt">RRT</option><option value="rrtc">RRT-Connect</option><option value="line">Straight hand line (IK)</option></select></label>
+        <label class="field inline"><span>Planner</span><select id="arm-method"><option value="astar">A* on the C-space grid</option><option value="safe">Safest motion (A* + clearance cost)</option><option value="rrt">RRT</option><option value="rrtc">RRT-Connect</option><option value="line">Straight hand line (IK)</option></select></label>
         <label class="check"><input type="checkbox" id="arm-smooth"> Shortcut smoothing</label>
       </div>
       <div class="telemetry" id="arm-tele"></div>
