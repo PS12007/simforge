@@ -2,6 +2,7 @@ import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth } f
 import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, smoothPath } from './planners.js';
 import { Mission } from './robot.js';
 import { Slam } from './slam.js';
+import { Localizer } from './localize.js';
 import { Sheet, INK, ACC, COBALT } from './render.js';
 import { TEMPLATE, EXAMPLES } from './custom.js';
 
@@ -32,7 +33,7 @@ function afterMapChange(full) {
   S.world.start = nearestFree(S.inflated, S.world.start); S.world.goal = nearestFree(S.inflated, S.world.goal);
   sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
   S.custom = null; renderResults();
-  resetMission(); resetSlam();
+  resetMission(); resetSlam(); resetLoc();
   if (full) fit();
   if (v3 && S.view === '3d') v3.setWorld(S.world.grid, S.world.goal);
   if (S.mode === 'plan' && S.autoRun) runPlanners(false);
@@ -326,11 +327,14 @@ function paint(cx, cy, v) {
   }
 }
 function line(a, b, v) { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2) + 1; for (let i = 0; i <= n; i++) paint(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, v); }
+const undoStack = [];
+function snapshot() { undoStack.push({ c: S.world.grid.c.slice(), s: S.world.start.slice(), g: S.world.goal.slice() }); if (undoStack.length > 40) undoStack.shift(); }
+function undo() { const u = undoStack.pop(); if (!u) return toast('Nothing to undo'); S.world.grid.c.set(u.c); S.world.start = u.s; S.world.goal = u.g; afterMapChange(false); toast('Undone'); }
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   if (S.mode === 'bench') return;
   const p = cellAt(e); if (p[0] < 0 || p[1] < 0 || p[0] >= S.world.grid.w || p[1] >= S.world.grid.h) return;
-  cv.setPointerCapture(e.pointerId);
+  cv.setPointerCapture(e.pointerId); snapshot();
   const tool = e.button === 2 ? 'erase' : S.tool;
   drag = { tool, a: p, last: p };
   if (tool === 'wall' || tool === 'erase') { paint(p[0], p[1], tool === 'wall' ? 1 : 0); sheet.dirty = true; }
@@ -360,7 +364,7 @@ function moveMarker(which, p) {
 function setTool(t) { S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
 $$('#rail [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('[data-toggle=inflate]').onclick = () => { S.showInflate = !S.showInflate; $('[data-toggle=inflate]').classList.toggle('on', S.showInflate); sheet.dirty = true; };
-$('#clear').onclick = () => { const g = S.world.grid; g.c.fill(0); g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1); S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast('Blank sheet. Draw some walls.'); };
+$('#clear').onclick = () => { snapshot(); const g = S.world.grid; g.c.fill(0); g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1); S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast('Blank sheet. Draw some walls.'); };
 function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textContent = S.brush; }
 function setMode(m) {
   S.mode = m; app.dataset.mode = m;
@@ -369,25 +373,27 @@ function setMode(m) {
   const bench = m === 'bench'; $('#sheetwrap').hidden = bench; $('#report').hidden = !bench;
   const can3d = m === 'drive' || m === 'slam'; $('#viewswitch').hidden = !can3d; if (!can3d && S.view === '3d') setView('2d');
   if (bench) renderReport();
-  S.driving = S.driving && m === 'drive'; S.slamming = S.slamming && m === 'slam';
+  S.driving = S.driving && m === 'drive'; S.slamming = S.slamming && m === 'slam'; if (S.locRunning && m !== 'loc') { S.locRunning = false; setBtn('#loc-go', 'Resume', false); }
   if (S.mission && m !== 'drive') setBtn('#drive-go', 'Resume', false);
   if (S.slam && m !== 'slam') setBtn('#slam-go', 'Resume', false);
   sheet.clearTrace(); if (S.anim) { S.anim.k = 0; S.anim.e = 0; S.anim.done = false; }
   if (m !== 'plan' && m !== 'code') S.anim = null;
   if (m === 'plan' && S.results.length) replay(S.focus, true);
   requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
-  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm' }[m]);
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter' }[m]);
 }
 $$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key.toLowerCase();
-  if ('12345'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code'][+k - 1]);
+  if ('123456'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc'][+k - 1]);
+  else if (k === 'k' && S.mode === 'loc') $('#loc-kidnap').click();
+  else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 'c') $('#clear').click();
   else if (k === 'r') $('#reroll').click(); else if (k === '?') $('#guide').showModal();
-  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode })[S.mode](); }
+  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
 $('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed').value || 7);
@@ -435,6 +441,43 @@ $$('[data-export]').forEach(b => b.onclick = () => {
   if (b.dataset.export === 'poses') download('simforge_poses.csv', 't,x_m,y_m,theta_rad,v_mps,w_radps\n' + m.log.map(f => [f.t, sc(f.x), sc(f.y), f.th, sc(f.v), f.w].join(',')).join('\n'));
   if (b.dataset.export === 'scans') download('simforge_scans.csv', 't,' + Array.from({ length: m.lidar.beams }, (_, i) => 'r' + i).join(',') + '\n' + m.log.map(f => [f.t, ...f.ranges.map(sc)].join(',')).join('\n'));
 });
+
+// ── Localize (MCL) ───────────────────────────────────────────────
+S.loc = null; S.locRunning = false;
+function resetLoc() { S.locRunning = false; S.loc = null; if ($('#loc-go')) { setBtn('#loc-go', 'Start', false); updateLocTele(); drawLocChart(); } }
+function startLoc() {
+  if (!S.loc) S.loc = new Localizer(S.world, { n: +$('#loc-n').value, inject: $('#loc-inject').checked, seed: S.seed });
+  S.locRunning = !S.locRunning; setBtn('#loc-go', S.locRunning ? 'Pause' : 'Resume', S.locRunning);
+}
+$('#loc-go').onclick = startLoc; $('#loc-reset').onclick = resetLoc;
+$('#loc-kidnap').onclick = () => { if (!S.loc) startLoc(); (S.loc.kidnaps = S.loc.kidnaps || []).push(S.loc.t); S.loc.kidnap(); toast('Robot kidnapped. Watch the cloud lose it, then re-find it'); };
+$('#loc-n').oninput = () => { $('#loc-n-v').textContent = $('#loc-n').value; };
+$('#loc-n').onchange = () => { const run = S.locRunning; resetLoc(); if (run) startLoc(); };
+$('#loc-inject').onchange = () => { if (S.loc) S.loc.opts.inject = $('#loc-inject').checked; };
+function updateLocTele() {
+  const L = S.loc, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#loc-tele').innerHTML = [
+    cell('Status', !L ? 'idle' : L.converged ? (L.err < 2 ? 'localized' : 'wrong!') : 'searching', '', L ? (L.converged ? (L.err < 2 ? 'good' : 'bad') : '') : ''),
+    cell('Pos error', L ? (L.err * CELL_M).toFixed(2) : '—', 'm', L ? (L.err < 2 ? 'good' : 'bad') : ''),
+    cell('Heading err', L ? (L.errTh * 180 / Math.PI).toFixed(0) : '—', '°'),
+    cell('Spread', L ? (L.spread * CELL_M).toFixed(2) : '—', 'm'),
+    cell('Eff. sample', L && L.ess ? Math.round(L.ess) : '—', L ? ` / ${L.N}` : ''),
+    cell('Injected', L ? L.injected : '—'),
+  ].join('');
+}
+function drawLocChart() {
+  const cv = $('#loc-chart'); if (!cv) return; const c = cv.getContext('2d'), W = cv.width, H = cv.height;
+  c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, H);
+  c.strokeStyle = '#e8e2d3'; c.lineWidth = 1; c.font = '500 16px "IBM Plex Mono"'; c.fillStyle = '#8a8f96';
+  const ymax = 6; // metres (log-ish clamp)
+  for (const m of [0.5, 1, 2, 4]) { const y = H - 8 - Math.log1p(m) / Math.log1p(ymax) * (H - 20); c.beginPath(); c.moveTo(40, y); c.lineTo(W, y); c.stroke(); c.fillText(m + 'm', 2, y + 5); }
+  const L = S.loc; if (!L || L.history.length < 2) return;
+  const h = L.history, t0 = h[0][0], t1 = Math.max(t0 + 10, h.at(-1)[0]);
+  const X = t => 40 + (t - t0) / (t1 - t0) * (W - 44), Y = v => H - 8 - Math.min(1, Math.log1p(v * CELL_M) / Math.log1p(ymax)) * (H - 20);
+  c.setLineDash([4, 4]); c.strokeStyle = '#1f4e8c'; c.lineWidth = 2; c.beginPath(); h.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[2])) : c.moveTo(X(p[0]), Y(p[2]))); c.stroke(); c.setLineDash([]);
+  c.strokeStyle = ACC; c.lineWidth = 3; c.beginPath(); h.forEach((p, i) => i ? c.lineTo(X(p[0]), Y(p[1])) : c.moveTo(X(p[0]), Y(p[1]))); c.stroke();
+  for (const k of L.kidnaps || []) { if (k < t0) continue; c.strokeStyle = INK; c.lineWidth = 1.5; c.beginPath(); c.moveTo(X(k), 4); c.lineTo(X(k), H - 4); c.stroke(); c.fillStyle = INK; c.fillText('kidnap', X(k) + 4, 18); }
+}
 
 // ── 3D view ──────────────────────────────────────────────────────
 S.view = '2d'; let v3 = null, v3loading = null;
@@ -493,9 +536,10 @@ function frame(now) {
       for (let i = 0; i < steps && !S.slam.done; i++) S.slam.step(1 / 20);
       if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
     }
+    if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     draw(); draw3d();
-    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } }
+    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } }
   }
   requestAnimationFrame(frame);
 }
@@ -552,7 +596,22 @@ function draw() {
       hud([[`${(s.coverage() * 100).toFixed(0)}% explored`], [`ATE ${(s.ate() * CELL_M).toFixed(2)} m`, 'acc']]);
     } else { sheet.slamMap({ w: w.grid.w, h: w.grid.h, lo: new Float32Array(w.grid.w * w.grid.h) }, 0.9); sheet.robot({ x: w.start[0] + .5, y: w.start[1] + .5, th: 0 }); hud([['unknown world · press space']]); }
   }
-  if (S.mode !== 'slam') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
+  if (S.mode === 'loc') {
+    const L = S.loc;
+    if (L) {
+      c.save(); c.strokeStyle = 'rgba(31,78,140,0.55)'; c.lineWidth = 1; c.beginPath();
+      const len = Math.max(3, sheet.cp * 0.7), step = L.N > 3000 ? 2 : 1;
+      for (let i = 0; i < L.N; i += step) { const x = sheet.X(L.px[i]), y = sheet.Y(L.py[i]); c.moveTo(x, y); c.lineTo(x + Math.cos(L.pt[i]) * len, y + Math.sin(L.pt[i]) * len); }
+      c.stroke(); c.restore();
+      if (L.path) sheet.path(L.path, INK, { width: 1, dash: [4, 4], nodes: false, alpha: 0.4 });
+      sheet.robot(L.pose);
+      if ($('#loc-scan').checked) { c.fillStyle = ACC; const R = L.lidar; for (let i = 0; i < R.beams; i += 2) { const d = R.ranges[i]; if (d >= R.range - .01) continue; const a = L.est.th + R.angle(i); c.fillRect(sheet.X(L.est.x + Math.cos(a) * d) - 1.2, sheet.Y(L.est.y + Math.sin(a) * d) - 1.2, 2.4, 2.4); } }
+      sheet.robot(L.est, { color: ACC, ghost: true });
+      if (L.converged) sheet.leader(sheet.X(L.est.x), sheet.Y(L.est.y), L.err < 2 ? `localized ±${(L.spread * CELL_M).toFixed(2)} m` : 'confidently wrong', L.err < 2 ? '#2f7d4f' : ACC);
+      hud([[`${L.N} particles`], [L.converged ? 'converged' : 'searching…', 'acc']]);
+    } else hud([['press space · robot is lost']]);
+  }
+  if (S.mode !== 'slam' && S.mode !== 'loc') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
   if (S.hover && S.mode !== 'drive' && S.mode !== 'slam' && (S.tool === 'wall' || S.tool === 'erase')) sheet.cursor(S.hover[0], S.hover[1], S.brush, S.tool);
 }
 

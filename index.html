@@ -28,6 +28,7 @@
       <button data-mode="slam" title="SLAM (3)"><span>03</span>SLAM</button>
       <button data-mode="bench" title="Bench (4)"><span>04</span>Bench</button>
       <button data-mode="code" title="Code (5)"><span>05</span>Code</button>
+      <button data-mode="loc" title="Localize (6)"><span>06</span>Localize</button>
     </nav>
     <div class="world-pick">
       <label class="field"><span>Challenge</span><select id="challenge"></select></label>
@@ -166,6 +167,28 @@
       <div class="progress" id="bench-prog" hidden><div></div><span></span></div>
     </section>
 
+    <!-- LOCALIZE -->
+    <section data-for="loc" hidden>
+      <h2>Localize <em>where am I?</em></h2>
+      <p class="lede">The robot has the map but no idea where it is. Each blue tick is a guess, a <i>particle</i>. Guesses whose predicted LiDAR scan fits the real one survive. This is Monte-Carlo localization, the algorithm behind ROS <code>amcl</code>.</p>
+      <div class="row gap">
+        <button class="btn primary" id="loc-go">Start <kbd>Space</kbd></button>
+        <button class="btn" id="loc-kidnap" title="Teleport the robot without telling it (K)">Kidnap robot <kbd>K</kbd></button>
+        <button class="btn" id="loc-reset">Reset</button>
+      </div>
+      <div class="row gap wrap">
+        <label class="field grow"><span>Particles <b id="loc-n-v">2000</b></span><input type="range" id="loc-n" min="200" max="6000" step="100" value="2000"></label>
+        <label class="field inline"><span>Speed</span><select id="loc-speed"><option value="1">1×</option><option value="2" selected>2×</option><option value="4">4×</option></select></label>
+      </div>
+      <div class="row gap wrap">
+        <label class="check"><input type="checkbox" id="loc-inject" checked> Random-particle injection</label>
+        <label class="check"><input type="checkbox" id="loc-scan" checked> Scan at estimate</label>
+      </div>
+      <div class="telemetry" id="loc-tele"></div>
+      <div class="scope-wrap"><canvas id="loc-chart" width="600" height="180"></canvas><div class="scope-cap">position error (m) ━ · particle spread ┄ · time →</div></div>
+      <p class="note">Try the Warehouse or Needle Gap: symmetric layouts can make the cloud lock onto a mirror-image pose until a distinctive feature comes into view. Injection lets it recover from a kidnap.</p>
+    </section>
+
     <!-- CODE -->
     <section data-for="code" hidden>
       <h2>Your algorithm <em>upload</em></h2>
@@ -193,9 +216,9 @@
     <div class="cols">
       <div>
         <h4>Modes</h4>
-        <p><kbd>1</kbd> Plan: race planners on the map.<br><kbd>2</kbd> Drive: a robot runs a mission with live LiDAR.<br><kbd>3</kbd> SLAM: explore an unknown world and map it.<br><kbd>4</kbd> Bench: the standardized leaderboard.<br><kbd>5</kbd> Code: bring your own algorithm.</p>
+        <p><kbd>1</kbd> Plan: race planners on the map.<br><kbd>2</kbd> Drive: a robot runs a mission with live LiDAR.<br><kbd>3</kbd> SLAM: explore an unknown world and map it.<br><kbd>4</kbd> Bench: the standardized leaderboard.<br><kbd>5</kbd> Code: bring your own algorithm.<br><kbd>6</kbd> Localize: particle-filter localization.</p>
         <h4>Editing</h4>
-        <p><kbd>W</kbd> wall · <kbd>E</kbd> erase · <kbd>B</kbd> box · <kbd>S</kbd> start · <kbd>G</kbd> goal<br><kbd>[</kbd> <kbd>]</kbd> brush size · <kbd>I</kbd> safety margin · <kbd>C</kbd> clear · <kbd>R</kbd> reroll seed<br>Right-drag erases with any tool.</p>
+        <p><kbd>W</kbd> wall · <kbd>E</kbd> erase · <kbd>B</kbd> box · <kbd>S</kbd> start · <kbd>G</kbd> goal<br><kbd>Ctrl Z</kbd> undo · <kbd>[</kbd> <kbd>]</kbd> brush size · <kbd>I</kbd> safety margin · <kbd>C</kbd> clear · <kbd>R</kbd> reroll seed<br>Right-drag erases with any tool.</p>
       </div>
       <div>
         <h4>Reading the sheet</h4>
