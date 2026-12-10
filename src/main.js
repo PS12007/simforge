@@ -124,7 +124,7 @@ function startRace() {
     if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const x = st[0] + dx, y = st[1] + dy;
     if (!S.inflated.get(x, y) && !slots.some(q => Math.hypot(q[0] - x, q[1] - y) < 3)) slots.push([x, y]);
   }
-  S.race = ps.map((p, i) => ({ p, m: new Mission({ ...S.world, start: slots[i] || st }, { planner: p.id, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value }) }));
+  S.race = ps.map((p, i) => ({ p, m: new Mission({ ...S.world, start: slots[i] || st }, { planner: p.id, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value, ...sensorOpts() }) }));
   S.mission = S.race[0].m; S.driving = true; setBtn('#drive-go', 'Pause', true); $('#raceboard').hidden = false;
   toast(`Race: ${ps.map(p => p.name).join(' vs ')}`);
 }
@@ -150,12 +150,18 @@ function renderRaceboard() {
 function remaining(m) { const p = m.path; if (!p || !p.length) return Infinity; let L = Math.hypot(p[Math.min(m.idx, p.length - 1)][0] - m.pose.x, p[Math.min(m.idx, p.length - 1)][1] - m.pose.y); for (let i = m.idx + 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; }
 function startMission() {
   if (S.race) { if (S.race.every(r => r.m.done)) return startRace(); S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving); return; }
-  if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value });
+  if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value, ...sensorOpts() });
   S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving);
 }
 $('#drive-go').onclick = startMission;
 $('#drive-reset').onclick = resetMission;
 $('#drive-planner').onchange = resetMission; $('#drive-ctl').onchange = () => { resetMission(); toast($('#drive-ctl').value === 'dwa' ? 'DWA: samples (v, ω) arcs each 0.1 s and picks the safest one that makes progress' : 'Pure pursuit: chases a carrot point on the global path'); }; $('#drive-movers').onchange = resetMission;
+const SENSOR_PRESETS = { lab: [0.04, 0, 0, 1], std: [0.12, 0, 0, 1], dusty: [0.4, 0.1, 0.02, 2], broken: [1, 0.3, 0.06, 3] };
+function sensorOpts() { return { noise: +$('#sens-noise').value, dropout: +$('#sens-drop').value, phantom: +$('#sens-ghost').value, filter: +$('#sens-filter').value }; }
+$('#sens-preset').onchange = e => { const p = SENSOR_PRESETS[e.target.value]; if (!p) return; ['#sens-noise', '#sens-drop', '#sens-ghost', '#sens-filter'].forEach((id, i) => $(id).value = String(p[i])); resetDriveForSensor(); };
+['#sens-noise', '#sens-drop', '#sens-ghost', '#sens-filter'].forEach(id => $(id).addEventListener('change', () => { $('#sens-preset').value = 'custom'; resetDriveForSensor(); }));
+function resetDriveForSensor() { if (S.mission && !S.driving) { S.mission = null; S.race = null; draw(); updateDriveTele(); } toast('Sensor settings apply to the next mission'); }
+
 function updateDriveTele() {
   const m = S.mission, s = m ? m.summary() : null;
   const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
@@ -168,7 +174,7 @@ function updateDriveTele() {
     cell('Bumps', s ? s.collisions : '—', '', s && s.collisions ? 'bad' : ''),
     cell('Min clear', s && isFinite(s.minClear) ? fmtM(s.minClear) : '—', 'm'),
     cell('Speed', m ? fmtM(m.lastV || 0) : '—', 'm/s'),
-    cell('Frames', m ? m.log.length : '—', $('#drive-record').checked ? ' rec' : ''),
+    cell('Ghost marks', m ? m.ghosts : '—', '', m && m.ghosts ? 'bad' : ''),
   ].join('');
 }
 function drawScope() {

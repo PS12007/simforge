@@ -114,6 +114,15 @@
         <label class="check"><input type="checkbox" id="drive-record"> Record dataset</label>
         <label class="check" title="In a race, robots sense each other and must negotiate traffic"><input type="checkbox" id="drive-interact" checked> Robots see each other</label>
       </div>
+      <div class="sensor-box">
+        <div class="sb-head"><span>LiDAR quality</span><select id="sens-preset"><option value="lab">Lab · clean</option><option value="std" selected>Standard</option><option value="dusty">Dusty warehouse</option><option value="broken">Failing sensor</option><option value="custom">Custom</option></select></div>
+        <div class="row gap">
+          <label class="field"><span>Noise σ</span><select id="sens-noise"><option value="0">0</option><option value="0.04">1cm</option><option value="0.12" selected>3cm</option><option value="0.4">10cm</option><option value="1">25cm</option></select></label>
+          <label class="field"><span>Dropout</span><select id="sens-drop"><option value="0" selected>0%</option><option value="0.1">10%</option><option value="0.3">30%</option><option value="0.6">60%</option></select></label>
+          <label class="field"><span>Phantoms</span><select id="sens-ghost"><option value="0" selected>0%</option><option value="0.005">0.5%</option><option value="0.02">2%</option><option value="0.06">6%</option></select></label>
+          <label class="field" title="A cell is only marked occupied after this many LiDAR hits: filters phantoms, reacts slower"><span>Hit filter</span><select id="sens-filter"><option value="1" selected>off</option><option value="2">2 hits</option><option value="3">3 hits</option><option value="5">5 hits</option></select></label>
+        </div>
+      </div>
       <div class="row gap">
         <button class="btn primary" id="drive-go">Start mission <kbd>Space</kbd></button>
         <button class="btn" id="drive-race" title="All planners selected in Plan drive the same mission at once">Race planners</button>

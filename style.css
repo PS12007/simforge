@@ -311,3 +311,11 @@ dialog::backdrop { background: rgba(241,237,226,.7); backdrop-filter: blur(2px);
 .tour-n { font: 600 10px var(--mono); color: var(--acc); letter-spacing: .12em; }
 .tour-btns { display: flex; gap: 6px; align-items: center; } .tour-btns span { flex: 1; }
 #cam { width: 100%; display: block; image-rendering: pixelated; border: 1px solid var(--rule2); }
+
+.sensor-box { border: 1px dashed var(--rule2); padding: 8px 10px 10px; margin: 4px 0 10px; background: var(--card); }
+.sb-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
+.sb-head span { font: 600 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--ink3); }
+.sb-head select { font: 500 12px var(--sans); border: 0; border-bottom: 1px solid var(--ink); background: none; padding: 2px 0; }
+.sensor-box .row .field { flex: 1; min-width: 0; } .sensor-box select { width: 100%; }
+.sb-head span { white-space: nowrap; }
+.sensor-box .row { gap: 6px; } .sensor-box .row select { font-size: 12px; padding: 5px 4px; }

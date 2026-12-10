@@ -22,12 +22,15 @@ export function castRay(g, x, y, a, max) {
 }
 
 export class Lidar {
-  constructor({ beams = 180, range = 40, noise = 0.03, fov = Math.PI * 2 } = {}) { Object.assign(this, { beams, range, noise, fov }); this.ranges = new Float32Array(beams); }
+  constructor({ beams = 180, range = 40, noise = 0.03, fov = Math.PI * 2, dropout = 0, phantom = 0 } = {}) { Object.assign(this, { beams, range, noise, fov, dropout, phantom }); this.ranges = new Float32Array(beams); }
   angle(i) { return -this.fov / 2 + (this.fov * (i + 0.5)) / this.beams; }
   scan(g, pose, r) {
     for (let i = 0; i < this.beams; i++) {
       let d = castRay(g, pose.x, pose.y, pose.th + this.angle(i), this.range);
       if (d < this.range && this.noise) d = Math.max(0, d + gauss(r) * this.noise * (1 + d * 0.05));
+      // degraded sensor: dropouts return nothing (max range), phantoms are spurious short returns (dust, glare, multipath)
+      if (this.dropout && r() < this.dropout) d = this.range;
+      else if (this.phantom && r() < this.phantom) d = Math.min(d, 2 + r() * 12);
       this.ranges[i] = d;
     }
     return this.ranges;
@@ -105,7 +108,8 @@ export class Mission {
     this.truth = new Grid(this.base.w, this.base.h);
     this.opts = { planner: 'astar', vmax: 6, movers: true, inflate: 1, noise: 0.03, beams: 180, controller: 'pp', ...opts };
     this.vel = { v: 0, w: 0 }; this.dwaT = 0; this.cmd = { v: 0, w: 0 };
-    this.lidar = new Lidar({ beams: this.opts.beams, noise: this.opts.noise });
+    this.lidar = new Lidar({ beams: this.opts.beams, noise: this.opts.noise, dropout: this.opts.dropout || 0, phantom: this.opts.phantom || 0 });
+    this.evidence = new Uint8Array(this.base.c.length); this.ghosts = 0; // hit counts per cell (for the N-hit filter) · cells marked that were actually free
     this.rand = (() => { let a = 99; return () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296); })();
     // Known map = static map (robots are given the floor plan) + sensed obstacles
     this.sensed = new Uint8Array(this.base.c.length); // 1 = sensed occupied
@@ -154,8 +158,10 @@ export class Mission {
         // ignore returns from the known floor plan (anything within one cell of a static wall)
         let nearWall = false;
         for (let dy = -1; dy <= 1 && !nearWall; dy++) for (let dx = -1; dx <= 1; dx++) if (base.get(cx + dx, cy + dy)) { nearWall = true; break; }
-        if (!nearWall && g.inside(cx, cy) && !this.sensed[cy * w + cx]) {
-          this.sensed[cy * w + cx] = 1;
+        const need = this.opts.filter || 1, ci = cy * w + cx;
+        if (!nearWall && g.inside(cx, cy) && !this.sensed[ci] && ++this.evidence[ci] >= need) {
+          this.sensed[ci] = 1; this.evidence[ci] = 0;
+          if (!this.truth.get(cx, cy) && !this.truth.get(cx + 1, cy) && !this.truth.get(cx - 1, cy) && !this.truth.get(cx, cy + 1) && !this.truth.get(cx, cy - 1)) this.ghosts++;
           for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const qx = cx + dx, qy = cy + dy; if (g.inside(qx, qy) && g.c[qy * w + qx] === 0) { g.c[qy * w + qx] = dy || dx ? 2 : 1; changed.push(qy * w + qx); } }
           g.c[cy * w + cx] = 1;
         }
@@ -164,6 +170,7 @@ export class Mission {
       const n = Math.floor(d * 1.5);
       for (let k = 2; k < n - 1; k++) {
         const t = (k / n) * d, qx = Math.floor(x + Math.cos(a) * t), qy = Math.floor(y + Math.sin(a) * t), q = qy * w + qx;
+        if (this.evidence[q]) this.evidence[q] = 0;
         if (this.sensed[q]) { this.sensed[q] = 0; this.uninflate(qx, qy, changed); }
       }
     }

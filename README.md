@@ -61,6 +61,7 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 - **Episodes**: tick *Record dataset* in Drive to get a time-stamped pose, command (v, ω) and every LiDAR range at 30 Hz, in metres. Export as JSON, poses CSV or scans CSV.
 - **Benchmarks**: one CSV row per run.
 - **Import**: any PNG/JPG floor plan; dark pixels become walls.
+- **LiDAR quality** (Drive): add range noise, dropouts and phantom returns (dust, glare), or pick a preset (Lab, Standard, Dusty warehouse, Failing sensor). A *hit filter* marks a cell only after N returns. *Ghost marks* counts cells the robot marked as obstacles that were actually free. With a dusty sensor on Office Floor, the 2-hit filter cuts ghost marks from about 9,500 to about 220 per run, and replans from 324 to 19.
 - **Forward camera** (Drive): a 70° first-person view cast from the robot, with a depth-image strip underneath. Forklifts show up yellow.
 - **Shareable leaderboard card**: after a Bench run, *Share card .png* saves a 1200×630 drafting-style image of the leaderboard.
 - **Guided tour**: a 1-minute tour with spotlighted steps on the first visit, or from the help dialog.
