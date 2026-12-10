@@ -6,6 +6,7 @@ import { Localizer } from './localize.js';
 import { Sheet, INK, ACC, COBALT } from './render.js';
 import { TEMPLATE, EXAMPLES } from './custom.js';
 import { dijkstraField } from './hybrid.js';
+import { startTour } from './tour.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -762,4 +763,7 @@ if (hash.startsWith('map=')) {
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
 window.simforge = { S, sheet, setMode, runPlanners, loadChallenge };
-if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(() => $('#guide').showModal(), 600); }
+const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.autoRun = true; runPlanners(a); } });
+$('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
+window.simforge.tour = tour;
+if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(tour, 700); }
