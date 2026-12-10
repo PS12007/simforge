@@ -114,7 +114,9 @@ export class Mission {
     // Known map = static map (robots are given the floor plan) + sensed obstacles
     this.sensed = new Uint8Array(this.base.c.length); // 1 = sensed occupied
     this.known = this.base.inflate(this.opts.inflate);
-    this.start = world.start; this.goal = world.goal;
+    this.start = world.start;
+    // stops: waypoints in order, then the goal. `goal` is always the current target.
+    this.stops = [...(world.waypoints || []), world.goal]; this.si = 0; this.goal = this.stops[0]; this.stopTimes = [];
     this.pose = { x: world.start[0] + 0.5, y: world.start[1] + 0.5, th: Math.atan2(world.goal[1] - world.start[1], world.goal[0] - world.start[0]) };
     this.t = 0; this.dist = 0; this.replans = 0; this.planMs = 0; this.collisions = 0; this.minClear = Infinity; this.done = false; this.failed = false;
     this.trail = [[this.pose.x, this.pose.y]]; this.idx = 0; this.log = []; this.hits = [];
@@ -203,6 +205,7 @@ export class Mission {
     this.composeTruth();
     this.lidar.scan(this.truth, this.pose, this.rand);
     const changed = this.integrate();
+    if (this.si < this.stops.length - 1 && Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1.5) this.nextStop();
     if (changed.length) {
       if (this.dstar) this.dstar.changed(changed);
       if (this.pathBlocked()) this.replan();
@@ -229,7 +232,9 @@ export class Mission {
     this.vel = { v: c.v, w: c.w };
     this.idx = c.idx;
     if (c.done && this.path.length) {
-      if (Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1) { this.done = true; return; }
+      // end of the path near an intermediate stop counts as visiting it (sensed traffic can wall off the exact cell)
+      if (Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 2.5 && this.si < this.stops.length - 1) { this.nextStop(); return; }
+      if (Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1) { this.stopTimes.push(this.t); this.done = true; return; }
       this.replan();
     }
     if (!this.path.length) { this.stuck += dt; if (this.stuck > 1) { this.stuck = 0; this.replan(); } c.v = 0; c.w = 0; }
@@ -257,6 +262,7 @@ export class Mission {
     if (record) this.log.push({ t: +this.t.toFixed(3), x: +this.pose.x.toFixed(3), y: +this.pose.y.toFixed(3), th: +this.pose.th.toFixed(4), v: +c.v.toFixed(3), w: +c.w.toFixed(3), ranges: Array.from(this.lidar.ranges, r => +r.toFixed(3)) });
     if (this.t > 240) { this.failed = true; this.done = true; }
   }
+  nextStop() { this.stopTimes.push(this.t); this.si++; this.goal = this.stops[this.si]; this.dstar = null; this.replan(true); }
   summary() {
     return { time: this.t, dist: this.dist, replans: this.replans, planMs: this.planMs, collisions: this.collisions, minClear: this.minClear, reached: this.done && !this.failed, planned: pathLength(this.path || []) };
   }

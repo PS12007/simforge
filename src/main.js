@@ -7,6 +7,7 @@ import { Sheet, INK, ACC, COBALT } from './render.js';
 import { TEMPLATE, EXAMPLES } from './custom.js';
 import { dijkstraField } from './hybrid.js';
 import { startTour } from './tour.js';
+import { optimizeOrder } from './waypoints.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const app = $('#app'), sheet = new Sheet($('#sheet'));
@@ -33,6 +34,8 @@ function loadChallenge(id, seed, keepHash) {
 function afterMapChange(full) {
   S.inflated = S.world.grid.inflate(1); S.mapRev = (S.mapRev || 0) + 1;
   S.world.start = nearestFree(S.inflated, S.world.start); S.world.goal = nearestFree(S.inflated, S.world.goal);
+  if (S.world.waypoints) S.world.waypoints = S.world.waypoints.filter(q => !S.inflated.get(q[0], q[1]));
+  if ($('#wp-info')) waypointsChanged();
   sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
   S.custom = null; renderResults();
   resetMission(); resetSlam(); resetLoc();
@@ -169,7 +172,7 @@ function updateDriveTele() {
   $('#drive-tele').innerHTML = [
     cell('Time', s ? s.time.toFixed(1) : '—', 's'),
     cell('Distance', s ? fmtM(s.dist) : '—', 'm'),
-    cell('Status', !m ? 'idle' : m.done ? (m.failed ? 'timeout' : 'arrived') : S.driving ? 'driving' : 'paused', '', m && m.done ? (m.failed ? 'bad' : 'good') : ''),
+    cell('Status', !m ? 'idle' : m.done ? (m.failed ? 'timeout' : 'arrived') : !S.driving ? 'paused' : m.stops.length > 1 ? `stop ${m.si + 1}/${m.stops.length}` : 'driving', '', m && m.done ? (m.failed ? 'bad' : 'good') : ''),
     cell('Replans', s ? s.replans : '—'),
     cell('Plan CPU', s ? s.planMs.toFixed(0) : '—', 'ms'),
     cell('Bumps', s ? s.collisions : '—', '', s && s.collisions ? 'bad' : ''),
@@ -427,6 +430,7 @@ cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   if (S.mode === 'bench') return;
   const p = cellAt(e); if (p[0] < 0 || p[1] < 0 || p[0] >= S.world.grid.w || p[1] >= S.world.grid.h) return;
+  if (S.tool === 'waypoint' && e.button === 0) { toggleWaypoint(p); return; }
   cv.setPointerCapture(e.pointerId); snapshot();
   const tool = e.button === 2 ? 'erase' : S.tool;
   drag = { tool, a: p, last: p };
@@ -491,7 +495,50 @@ function drawContours(c) {
 }
 
 // ── tools & keys ─────────────────────────────────────────────────
+// ── waypoints (multi-stop missions) ──────────────────────────────
+function wps() { return S.world.waypoints || (S.world.waypoints = []); }
+function toggleWaypoint(p) {
+  const c = [Math.floor(p[0]), Math.floor(p[1])], W = wps();
+  const hit = W.findIndex(q => Math.hypot(q[0] - c[0], q[1] - c[1]) < 2.5);
+  if (hit >= 0) W.splice(hit, 1);
+  else if (S.inflated.get(c[0], c[1])) return toast('Stops must be on free floor');
+  else if (W.length >= 12) return toast('Up to 12 stops');
+  else W.push(c);
+  waypointsChanged();
+}
+function waypointsChanged() {
+  const W = wps(), n = W.length;
+  $('#wp-info').innerHTML = n ? `${n} stop${n > 1 ? 's' : ''} · ${tourStraight() * 0.25 || 0 ? (tourStraight() * 0.25).toFixed(0) : 0} m as the crow flies` : 'none · press <kbd>P</kbd> and click the sheet';
+  $('#wp-opt').disabled = n < 2; $('#wp-clear').disabled = !n;
+  if (!S.driving) { S.mission = null; S.race = null; updateDriveTele(); }
+}
+function tourStraight() { const P = [S.world.start, ...wps(), S.world.goal]; let L = 0; for (let i = 1; i < P.length; i++) L += Math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1]); return L; }
+$('#wp-add').onclick = () => setTool(S.tool === 'waypoint' ? 'wall' : 'waypoint');
+$('#wp-clear').onclick = () => { S.world.waypoints = []; waypointsChanged(); };
+$('#wp-opt').onclick = () => {
+  const W = wps(), r = optimizeOrder(S.inflated, S.world.start, W, S.world.goal);
+  if (!r.reachable) return toast('Some stop is unreachable');
+  S.world.waypoints = r.order.map(i => W[i]); waypointsChanged();
+  const pct = (1 - r.after / r.before) * 100;
+  toast(pct > 0.05 ? `Tour ${fmtM(r.before)} m → ${fmtM(r.after)} m (−${pct.toFixed(0)}%) · ${r.exact ? 'exact search' : 'nearest-neighbour + 2-opt'}` : `Already optimal: ${fmtM(r.after)} m`);
+};
+function drawWaypoints() {
+  const W = S.world.waypoints; if (!W || !W.length || S.mode === 'slam' || S.mode === 'loc' || S.mode === 'bench') return;
+  const c = sheet.ctx, m = S.mode === 'drive' ? (S.race ? S.race[0].m : S.mission) : null, done = m ? m.si : 0;
+  const P = [S.world.start, ...W, S.world.goal].map(q => [sheet.X(q[0] + .5), sheet.Y(q[1] + .5)]);
+  c.save(); c.setLineDash([2, 5]); c.strokeStyle = 'rgba(31,78,140,0.45)'; c.lineWidth = 1.2; c.beginPath(); P.forEach((q, i) => i ? c.lineTo(q[0], q[1]) : c.moveTo(q[0], q[1])); c.stroke(); c.setLineDash([]);
+  W.forEach((q, i) => {
+    const x = sheet.X(q[0] + .5), y = sheet.Y(q[1] + .5), r = Math.max(7, sheet.cp * 1.1), past = i < done;
+    c.globalAlpha = past ? 0.35 : 1;
+    c.fillStyle = past ? '#fbf9f3' : '#1f4e8c'; c.strokeStyle = '#1f4e8c'; c.lineWidth = 1.5;
+    c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.fill(); c.stroke();
+    c.fillStyle = past ? '#1f4e8c' : '#fff'; c.font = `700 ${Math.max(9, r * 0.95) | 0}px "IBM Plex Mono"`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x, y + .5);
+  });
+  c.restore();
+}
+
 function setTool(t) {
+  $('#wp-add').classList.toggle('on', t === 'waypoint');
   if (t === 'terrain' && S.tool === 'terrain') { S.terrain = (S.terrain + 2) % 3; setTerrainChip(); toast(`Terrain brush: ${TERRAIN[S.terrain].name} (×${TERRAIN[S.terrain].k} cost)`); }
   S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
 $$('#rail [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
@@ -525,7 +572,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
-  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === '?') $('#guide').showModal();
+  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
@@ -662,7 +709,7 @@ function renderLibrary() {
     card.onclick = e => {
       if (e.target.dataset.del) { const l = libLoad(); l.splice(+e.target.dataset.del, 1); localStorage.setItem('sf.lib', JSON.stringify(l)); renderLibrary(); return; }
       if (it.builtin) loadChallenge(it.builtin, 7);
-      else { S.world = { grid: Grid.fromJSON(it.grid), start: it.start.slice(), goal: it.goal.slice(), movers: (it.movers || []).map(m => ({ ...m })) }; S.ch = 'custom'; $('#tb-name').textContent = it.name; $('#tb-code').textContent = 'U-' + String(it.idx + 1).padStart(2, '0'); afterMapChange(true); }
+      else { S.world = { grid: Grid.fromJSON(it.grid), start: it.start.slice(), goal: it.goal.slice(), movers: (it.movers || []).map(m => ({ ...m })), waypoints: (it.waypoints || []).map(q => q.slice()) }; S.ch = 'custom'; $('#tb-name').textContent = it.name; $('#tb-code').textContent = 'U-' + String(it.idx + 1).padStart(2, '0'); afterMapChange(true); }
       $('#libdlg').close(); toast(`Loaded “${it.name}”`);
     };
     grid.appendChild(card);
@@ -671,7 +718,7 @@ function renderLibrary() {
 $('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
 $('#lib-save').onclick = () => {
   const name = $('#lib-name').value.trim() || `Map ${libLoad().length + 1}`, w = S.world;
-  const l = libLoad(); l.unshift({ name, at: Date.now(), grid: w.grid.toJSON(), start: w.start, goal: w.goal, movers: w.movers.map(m => ({ ...m })) });
+  const l = libLoad(); l.unshift({ name, at: Date.now(), grid: w.grid.toJSON(), start: w.start, goal: w.goal, movers: w.movers.map(m => ({ ...m })), waypoints: (w.waypoints || []).map(q => q.slice()) });
   localStorage.setItem('sf.lib', JSON.stringify(l.slice(0, 40))); renderLibrary(); toast(`Saved “${name}”`);
 };
 
@@ -826,6 +873,7 @@ function draw() {
       hud([[`${L.N} particles`], [L.converged ? 'converged' : 'searching…', 'acc']]);
     } else hud([['press space · robot is lost']]);
   }
+  drawWaypoints();
   if (S.mode !== 'slam' && S.mode !== 'loc') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
   if (S.hover && S.mode !== 'drive' && S.mode !== 'slam' && (S.tool === 'wall' || S.tool === 'erase')) sheet.cursor(S.hover[0], S.hover[1], S.brush, S.tool);
 }

@@ -124,6 +124,10 @@
           <label class="field" title="A cell is only marked occupied after this many LiDAR hits: filters phantoms, reacts slower"><span>Hit filter</span><select id="sens-filter"><option value="1" selected>off</option><option value="2">2 hits</option><option value="3">3 hits</option><option value="5">5 hits</option></select></label>
         </div>
       </div>
+      <div class="wp-box">
+        <div class="wp-top"><span class="wp-lab">Stops</span><span id="wp-info">none · press <kbd>P</kbd> and click the sheet</span></div>
+        <div class="row gap"><button class="btn sm" id="wp-add">Add stops <kbd>P</kbd></button><button class="btn sm" id="wp-opt" disabled>Optimize order</button><button class="btn sm" id="wp-clear" disabled>Clear</button></div>
+      </div>
       <div class="row gap">
         <button class="btn primary" id="drive-go">Start mission <kbd>Space</kbd></button>
         <button class="btn" id="drive-race" title="All planners selected in Plan drive the same mission at once">Race planners</button>
