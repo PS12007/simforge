@@ -50,5 +50,8 @@ export function qlearn(g, start, goal, opts = {}) {
   const ok = s === gi;
   // exploration trace: cells ordered by visit count (most-visited first)
   const cells = free.filter(i => visits[i] > 0).sort((a, b) => visits[b] - visits[a]);
-  return { ok, path: ok ? path : path, cells, edges: [], expanded: episodes, ms: performance.now() - t0, curve, reachedFrac: reached / episodes };
+  // learned state values V(s) = max_a Q(s,a) and greedy policy, for the heatmap overlay
+  const values = new Float32Array(N).fill(NaN), policy = new Int8Array(N).fill(-1);
+  for (const s0 of free) if (visits[s0] > 0 || s0 === sy * W + sx) { const a = argmax(s0); values[s0] = Q[s0 * 8 + a] + phi[s0]; policy[s0] = a; } // undo shaping: V*(s) = V_shaped(s) + Φ(s)
+  return { values, policy, ok, path: ok ? path : path, cells, edges: [], expanded: episodes, ms: performance.now() - t0, curve, reachedFrac: reached / episodes };
 }

@@ -342,7 +342,7 @@ export const PLANNERS = [
   { id: 'rrtstar', name: 'RRT*', fam: 'sampling', fn: rrtstar, color: '#285e61', blurb: 'RRT plus choose-parent and rewiring. Asymptotically optimal.' },
   { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#975a16', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
   { id: 'hybrid', name: 'Hybrid A*', fam: 'kinematic', fn: hybridAstar, color: '#0f766e', blurb: 'A* over (x, y, θ) with car-like arcs (min turn radius 0.8 m), forward and reverse. Paths a real car can drive, including three-point turns.' },
-  { id: 'qlearn', name: 'Q-learning', fam: 'learning', fn: qlearn, color: '#b83280', blurb: 'Tabular RL agent trained from scratch on this map (1,500 episodes, potential-based shaping), then follows its greedy policy.' },
+  { id: 'qlearn', name: 'Q-learning', fam: 'learning', fn: qlearn, color: '#b83280', blurb: 'Tabular RL agent trained from scratch on this map (1,500 episodes, potential-based shaping), then follows its greedy policy. Replay shows the learned value map V(s) and policy arrows.' },
   { id: 'prm', name: 'PRM', fam: 'sampling', fn: prm, color: '#2c5282', blurb: 'Build a roadmap of random free samples, then search it.' },
 ];
 export const plannerById = id => PLANNERS.find(p => p.id === id);

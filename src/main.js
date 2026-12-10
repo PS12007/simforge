@@ -591,6 +591,22 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+function drawValueMap(c, r) {
+  // V(s) heat (magenta = high value / close to goal in learned terms) + policy arrows
+  const g = S.world.grid, W = g.w, v = r.values; let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < v.length; i++) if (!isNaN(v[i])) { lo = Math.min(lo, v[i]); hi = Math.max(hi, v[i]); }
+  const cp = sheet.cp; c.save();
+  for (let i = 0; i < v.length; i++) {
+    if (isNaN(v[i])) continue; const f = (v[i] - lo) / (hi - lo || 1);
+    c.fillStyle = `rgba(184,50,128,${(0.06 + f * 0.42).toFixed(3)})`; c.fillRect(sheet.X(i % W), sheet.Y((i / W) | 0), cp, cp);
+  }
+  const D = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+  if (cp >= 7) { c.strokeStyle = 'rgba(27,36,48,0.45)'; c.lineWidth = 0.9; c.beginPath();
+    for (let y = 1; y < g.h; y += 2) for (let x = 1; x < W; x += 2) { const a = r.policy[y * W + x]; if (a < 0) continue; const [dx, dy] = D[a], n = Math.hypot(dx, dy), cx = sheet.X(x + 0.5), cy = sheet.Y(y + 0.5), L = cp * 0.7;
+      const ex = cx + dx / n * L, ey = cy + dy / n * L; c.moveTo(cx - dx / n * L * 0.3, cy - dy / n * L * 0.3); c.lineTo(ex, ey); const ang = Math.atan2(dy, dx); c.moveTo(ex, ey); c.lineTo(ex - Math.cos(ang - 0.5) * 3, ey - Math.sin(ang - 0.5) * 3); c.moveTo(ex, ey); c.lineTo(ex - Math.cos(ang + 0.5) * 3, ey - Math.sin(ang + 0.5) * 3); }
+    c.stroke(); }
+  c.restore();
+}
 function drawCarTrace(c, r, color) {
   // car footprints (0.5 m × 0.3 m) every few poses; reverse legs drawn hollow + dashed
   const cp = sheet.cp, Lc = 2.0 * cp, Wc = 1.2 * cp;
@@ -610,6 +626,7 @@ function draw() {
   if (S.mode === 'plan') {
     const focus = S.results.find(x => x.p.id === S.focus);
     for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });
+    if (focus && focus.r.values && (!S.anim || S.anim.done)) drawValueMap(c, focus.r);
     if (focus && focus.r.ok && focus.r.headings && (!S.anim || S.anim.done)) drawCarTrace(c, focus.r, focus.p.color);
     if (focus && focus.r.ok && (!S.anim || S.anim.done)) sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m` });
     if (!S.results.length) sheet.dimension([w.start[0] + .5, w.start[1] + .5], [w.goal[0] + .5, w.goal[1] + .5], `${fmtM(Math.hypot(w.goal[0] - w.start[0], w.goal[1] - w.start[1]))} m line of sight`);
