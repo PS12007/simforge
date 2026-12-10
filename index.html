@@ -297,7 +297,13 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
           <label class="check"><input type="checkbox" id="q-poly" checked> Support polygon + centre of mass</label>
           <label class="check"><input type="checkbox" id="q-prints" checked> Footprints</label>
           <label class="check" title="Walk only: shift the body over the three planted feet before each step"><input type="checkbox" id="q-sway" checked> Body sway</label>
+        </div>
+        <div class="row gap wrap">
+          <label class="check" title="A* on a 6 cm grid, margin 38 cm from each pillar, then pure pursuit"><input type="checkbox" id="q-avoid" checked> Plan around pillars</label>
           <label class="check" title="Loop through the waypoints forever"><input type="checkbox" id="q-patrol"> Patrol</label>
+        </div>
+        <div class="row gap wrap">
+          <button class="btn" id="q-pillars">Scatter pillars</button>
           <button class="btn" id="q-clear" title="Back to driving with the sliders">Clear goals</button>
           <button class="btn" id="q-reset">Reset</button>
         </div>

@@ -1385,6 +1385,9 @@ const qset = (id, key, fmt) => { $(id).oninput = () => { $(id + '-v').textConten
 qset('#q-v', 'v', x => x.toFixed(2) + ' m/s'); qset('#q-w', 'w', x => x.toFixed(2) + ' rad/s'); qset('#q-lift', 'lift', x => Math.round(x * 100) + ' cm');
 $$('#q-gait button').forEach(b => b.onclick = () => { $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
 $$('#q-terrain button').forEach(b => b.onclick = () => { $$('#q-terrain button').forEach(x => x.classList.toggle('on', x === b)); if (quad) quad.setTerrain(b.dataset.t); });
+let qSeed = 1;
+$('#q-pillars').onclick = () => { if (quad) quad.scatter(qSeed++); };
+$('#q-avoid').onchange = () => { if (quad) { quad.opts.avoid = $('#q-avoid').checked; quad.path = null; quad.minClr = Infinity; } };
 $('#q-patrol').onchange = () => { if (quad) quad.opts.patrol = $('#q-patrol').checked; };
 $('#q-clear').onclick = () => quad && quad.clearGoals();
 $('#q-poly').onchange = () => { if (quad) quad.opts.poly = $('#q-poly').checked; };
@@ -1401,6 +1404,8 @@ function quadTele() {
     cell('Driving', s.nav ? (s.goals ? 'auto' : 'arrived') : 'sliders', '', s.nav ? 'good' : ''),
     ...(s.goalDist != null ? [cell('Next goal', s.goalDist.toFixed(2), ' m')] : []),
     cell('Reached', s.arrived, s.goals ? ` · ${s.goals} left` : ''),
+    ...(s.pillars ? [cell('Pillar clearance', s.minClr != null ? (s.minClr * 100).toFixed(1) : '—', s.minClr != null ? ' cm' : '', s.minClr == null ? '' : s.minClr > 0 ? 'good' : 'bad')] : []),
+    ...(s.plan ? [s.plan.ok ? cell('Route', s.plan.len.toFixed(2), ` m · ${Math.round(s.plan.ms)}ms`) : cell('Route', s.plan.why, '', 'bad')] : []),
     cell('Distance', s.dist.toFixed(1), 'm'),
     cell('Terrain', s.terrain), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'),
     cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),

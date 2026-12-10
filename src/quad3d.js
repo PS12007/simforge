@@ -25,7 +25,7 @@ export const TERRAIN = {
 
 export class Quad3D {
   constructor(host) {
-    this.host = host; this.opts = { patrol: false, terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
+    this.host = host; this.opts = { avoid: true, patrol: false, terrain: 'flat', sway: true, gait: 'trot', v: 0.45, w: 0.25, lift: 0.07, poly: true, prints: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -54,6 +54,7 @@ export class Quad3D {
     this.goals = []; this.arrived = 0; this.beacons = new THREE.Group(); S.add(this.beacons);
     this.route = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineDashedMaterial({ color: 0x0ea5e9, dashSize: 0.06, gapSize: 0.04, depthTest: false, transparent: true, opacity: 0.9 }));
     this.route.renderOrder = 4; S.add(this.route);
+    this.pillars = []; this.pillarGroup = new THREE.Group(); S.add(this.pillarGroup); this.path = null; this.minClr = Infinity;
     const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit = new THREE.Vector3(); let down = null;
     R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
     R.domElement.addEventListener('pointerup', e => {
@@ -95,13 +96,85 @@ export class Quad3D {
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
   }
   ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * 0.22) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
+  // pillars: glass cylinders with an LED cap, placed with a seeded generator, kept off the robot
+  scatter(seed = 1, n = 8) {
+    let st = seed * 9301 + 49297; const rnd = () => (st = (st * 16807) % 2147483647) / 2147483647;
+    const bp = this.bpos(); this.pillars = [];
+    for (let tries = 0; this.pillars.length < n && tries < 400; tries++) {
+      const a = rnd() * 6.283, d = 0.9 + rnd() * 2.6, x = bp[0] + Math.cos(a) * d, z = bp[1] + Math.sin(a) * d, r = 0.1 + rnd() * 0.14;
+      if (this.pillars.some(p => Math.hypot(p.x - x, p.z - z) < p.r + r + 0.85)) continue;
+      if (this.goals.some(g => Math.hypot(g[0] - x, g[1] - z) < r + 0.45)) continue;
+      this.pillars.push({ x, z, r, h: 0.22 + rnd() * 0.3 });
+    }
+    this.drawPillars(); this.path = null; this.minClr = Infinity;
+  }
+  clearPillars() { this.pillars = []; this.drawPillars(); this.path = null; this.minClr = Infinity; }
+  drawPillars() {
+    this.pillarGroup.clear();
+    const rainbow = document.documentElement.dataset.theme === 'rainbow';
+    this.pillars.forEach((p, i) => {
+      const y0 = this.ground(p.x, p.z) - 0.05, col = rainbow ? new THREE.Color().setHSL((0.5 + i * 0.13) % 1, 0.85, 0.6) : new THREE.Color(0x38bdf8);
+      const m = new THREE.Mesh(new THREE.CylinderGeometry(p.r, p.r, p.h + 0.05, 40), new THREE.MeshPhysicalMaterial({ color: 0xe0f2fe, transmission: 0.55, thickness: 0.4, roughness: 0.12, clearcoat: 1, transparent: true, opacity: 0.92 }));
+      m.position.set(p.x, y0 + (p.h + 0.05) / 2, p.z); m.castShadow = m.receiveShadow = true;
+      const cap = new THREE.Mesh(new THREE.TorusGeometry(p.r, 0.008, 8, 48), new THREE.MeshStandardMaterial({ color: col, emissive: col, emissiveIntensity: 1.8, toneMapped: false })); cap.rotation.x = Math.PI / 2; cap.position.set(p.x, y0 + p.h + 0.05, p.z);
+      const halo = new THREE.Mesh(new THREE.RingGeometry(p.r, p.r + 0.38, 48), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.1, depthWrite: false, side: THREE.DoubleSide })); halo.rotation.x = -Math.PI / 2; halo.position.set(p.x, y0 + 0.056, p.z);
+      this.pillarGroup.add(m, cap, halo);
+    });
+  }
+  // free space for the body centre: outside every pillar by its radius plus the robot's half-width margin
+  freeAt(x, z, m = 0.38) { for (const p of this.pillars) if (Math.hypot(x - p.x, z - p.z) < p.r + m) return false; return true; }
+  los(a, b) { const d = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.ceil(d / 0.03); for (let k = 1; k <= n; k++) { const f = k / n; if (!this.freeAt(a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f)) return false; } return true; }
+  // A* on a 6 cm grid around start and goal (8-connected), then string-pulling to the farthest visible point
+  plan(a, g) {
+    const t0 = performance.now(), C = 0.06, pad = 2.2, x0 = Math.min(a[0], g[0]) - pad, z0 = Math.min(a[1], g[1]) - pad;
+    const W = Math.ceil((Math.abs(a[0] - g[0]) + 2 * pad) / C), Hh = Math.ceil((Math.abs(a[1] - g[1]) + 2 * pad) / C), N = W * Hh;
+    const cell = (x, z) => [Math.round((x - x0) / C), Math.round((z - z0) / C)], at = (i, j) => [x0 + i * C, z0 + j * C];
+    const [si, sj] = cell(...a), [gi, gj] = cell(...g);
+    if (!this.freeAt(...g)) { this.planInfo = { ok: false, why: 'goal inside a pillar margin', ms: performance.now() - t0 }; return null; }
+    const free = new Uint8Array(N); for (let j = 0; j < Hh; j++) for (let i = 0; i < W; i++) free[j * W + i] = this.freeAt(...at(i, j)) ? 1 : 0;
+    free[sj * W + si] = 1; // the start may sit in a margin after a pillar is dropped next to it
+    const gs = new Float32Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), closed = new Uint8Array(N), heap = [];
+    const hf = (i, j) => { const dx = Math.abs(i - gi), dy = Math.abs(j - gj); return Math.max(dx, dy) + 0.414 * Math.min(dx, dy); };
+    const push = (f, k) => { heap.push([f, k]); let c = heap.length - 1; while (c > 0) { const q = (c - 1) >> 1; if (heap[q][0] <= heap[c][0]) break; [heap[q], heap[c]] = [heap[c], heap[q]]; c = q; } };
+    const pop = () => { const top = heap[0], last = heap.pop(); if (heap.length) { heap[0] = last; let c = 0; for (;;) { const l = 2 * c + 1, r = l + 1; let m = c; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (r < heap.length && heap[r][0] < heap[m][0]) m = r; if (m === c) break; [heap[m], heap[c]] = [heap[c], heap[m]]; c = m; } } return top; };
+    const s0 = sj * W + si, gk = gj * W + gi; gs[s0] = 0; push(hf(si, sj), s0); let found = false, exp = 0;
+    while (heap.length) {
+      const [, k] = pop(); if (closed[k]) continue; closed[k] = 1; exp++; if (k === gk) { found = true; break; }
+      const i = k % W, j = (k / W) | 0;
+      for (let dj = -1; dj <= 1; dj++) for (let di = -1; di <= 1; di++) {
+        if (!di && !dj) continue; const ni = i + di, nj = j + dj; if (ni < 0 || nj < 0 || ni >= W || nj >= Hh) continue;
+        const nk = nj * W + ni; if (!free[nk] || closed[nk]) continue; if (di && dj && (!free[j * W + ni] || !free[nj * W + i])) continue;
+        const ng = gs[k] + (di && dj ? 1.414 : 1); if (ng < gs[nk]) { gs[nk] = ng; par[nk] = k; push(ng + hf(ni, nj), nk); }
+      }
+    }
+    if (!found) { this.planInfo = { ok: false, why: 'no route', ms: performance.now() - t0, exp }; return null; }
+    const raw = []; for (let k = gk; k !== -1; k = par[k]) raw.push(at(k % W, (k / W) | 0)); raw.reverse(); raw[0] = a.slice(); raw[raw.length - 1] = g.slice();
+    const out = [raw[0]]; let i = 0; while (i < raw.length - 1) { let j = raw.length - 1; while (j > i + 1 && !this.los(raw[i], raw[j])) j--; out.push(raw[j]); i = j; }
+    const len = out.reduce((s, p, k) => k ? s + Math.hypot(p[0] - out[k - 1][0], p[1] - out[k - 1][1]) : 0, 0);
+    this.planInfo = { ok: true, ms: performance.now() - t0, exp, len, straight: Math.hypot(g[0] - a[0], g[1] - a[1]), pts: out.length };
+    return out;
+  }
+  // pure pursuit: aim at the point 0.35 m further along the path than the closest point to the body
+  lookahead(bp) {
+    const P = this.path; let best = 0, bd = Infinity, bt = 0;
+    for (let k = 0; k + 1 < P.length; k++) { const a = P[k], b = P[k + 1], ex = b[0] - a[0], ez = b[1] - a[1], L2 = ex * ex + ez * ez || 1e-9; const t = Math.max(0, Math.min(1, ((bp[0] - a[0]) * ex + (bp[1] - a[1]) * ez) / L2)); const d = Math.hypot(a[0] + ex * t - bp[0], a[1] + ez * t - bp[1]); if (d < bd) { bd = d; best = k; bt = t; } }
+    let rem = 0.35, k = best, t = bt;
+    while (k + 1 < P.length) { const a = P[k], b = P[k + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]), left = L * (1 - t); if (left >= rem) { const f = t + rem / Math.max(L, 1e-9); return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f]; } rem -= left; k++; t = 0; }
+    return P[P.length - 1];
+  }
   clearGoals() { this.goals = []; this.navOn = false; this.beaconsDirty = true; }
   // go-to-goal: turn toward the next waypoint, slow down when facing away, stop on arrival
   steer() {
     if (!this.navOn) return [this.opts.v, this.opts.w];
     const g = this.goals[0]; if (!g) return [0, 0];
-    const bp = this.bpos(), dx = g[0] - bp[0], dz = g[1] - bp[1], d = Math.hypot(dx, dz);
-    if (d < 0.15) { const done = this.goals.shift(); this.arrived++; if (this.opts.patrol) this.goals.push(done); this.beaconsDirty = true; return this.steer(); }
+    const bp = this.bpos(), d = Math.hypot(g[0] - bp[0], g[1] - bp[1]);
+    if (d < 0.15) { const done = this.goals.shift(); this.arrived++; if (this.opts.patrol) this.goals.push(done); this.beaconsDirty = true; this.path = null; return this.steer(); }
+    let aim = g;
+    if (this.opts.avoid && this.pillars.length) {
+      if (!this.path || this.pathFor !== g) { this.path = this.plan(bp, g); this.pathFor = g; if (!this.path) { this.blocked = true; return [0, 0.6]; } }
+      this.blocked = false; aim = this.lookahead(bp);
+    } else { this.path = null; this.planInfo = null; }
+    const dx = aim[0] - bp[0], dz = aim[1] - bp[1];
     let err = Math.atan2(-dz, dx) - this.yaw; err = Math.atan2(Math.sin(err), Math.cos(err));
     const vmax = Math.max(0.15, Math.abs(this.opts.v)), w = Math.max(-1.2, Math.min(1.2, 2.2 * err)), v = vmax * Math.max(0, Math.cos(err)) ** 2 * Math.min(1, d / 0.4);
     this.goalDist = d; return [v, w];
@@ -151,6 +224,7 @@ export class Quad3D {
       this.solveLeg(L);
     });
     this.stability(dt);
+    if (this.pillars.length) { const bp = this.bpos(); for (const p of this.pillars) { for (const L of this.legs) this.minClr = Math.min(this.minClr, Math.hypot(L.foot[0] - p.x, L.foot[2] - p.z) - p.r); this.minClr = Math.min(this.minClr, Math.hypot(bp[0] - p.x, bp[1] - p.z) - p.r - 0.15); } }
   }
   // closed-form leg IK in the body frame: abduction from the lateral offset, then a planar 2-link solve
   solveLeg(L) {
@@ -218,8 +292,8 @@ export class Quad3D {
       });
     }
     this.beacons.children.forEach((b, i) => { const k = 1 + 0.15 * Math.sin(this.t * 4 + i); b.userData.ring.scale.set(k, k, 1); });
-    const rp = this.goals.length ? [[bp[0], this.ground(bp[0], bp[1]) + 0.01, bp[1]], ...this.goals.map(g => [g[0], this.ground(g[0], g[1]) + 0.01, g[1]])] : [];
-    if (this.opts.patrol && this.goals.length > 1) rp.push(rp[1]);
+    const pts2 = this.goals.length ? [[bp[0], bp[1]], ...(this.path && this.pathFor === this.goals[0] ? this.path.slice(1) : []), ...this.goals] : [], rp = pts2.map(q => [q[0], this.ground(q[0], q[1]) + 0.01, q[1]]);
+    if (this.opts.patrol && this.goals.length > 1) rp.push(rp[rp.length - this.goals.length]);
     this.route.visible = rp.length > 1; if (this.route.visible) { this.route.geometry.setAttribute('position', new THREE.Float32BufferAttribute(rp.flat(), 3)); this.route.computeLineDistances(); this.route.geometry.computeBoundingSphere(); }
     this.sun.position.set(this.pos[0] + 2, 4, this.pos[1] + 1.5); this.sun.target.position.set(this.pos[0], 0, this.pos[1]);
   }
@@ -253,12 +327,12 @@ export class Quad3D {
       this.blocks.instanceMatrix.needsUpdate = true; this.blocks.instanceColor.needsUpdate = true; this.blocks.computeBoundingSphere();
     }
   }
-  setTerrain(t) { this.opts.terrain = t; this.reset(); this.buildTerrain(true); }
-  setTheme() { this.buildTerrain(true); this.legs.forEach((L, i) => { const c = this.ledColor(i); for (const r of [L.hipRing, L.kneeRing]) { r.material.color.copy(c); r.material.emissive.copy(c); } }); }
+  setTerrain(t) { this.opts.terrain = t; this.reset(); this.buildTerrain(true); this.drawPillars(); }
+  setTheme() { this.buildTerrain(true); this.drawPillars(); this.legs.forEach((L, i) => { const c = this.ledColor(i); for (const r of [L.hipRing, L.kneeRing]) { r.material.color.copy(c); r.material.emissive.copy(c); } }); }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
+    return { gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
   }
 }
