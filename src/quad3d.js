@@ -12,8 +12,16 @@ export const GAITS = {
   pace: { name: 'Pace', off: [0, 0.5, 0, 0.5], duty: 0.55, freq: 1.8 },        // same-side pairs
   bound: { name: 'Bound', off: [0, 0, 0.5, 0.5], duty: 0.5, freq: 2.0 },       // front pair, then hind pair
 };
-const L1 = 0.2, L2 = 0.2, H = 0.29;                     // thigh, shin, body height (m)
+// hexapod gaits, legs ordered FL FR ML MR HL HR. Tripod: two alternating triangles (FL MR HL / FR ML HR), always
+// ≥ 3 feet down; ripple: each side a back-to-front wave, sides half a cycle apart; wave: one leg at a time, ≥ 5 down
+export const HEX_GAITS = {
+  tripod: { name: 'Tripod', off: [0, 0.5, 0.5, 0, 0, 0.5], duty: 0.55, freq: 1.6, stride: 0.14 },
+  ripple: { name: 'Ripple', off: [2 / 3, 1 / 6, 1 / 3, 5 / 6, 0, 0.5], duty: 0.68, freq: 1.3, stride: 0.14 },
+  wave: { name: 'Wave', off: [2 / 6, 5 / 6, 1 / 6, 4 / 6, 0, 3 / 6], duty: 5 / 6, freq: 0.9, stride: 0.14 },
+};
+const L1 = 0.2, L2 = 0.2, H = 0.29, HEXH = 0.27, HEXRIDE = 0;                     // thigh, shin, body height (m)
 const LEGS = [['FL', 0.24, 0.11, -1], ['FR', 0.24, -0.11, -1], ['HL', -0.24, 0.11, 1], ['HR', -0.24, -0.11, 1]]; // name, hip x, hip z, knee direction
+const HEX_LEGS = [['FL', 0.27, 0.1, -1, 0.1], ['FR', 0.27, -0.1, -1, 0.1], ['ML', 0, 0.12, -1, 0.22], ['MR', 0, -0.12, -1, 0.22], ['HL', -0.27, 0.1, 1, 0.1], ['HR', -0.27, -0.1, 1, 0.1]]; // + sideways foot offset
 const smooth = s => s * s * (3 - 2 * s);
 const TOE_R = 0.022, TILE = 0.32, hash = (i, j) => { const v = Math.sin(i * 127.1 + j * 311.7) * 43758.5453; return v - Math.floor(v); };
 // ground height (m) for each terrain; the robot only ever asks this function, so feet, body and drawing agree
@@ -66,26 +74,7 @@ export class Quad3D {
       if (!e.shiftKey) this.goals = [];
       this.goals.push([hit.x, hit.z]); this.navOn = true; this.beaconsDirty = true;
     });
-    // body
-    const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.15 });
-    this.body = new THREE.Group(); S.add(this.body);
-    const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.42, 8, 24), white); shell.rotation.z = Math.PI / 2; shell.scale.set(1, 1, 1.45); shell.castShadow = true; this.body.add(shell);
-    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.008, 0.02), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.8, toneMapped: false })); stripe.position.y = 0.075; this.body.add(stripe);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 24, 16), white); head.position.set(0.33, 0.03, 0); head.scale.set(1.2, 0.85, 1); head.castShadow = true; this.body.add(head);
-    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.07), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0ea5e9, emissiveIntensity: 2.2, toneMapped: false })); eye.position.set(0.4, 0.04, 0); this.body.add(eye);
-    // legs
-    const ringMat = c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.7, toneMapped: false });
-    this.legs = LEGS.map(([name, hx, hz, kd], i) => {
-      const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; S.add(m); return m; };
-      const col = this.ledColor(i);
-      return {
-        name, hip: [hx, 0, hz], kd, nominal: [hx, -H, hz + Math.sign(hz) * 0.03], foot: null, lift: null, stance: true, q: [0, 0, 0],
-        hipBall: mk(new THREE.SphereGeometry(0.038, 20, 14), white), kneeBall: mk(new THREE.SphereGeometry(0.03, 20, 14), white),
-        hipRing: mk(new THREE.TorusGeometry(0.042, 0.007, 8, 32), ringMat(col)), kneeRing: mk(new THREE.TorusGeometry(0.033, 0.006, 8, 32), ringMat(col)),
-        thigh: mk(new THREE.CylinderGeometry(0.026, 0.022, 1, 18), white), shin: mk(new THREE.CylinderGeometry(0.02, 0.014, 1, 18), white),
-        toe: mk(new THREE.SphereGeometry(TOE_R, 18, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, toneMapped: false })),
-      };
-    });
+    this.buildBody('quad');
     // support polygon (filled fan + outline) and the centre-of-mass projection
     this.polyFill = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ depthTest: false, color: 0x38bdf8, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false }));
     this.polyLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x0284c7, depthTest: false })); this.polyFill.renderOrder = this.polyLine.renderOrder = 3;
@@ -97,7 +86,37 @@ export class Quad3D {
     this.reset();
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
   }
-  ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * 0.22) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
+  // body and legs for the chosen robot: 'quad' (12 joints) or 'hex' (18 joints, sprawled insect legs)
+  buildBody(type) {
+    const S = this.scene; this.type = type; this.Hb = type === 'hex' ? HEXH : H;
+    if (this.body) { S.remove(this.body); this.body.traverse(o => o.geometry?.dispose()); }
+    for (const L of this.legs || []) for (const k of ['hipBall', 'kneeBall', 'hipRing', 'kneeRing', 'thigh', 'shin', 'toe']) { S.remove(L[k]); L[k].geometry.dispose(); }
+    const hex = type === 'hex';
+    const white = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.28, clearcoat: 1, clearcoatRoughness: 0.15 });
+    this.body = new THREE.Group(); S.add(this.body);
+    const shell = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.42, 8, 24), white); shell.rotation.z = Math.PI / 2; shell.scale.set(1, 1, hex ? 1.75 : 1.45); if (hex) shell.scale.x = 0.8; shell.castShadow = true; this.body.add(shell);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.008, 0.02), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.8, toneMapped: false })); stripe.position.y = hex ? 0.062 : 0.075; this.body.add(stripe);
+    if (hex) for (const sz of [-1, 1]) { const st = stripe.clone(); st.scale.x = 0.8; st.position.z = sz * 0.07; st.position.y = 0.05; this.body.add(st); }
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.06, 24, 16), white); head.position.set(0.33, 0.03, 0); head.scale.set(1.2, 0.85, 1); head.castShadow = true; this.body.add(head);
+    const eye = new THREE.Mesh(new THREE.BoxGeometry(0.01, 0.018, 0.07), new THREE.MeshStandardMaterial({ color: 0x0ea5e9, emissive: 0x0ea5e9, emissiveIntensity: 2.2, toneMapped: false })); eye.position.set(0.4, 0.04, 0); this.body.add(eye);
+    const ringMat = c => new THREE.MeshStandardMaterial({ color: c, emissive: c, emissiveIntensity: 1.7, toneMapped: false });
+    this.legs = (hex ? HEX_LEGS : LEGS).map(([name, hx, hz, kd, side = 0.03], i) => {
+      const mk = (geo, mat) => { const m = new THREE.Mesh(geo, mat); m.castShadow = true; S.add(m); return m; };
+      const col = this.ledColor(i);
+      return {
+        name, hip: [hx, 0, hz], kd, nominal: [hx, -this.Hb, hz + Math.sign(hz) * side], foot: null, lift: null, stance: true, q: [0, 0, 0],
+        hipBall: mk(new THREE.SphereGeometry(0.038, 20, 14), white), kneeBall: mk(new THREE.SphereGeometry(0.03, 20, 14), white),
+        hipRing: mk(new THREE.TorusGeometry(0.042, 0.007, 8, 32), ringMat(col)), kneeRing: mk(new THREE.TorusGeometry(0.033, 0.006, 8, 32), ringMat(col)),
+        thigh: mk(new THREE.CylinderGeometry(0.026, 0.022, 1, 18), white), shin: mk(new THREE.CylinderGeometry(0.02, 0.014, 1, 18), white),
+        toe: mk(new THREE.SphereGeometry(TOE_R, 18, 12), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.2, toneMapped: false })),
+      };
+    });
+  }
+  setType(type) {
+    if (type === this.type) return;
+    this.buildBody(type); this.opts.gait = type === 'hex' ? 'tripod' : 'trot'; this.reset(); this.sync();
+  }
+  ledColor(i) { return document.documentElement.dataset.theme === 'rainbow' ? new THREE.Color().setHSL((0.55 + i * (this.type === 'hex' ? 0.15 : 0.22)) % 1, 0.85, 0.58) : new THREE.Color().setHSL(0.54 + 0.03 * i, 0.9, 0.52); }
   // pillars: glass cylinders with an LED cap, placed with a seeded generator, kept off the robot
   scatter(seed = 1, n = 8) {
     let st = seed * 9301 + 49297; const rnd = () => (st = (st * 16807) % 2147483647) / 2147483647;
@@ -207,10 +226,10 @@ export class Quad3D {
     return best;
   }
   ground(x, z) { return TERRAIN[this.opts.terrain].h(x, z); }
-  reset() { this.pitch = this.roll = 0; this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.toWorld(L.nominal); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
+  reset() { this.pitch = this.roll = 0; this.bumps = 0; this.scuffs = 0; this.base = 0; this.terrC = null; this.sw = [0, 0]; this.pos = [0, 0]; this.yaw = 0; this.t = 0; this.phase = 0; this.dist = 0; this.minMargin = Infinity; this.statT = 0; this.allT = 0; for (const L of this.legs) { L.foot = this.foothold(this.toWorld(L.nominal)); L.foot[1] = this.ground(L.foot[0], L.foot[2]); L.stance = true; } this.base = this.legs.reduce((a, L) => a + L.foot[1], 0) / 4; this.update(0); }
   heading(yaw = this.yaw) { return [Math.cos(yaw), -Math.sin(yaw)]; }
   // body frame (x forward, y up, z left) → world, three.js convention for a rotation of `yaw` about +Y
-  toWorld([x, y, z], pos, yaw = this.yaw, h = this.h ?? H) {
+  toWorld([x, y, z], pos, yaw = this.yaw, h = this.h ?? this.Hb ?? H) {
     if (pos === undefined) { pos = this.bpos(); const r = this.roll || 0, p = this.pitch || 0; if (r || p) { const y1 = y * Math.cos(r) - z * Math.sin(r), z1 = y * Math.sin(r) + z * Math.cos(r); const x2 = x * Math.cos(p) - y1 * Math.sin(p), y2 = x * Math.sin(p) + y1 * Math.cos(p); x = x2; y = y2; z = z1; } }
     const c = Math.cos(yaw), s = Math.sin(yaw); return [pos[0] + c * x + s * z, h + y, pos[1] - s * x + c * z]; }
   bpos() { return [this.pos[0] + (this.sw ? this.sw[0] : 0), this.pos[1] + (this.sw ? this.sw[1] : 0)]; }
@@ -218,7 +237,7 @@ export class Quad3D {
     const c = Math.cos(this.yaw), s = Math.sin(this.yaw), b = this.bpos(), dx = wx - b[0], dz = wz - b[1]; let x = c * dx - s * dz, y = wy - this.h, z = s * dx + c * dz;
     const r = this.roll || 0, p = this.pitch || 0; if (r || p) { const x1 = x * Math.cos(p) + y * Math.sin(p), y1 = -x * Math.sin(p) + y * Math.cos(p); x = x1; y = y1 * Math.cos(r) + z * Math.sin(r); z = -y1 * Math.sin(r) + z * Math.cos(r); }
     return [x, y, z]; }
-  gait(vv = this.cmd ? this.cmd[0] : this.opts.v) { const G = GAITS[this.opts.gait], v = Math.abs(vv); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
+  gait(vv = this.cmd ? this.cmd[0] : this.opts.v) { const G = (this.type === 'hex' ? HEX_GAITS : GAITS)[this.opts.gait] || (this.type === 'hex' ? HEX_GAITS.tripod : GAITS.trot), v = Math.abs(vv); return { ...G, freq: Math.max(G.freq, v * G.duty / (G.stride || 0.2)) }; } // cap stance travel (0.2 m, walk 0.21 m)
   update(dt) {
     let [v, w] = this.steer();
     // never step toward a pillar that is already close: stop, turn to walk along its side (the side nearer the
@@ -232,8 +251,8 @@ export class Quad3D {
     this.yaw += w * dt; const hd = this.heading(); this.pos[0] += hd[0] * v * dt; this.pos[1] += hd[1] * v * dt; this.dist += Math.abs(v) * dt;
     for (const pl of this.pillars || []) { const dx = this.pos[0] - pl.x, dz = this.pos[1] - pl.z, d = Math.hypot(dx, dz), R = pl.r + 0.3; if (d < R && d > 1e-6) { this.pos[0] = pl.x + dx / d * R; this.pos[1] = pl.z + dz / d * R; if (!pl.touching) this.bumps = (this.bumps || 0) + 1; pl.touching = true; } else if (d >= R + 0.02) pl.touching = false; }
     // body rides at the mean foot height (low-passed), so the legs share the terrain's ups and downs
-    const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / 4; this.base += (mean - this.base) * Math.min(1, dt * 6);
-    this.h = this.base + H + (this.opts.terrain === 'blocks' ? (this.rideUp ?? 0.03) : 0) + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
+    const mean = this.legs.reduce((a, L) => a + (L.stance ? L.foot[1] : this.ground(L.foot[0], L.foot[2])), 0) / this.legs.length; this.base += (mean - this.base) * Math.min(1, dt * 6);
+    this.h = this.base + (this.Hb ?? H) + (this.opts.terrain === 'blocks' ? (this.rideUp ?? (this.type === 'hex' ? HEXRIDE : 0.03)) : 0) + (this.opts.gait === 'bound' ? 0.012 * Math.sin(this.phase * 4 * Math.PI) : 0.006 * Math.cos(this.phase * 4 * Math.PI));
     // body attitude: pitch from front-vs-hind foot heights, roll from left-vs-right (low-passed, capped at 20°)
     { let pt = 0, rt = 0;
       if (this.opts.tilt) {
@@ -383,6 +402,6 @@ export class Quad3D {
   frame(dt) { this.update(dt); this.sync(); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
   stats() {
     const G = this.gait();
-    return { pitch: (this.pitch || 0) * 57.3, roll: (this.roll || 0) * 57.3, gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, bumps: this.bumps || 0, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
+    return { type: this.type, nLegs: this.legs.length, pitch: (this.pitch || 0) * 57.3, roll: (this.roll || 0) * 57.3, gait: G.name, duty: G.duty, freq: G.freq, n: this.nStance, margin: this.margin, minMargin: Number.isFinite(this.minMargin) ? this.minMargin : null, staticShare: this.allT ? this.statT / this.allT : null, dist: this.dist, q: this.legs.flatMap(L => L.q), reach: this.legs.every(L => L.reachOK), terrain: TERRAIN[this.opts.terrain].name, scuffs: this.scuffs, bumps: this.bumps || 0, base: this.base, goals: this.goals.length, nav: !!this.navOn, goalDist: this.goals.length ? this.goalDist : null, pillars: this.pillars.length, plan: this.planInfo, blocked: !!this.blocked, minClr: Number.isFinite(this.minClr) ? this.minClr : null, arrived: this.arrived, cmdV: this.cmd ? this.cmd[0] : 0 };
   }
 }

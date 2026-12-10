@@ -1437,14 +1437,19 @@ function droneTele() {
 // ── 12-DOF quadruped ──
 let quad = null, quadLoading = null;
 async function setQuad() {
-  document.querySelector('section[data-for="arm"] h2').innerHTML = 'Walker <em>12 joints, 4 gaits</em>';
+  walkerTitle();
   status('Arm · 12-DOF quadruped: gait phases, closed-form leg IK, support polygon');
   if (!quad) { quadLoading = quadLoading || import('./quad3d.js').then(mod => { quad = new mod.Quad3D($('#quad3d')); }); await quadLoading; }
   quad.resize();
 }
 const qset = (id, key, fmt) => { $(id).oninput = () => { $(id + '-v').textContent = fmt(+$(id).value); if (quad) quad.opts[key] = +$(id).value; }; };
 qset('#q-v', 'v', x => x.toFixed(2) + ' m/s'); qset('#q-w', 'w', x => x.toFixed(2) + ' rad/s'); qset('#q-lift', 'lift', x => Math.round(x * 100) + ' cm');
-$$('#q-gait button').forEach(b => b.onclick = () => { $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
+$('#q-gait').addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $$('#q-gait button').forEach(x => x.classList.toggle('on', x === b)); if (quad) { quad.opts.gait = b.dataset.g; quad.minMargin = Infinity; quad.statT = quad.allT = 0; } });
+const QUAD_GAITS = [['walk', 'Walk'], ['trot', 'Trot'], ['pace', 'Pace'], ['bound', 'Bound']], HEX_G = [['tripod', 'Tripod'], ['ripple', 'Ripple'], ['wave', 'Wave']];
+const walkerTitle = () => { if (S.armView === 'quad') document.querySelector('section[data-for="arm"] h2').innerHTML = quad && quad.type === 'hex' ? 'Hexapod <em>18 joints, 3 gaits</em>' : 'Walker <em>12 joints, 4 gaits</em>'; };
+$$('#q-type button').forEach(b => b.onclick = () => { if (!quad) return; $$('#q-type button').forEach(x => x.classList.toggle('on', x === b)); quad.setType(b.dataset.t);
+  const G = b.dataset.t === 'hex' ? HEX_G : QUAD_GAITS; $('#q-gait').innerHTML = G.map(([k, n]) => '<button data-g="' + k + '"' + (k === quad.opts.gait ? ' class="on"' : '') + '>' + n + '</button>').join('');
+  $('#q-sway').closest('label').classList.toggle('dim', b.dataset.t === 'hex'); $('#q-hexnote').hidden = b.dataset.t !== 'hex'; walkerTitle(); });
 $$('#q-terrain button').forEach(b => b.onclick = () => { $$('#q-terrain button').forEach(x => x.classList.toggle('on', x === b)); if (quad) quad.setTerrain(b.dataset.t); });
 let qSeed = 1;
 $('#q-place').onclick = () => { if (!quad) return; quad.placeMode = !quad.placeMode; $('#q-place').classList.toggle('primary', quad.placeMode); $('#q-place').textContent = quad.placeMode ? 'Done placing' : 'Place pillars'; $('#quad-cap') && ($('#quad-cap').textContent = quad.placeMode ? 'click the ground to add a pillar · click a pillar to remove it · drag to orbit' : 'click the ground to send it there · shift-click adds waypoints · drag to orbit'); };
@@ -1461,7 +1466,7 @@ function quadTele() {
   const s = quad.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   $('#q-tele').innerHTML = [
     cell('Gait', s.gait), cell('Stride', s.freq.toFixed(2), ' Hz'), cell('Duty', Math.round(s.duty * 100), '%'),
-    cell('Feet down', s.n, ' / 4'),
+    cell('Feet down', s.n, ' / ' + s.nLegs),
     cell('Stability', s.margin != null ? (s.margin * 100).toFixed(1) : 'dynamic', s.margin != null ? 'cm' : '', s.margin != null && s.margin > 0 ? 'good' : 'bad'),
     cell('Statically stable', s.staticShare != null ? Math.round(s.staticShare * 100) : '—', '% of time', s.staticShare > 0.95 ? 'good' : ''),
     cell('Driving', s.nav ? (s.goals ? 'auto' : 'arrived') : 'sliders', '', s.nav ? 'good' : ''),
@@ -1473,12 +1478,12 @@ function quadTele() {
     cell('Terrain', s.terrain), cell('Pitch / roll', `${s.pitch.toFixed(0)}/${s.roll.toFixed(0)}`, '°'), cell('Toe scuffs', s.scuffs, '', s.scuffs ? 'bad' : 'good'), ...(s.pillars ? [cell('Pillar bumps', s.bumps, '', s.bumps ? 'bad' : 'good')] : []),
     cell('Legs in reach', s.reach ? 'yes' : 'overstretched', '', s.reach ? 'good' : 'bad'),
   ].join('');
-  const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / 12, rainbow = document.documentElement.dataset.theme === 'rainbow';
+  const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / s.q.length, rainbow = document.documentElement.dataset.theme === 'rainbow';
   c.clearRect(0, 0, W, Hh); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(10, mid); c.lineTo(W - 10, mid); c.stroke();
   s.q.forEach((q, i) => { const leg = (i / 3) | 0, f = Math.max(-1, Math.min(1, q / 2.2)), x = 10 + i * bw + bw * 0.15, w = bw * 0.6, hh = f * (mid - 8);
-    c.fillStyle = rainbow ? `hsl(${[190, 262, 318, 150][leg]} 80% ${50 + (i % 3) * 8}%)` : `hsl(${198 + leg * 6} 85% ${42 + (i % 3) * 10}%)`;
+    c.fillStyle = rainbow ? `hsl(${(s.nLegs === 6 ? [190, 226, 262, 290, 318, 150] : [190, 262, 318, 150])[leg]} 80% ${50 + (i % 3) * 8}%)` : `hsl(${198 + leg * 6} 85% ${42 + (i % 3) * 10}%)`;
     c.beginPath(); c.roundRect(x, hh > 0 ? mid - hh : mid, w, Math.max(1.5, Math.abs(hh)), 3); c.fill(); });
-  c.fillStyle = '#7b8aa0'; c.font = '500 11px "Martian Mono", monospace'; c.textAlign = 'center'; ['FL', 'FR', 'HL', 'HR'].forEach((n, k) => c.fillText(n, 10 + (k * 3 + 1.5) * bw, Hh - 4));
+  c.fillStyle = '#7b8aa0'; c.font = '500 11px "Martian Mono", monospace'; c.textAlign = 'center'; (s.nLegs === 6 ? ['FL', 'FR', 'ML', 'MR', 'HL', 'HR'] : ['FL', 'FR', 'HL', 'HR']).forEach((n, k) => c.fillText(n, 10 + (k * 3 + 1.5) * bw, Hh - 4));
 }
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });

@@ -754,4 +754,4 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 .arm-view { margin: 2px 0 12px; }
 #a3-joints, #q-joints, #d-motors, #d-K { width: 100%; height: 110px; display: block; }
 
-.field.dim { opacity: .45; }
+.field.dim, .check.dim { opacity: .45; }
