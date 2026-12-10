@@ -733,3 +733,15 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 .results td.vbar { background: linear-gradient(90deg, rgba(14, 165, 233, .45) calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0) no-repeat 5px calc(100% - 3px) / calc(100% - 10px) 2px; }
 .results td.vbar.best { background-image: linear-gradient(90deg, #0284c7 calc(var(--f) * 100%), rgba(14, 165, 233, .08) 0); }
 [data-theme="rainbow"] .results td.vbar { background-image: linear-gradient(90deg, #38bdf8, #a78bfa calc(var(--f) * 50%), #f472b6 calc(var(--f) * 100%), rgba(167, 139, 250, .1) 0); }
+
+/* phones: scrollable mode strip with edge fades; the HUD moves left so it clears the 2D/3D switch */
+@media (max-width: 700px) {
+  .modes { scroll-snap-type: x proximity; scrollbar-width: none; }
+  .modes::-webkit-scrollbar { display: none; }
+  .modes button { scroll-snap-align: center; flex: none; }
+  .modes.more-r { -webkit-mask-image: linear-gradient(90deg, #000 82%, transparent); mask-image: linear-gradient(90deg, #000 82%, transparent); }
+  .modes.more-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 18%); mask-image: linear-gradient(90deg, transparent, #000 18%); }
+  .modes.more-l.more-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent); mask-image: linear-gradient(90deg, transparent, #000 15%, #000 85%, transparent); }
+  .hud { left: 10px; transform: none; max-width: calc(100% - 190px); flex-wrap: wrap; }
+  .hud .chip { white-space: nowrap; }
+}

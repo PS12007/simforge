@@ -877,6 +877,7 @@ function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textC
 function setMode(m) {
   if (!document.querySelector(`.modes button[data-mode="${m}"]`)) return; // unknown mode: keep the current one
   S.mode = m; app.dataset.mode = m;
+  requestAnimationFrame(() => { const b = document.querySelector('.modes button.on'), bar = b && b.parentElement; if (bar && bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); });
   $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
   const bench = m === 'bench', armM = m === 'arm'; $('#sheetwrap').hidden = bench || armM; $('#report').hidden = !bench; $('#armwrap').hidden = !armM; if (armM) armTele();
@@ -1368,7 +1369,11 @@ function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <
 let toastT; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
 function status(msg) { $('#tb-status').textContent = msg; }
 function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
-function hud(chips) { $('#hud').innerHTML = chips.map(([t, c]) => `<span class="chip ${c || ''}">${t}</span>`).join(''); }
+const TOUCH = matchMedia('(max-width: 700px), (pointer: coarse)');
+function hud(chips) {
+  const html = chips.filter(([t]) => t).map(([t, c]) => `<span class="chip ${c || ''}">${TOUCH.matches ? t.replace(/^press space to start (the )?/, 'tap Start: ').replace(/^press space/, 'tap Start') : t}</span>`).join('');
+  if (html !== hud.last) { hud.last = html; $('#hud').innerHTML = html; } // called every frame: only touch the DOM on change
+}
 
 // ── frame loop ───────────────────────────────────────────────────
 let lastT = performance.now(), teleT = 0;
@@ -1586,3 +1591,7 @@ const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.aut
 $('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
 window.simforge.tour = tour; window.simforge.finishRoute = finishRoute;
 if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(tour, 700); }
+
+// phones: the mode strip scrolls sideways; fade whichever edge has more tabs behind it
+{ const bar = document.querySelector('.modes'), edge = () => { bar.classList.toggle('more-r', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4); bar.classList.toggle('more-l', bar.scrollLeft > 4); };
+  bar.addEventListener('scroll', edge, { passive: true }); addEventListener('resize', edge); edge(); }

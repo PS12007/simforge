@@ -143,7 +143,8 @@ export class Sheet {
     c.strokeStyle = color; c.lineWidth = 1; c.beginPath(); c.moveTo(x, y); c.lineTo(ex, ey); c.lineTo(ex + 10 * dx, ey); c.stroke();
     c.beginPath(); c.arc(x, y, 2.5, 0, 7); c.fillStyle = color; c.fill();
     c.font = '600 10.5px "Martian Mono", monospace'; const tw = c.measureText(text).width;
-    const bx = dx > 0 ? ex + 12 : ex - 12 - tw - 10, by = ey - 9;
+    // keep the label box on the sheet (narrow screens put long labels past the edge)
+    const bx = Math.max(2, Math.min(this.W - tw - 12, dx > 0 ? ex + 12 : ex - 12 - tw - 10)), by = Math.max(2, Math.min(this.H - 20, ey - 9));
     c.fillStyle = PAPER; c.fillRect(bx, by, tw + 10, 18); c.strokeRect(bx + .5, by + .5, tw + 9, 17);
     c.fillStyle = color; c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillText(text, bx + 5, by + 9.5);
     c.restore();
