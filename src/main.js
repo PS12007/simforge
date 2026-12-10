@@ -117,7 +117,13 @@ function startRace() {
   const ps = PLANNERS.filter(p => S.selected.has(p.id)).slice(0, 6);
   if (ps.length < 2) return toast('Select 2+ planners in the Plan tab to race');
   resetMission();
-  S.race = ps.map(p => ({ p, m: new Mission(S.world, { planner: p.id, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value }) }));
+  // staggered starting grid: robots spawn on distinct free cells ≥3 cells apart around the start
+  const slots = [], st = S.world.start;
+  for (let r = 0; r < 14 && slots.length < ps.length; r += 3) for (let dy = -r; dy <= r && slots.length < ps.length; dy += 3) for (let dx = -r; dx <= r && slots.length < ps.length; dx += 3) {
+    if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue; const x = st[0] + dx, y = st[1] + dy;
+    if (!S.inflated.get(x, y) && !slots.some(q => Math.hypot(q[0] - x, q[1] - y) < 3)) slots.push([x, y]);
+  }
+  S.race = ps.map((p, i) => ({ p, m: new Mission({ ...S.world, start: slots[i] || st }, { planner: p.id, movers: $('#drive-movers').checked, controller: $('#drive-ctl').value }) }));
   S.mission = S.race[0].m; S.driving = true; setBtn('#drive-go', 'Pause', true); $('#raceboard').hidden = false;
   toast(`Race: ${ps.map(p => p.name).join(' vs ')}`);
 }
@@ -604,7 +610,8 @@ function frame(now) {
     if (sheet.dirty) sheet.drawStatic(S.world.grid, { inflated: S.showInflate ? S.inflated : null });
     if (S.mode === 'drive' && S.driving && S.race) {
       const steps = Math.round(+$('#drive-speed').value * 2);
-      for (const r of S.race) for (let i = 0; i < steps && !r.m.done; i++) r.m.step(1 / 120);
+      const poses = $('#drive-interact').checked ? S.race.filter(r => !r.m.done).map(r => r.m.pose) : [];
+      for (let i = 0; i < steps; i++) for (const r of S.race) { if (r.m.done) continue; r.m.others = poses; r.m.step(1 / 120); }
       if (S.race.every(r => r.m.done)) { S.driving = false; setBtn('#drive-go', 'Race again', false); renderRaceboard(); const w = [...S.race].filter(r => r.m.summary().reached).sort((a, b) => a.m.t - b.m.t)[0]; toast(w ? `${w.p.name} wins in ${w.m.t.toFixed(1)} s` : 'Nobody finished'); }
     } else if (S.mode === 'drive' && S.driving && S.mission) {
       const steps = Math.round(+$('#drive-speed').value * 2);

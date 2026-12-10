@@ -117,7 +117,11 @@ export class Mission {
     this.dstar = null; this.stuck = 0;
     this.replan(true);
   }
-  composeTruth() { if (this.opts.movers) composeTruth(this.base, this.movers, this.truth); else this.truth.c.set(this.base.c); }
+  composeTruth() {
+    if (this.opts.movers) composeTruth(this.base, this.movers, this.truth); else this.truth.c.set(this.base.c);
+    // other robots (fleet / race with interaction) appear as 2×2 obstacles
+    for (const o of this.others || []) { if (o === this.pose) continue; const x = Math.floor(o.x), y = Math.floor(o.y); this.truth.rect(x - 1, y - 1, x, y); }
+  }
   replan(first) {
     const t0 = performance.now();
     const s = [this.pose.x, this.pose.y], g = [this.goal[0] + 0.5, this.goal[1] + 0.5];

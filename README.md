@@ -13,7 +13,7 @@ python -m http.server 5190   # then open http://localhost:5190
 | | Mode | What happens |
 |---|---|---|
 | 01 | **Plan** | Run any mix of 13 planners on the current map. It replays each search (blue wash shows expanded cells, grey lines show sampling trees) and compares length, nodes expanded and CPU time. |
-| 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit (projected carrot) or **DWA** steers it. DWA samples (v, ω) arcs inside the dynamic window, admits only those it can brake on in time, and falls back to a short creep recovery when it parks in a tight corner. **Race** sends several planners' robots off at once. **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
+| 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit (projected carrot) or **DWA** steers it. DWA samples (v, ω) arcs inside the dynamic window, admits only those it can brake on in time, and falls back to a short creep recovery when it parks in a tight corner. **Race** sends several planners' robots off at once from a staggered starting grid. With *Robots see each other* on, each robot shows up in the others' LiDAR, so they negotiate warehouse traffic. After a run, the **Replay** scrubber steps back through every frame.  **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
 | 03 | **SLAM** | The robot starts with no map, noisy wheel odometry (gyro bias included) and a LiDAR. It explores frontiers, builds a log-odds occupancy grid, and corrects its pose with correlative scan matching. It shows the true path, the SLAM estimate and dead reckoning side by side. Turn matching off to watch the map smear. |
 | 04 | **Bench** | A standardized leaderboard: 7 challenge maps × N seeds × every planner, plus your own, all run in a Web Worker. It reports success rate, optimality relative to the best path found, time, a per-challenge heat matrix and a CSV of raw runs. |
 | 05 | **Code** | Write `plan(map, start, goal, api)` in JavaScript, or load a `.js` file. It runs sandboxed in a worker with an 8 s timeout. The returned path is validated (starts at start, ends at goal, never crosses an inflated obstacle) and compared with A*. Save it and it joins the next benchmark. |
@@ -59,6 +59,7 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
 - **Episodes**: tick *Record dataset* in Drive to get a time-stamped pose, command (v, ω) and every LiDAR range at 30 Hz, in metres. Export as JSON, poses CSV or scans CSV.
 - **Benchmarks**: one CSV row per run.
 - **Import**: any PNG/JPG floor plan; dark pixels become walls.
+- **Scenario library** (L): save maps with thumbnails to local storage, then reload or delete them; the built-in challenges are listed too.
 - **Share**: challenge links (`#warehouse/7`) or hand-drawn maps encoded in the URL.
 
 ## Honest limitations
