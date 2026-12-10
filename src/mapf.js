@@ -1,0 +1,159 @@
+// Multi-agent path finding (MAPF) on the inflated grid.
+// Time is discrete: each step a robot moves to one of its 8 neighbours (no corner cutting) or waits.
+// Two robots conflict when their centres are within Chebyshev distance 1 at the same step
+// (robots are ~1.8 cells wide). Methods:
+//   independent  : each robot runs plain A* and ignores the others (the baseline: collisions)
+//   prioritized  : robots plan one at a time with space-time A*, avoiding everything already
+//                  reserved by higher-priority robots (Silver 2005, "cooperative A*" style).
+//                  Longest trip first; on failure, retry with shuffled priorities.
+import { rng } from './grid.js';
+import { Heap } from './planners.js';
+
+const D8 = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+export const FLEET_COLORS = ['#e2552c', '#1f4e8c', '#2f7d4f', '#b7791f', '#7c3aed', '#0e7490', '#b83280', '#4a5563', '#9c4221', '#2c5282'];
+
+function moves(g, x, y) {
+  const out = [[x, y]];
+  for (const [dx, dy] of D8) {
+    const nx = x + dx, ny = y + dy;
+    if (g.get(nx, ny)) continue;
+    if (dx && dy && (g.get(x + dx, y) || g.get(x, y + dy))) continue;
+    out.push([nx, ny]);
+  }
+  return out;
+}
+
+// unit-cost BFS distance (in steps) from a cell to every free cell
+export function bfsSteps(g, [gx, gy]) {
+  const W = g.w, d = new Int32Array(W * g.h).fill(-1), q = [gy * W + gx]; d[q[0]] = 0;
+  for (let h = 0; h < q.length; h++) {
+    const i = q[h], x = i % W, y = (i / W) | 0;
+    for (const [nx, ny] of moves(g, x, y)) { const j = ny * W + nx; if (d[j] < 0) { d[j] = d[i] + 1; q.push(j); } }
+  }
+  return d;
+}
+
+// start/goal tasks inside the largest connected free region, spaced so robots don't start or end touching
+export function makeTasks(g, n, seed, kind = 'random') {
+  const W = g.w, H = g.h, r = rng(seed * 7919 + n);
+  // largest component
+  const comp = new Int32Array(W * H).fill(-1); let best = -1, bestN = 0, id = 0;
+  for (let i = 0; i < W * H; i++) {
+    if (g.c[i] || comp[i] >= 0) continue;
+    const q = [i]; comp[i] = id;
+    for (let h = 0; h < q.length; h++) for (const [nx, ny] of moves(g, q[h] % W, (q[h] / W) | 0)) { const j = ny * W + nx; if (comp[j] < 0) { comp[j] = id; q.push(j); } }
+    if (q.length > bestN) { bestN = q.length; best = id; } id++;
+  }
+  const free = []; for (let i = 0; i < W * H; i++) if (comp[i] === best) free.push(i);
+  const pick = (taken, pred) => {
+    for (let k = 0; k < 4000; k++) {
+      const i = free[Math.floor(r() * free.length)], x = i % W, y = (i / W) | 0;
+      if (pred && !pred(x)) continue;
+      if (taken.every(([tx, ty]) => Math.max(Math.abs(tx - x), Math.abs(ty - y)) >= 4)) { taken.push([x, y]); return [x, y]; }
+    }
+    return null;
+  };
+  const S = [], G = [], tasks = [];
+  for (let k = 0; k < n; k++) {
+    let s, t;
+    if (kind === 'cross') { const left = k % 2 === 0; s = pick(S, x => left ? x < W * 0.3 : x > W * 0.7); t = pick(G, x => left ? x > W * 0.7 : x < W * 0.3); }
+    else { s = pick(S); t = pick(G, x => !s || Math.abs(x - s[0]) > 8 || true); }
+    if (!s || !t) break;
+    tasks.push({ s, t });
+  }
+  return tasks;
+}
+
+// Reservation table: occupied[t] = Set of cells with a robot centre at step t; parked[cell] = step from which a robot sits there forever
+class Reservations {
+  constructor(W) { this.W = W; this.at = []; this.parked = new Map(); this.last = new Map(); }
+  add(path) {
+    const W = this.W;
+    path.forEach(([x, y], t) => { (this.at[t] || (this.at[t] = new Set())).add(y * W + x); const c = y * W + x; this.last.set(c, Math.max(this.last.get(c) ?? -1, t)); });
+    const [gx, gy] = path[path.length - 1], gc = gy * W + gx;
+    this.parked.set(gc, Math.min(this.parked.get(gc) ?? Infinity, path.length - 1));
+  }
+  // is there a robot centre within Chebyshev 1 of (x,y) at step t?
+  blocked(x, y, t) {
+    const W = this.W, s = this.at[t];
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const c = (y + dy) * W + x + dx;
+      if (s && s.has(c)) return true;
+      const p = this.parked.get(c); if (p !== undefined && p <= t) return true;
+    }
+    return false;
+  }
+  // latest step at which anyone passes within Chebyshev 1 of (x,y)
+  lastNear(x, y) {
+    const W = this.W; let m = -1;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const v = this.last.get((y + dy) * W + x + dx); if (v !== undefined && v > m) m = v; }
+    return m;
+  }
+}
+
+// space-time A*: returns a list of cells, one per step, or null
+function stAstar(g, s, t, h, res, T = 500, budget = 200000) {
+  const W = g.w, NC = W * g.h, key = (c, k) => k * NC + c;
+  if (res && res.blocked(s[0], s[1], 0)) { /* start already crowded: allowed, robots start apart */ }
+  const lastNear = res ? res.lastNear(t[0], t[1]) : -1;
+  const open = new Heap(), par = new Map(), seen = new Set();
+  const s0 = s[1] * W + s[0]; open.push(h[s0], key(s0, 0)); seen.add(key(s0, 0));
+  let pops = 0;
+  while (open.size && pops < budget) {
+    const k = open.pop(); pops++;
+    const step = Math.floor(k / NC), c = k - step * NC, x = c % W, y = (c / W) | 0;
+    if (x === t[0] && y === t[1] && step > lastNear) {
+      const path = []; let q = k; while (q !== undefined) { const st = Math.floor(q / NC), cc = q - st * NC; path.push([cc % W, (cc / W) | 0]); q = par.get(q); }
+      return { path: path.reverse(), pops };
+    }
+    if (step >= T) continue;
+    for (const [nx, ny] of moves(g, x, y)) {
+      const nc = ny * W + nx, nk = key(nc, step + 1);
+      if (seen.has(nk) || h[nc] < 0) continue;
+      // vertex conflict at the next step, and swap/pass-through conflict at the current one
+      if (res && (res.blocked(nx, ny, step + 1) || (nc !== c && res.blocked(nx, ny, step)))) continue;
+      seen.add(nk); par.set(nk, k); open.push(step + 1 + h[nc], nk);
+    }
+  }
+  return { path: null, pops };
+}
+
+export function countConflicts(paths) {
+  const T = Math.max(...paths.map(p => p.length)), at = (p, t) => p[Math.min(t, p.length - 1)];
+  let n = 0; const where = [];
+  for (let t = 0; t < T; t++) for (let i = 0; i < paths.length; i++) for (let j = i + 1; j < paths.length; j++) {
+    const a = at(paths[i], t), b = at(paths[j], t);
+    if (Math.max(Math.abs(a[0] - b[0]), Math.abs(a[1] - b[1])) <= 1) { n++; if (where.length < 400) where.push([t, i, j]); }
+  }
+  return { n, where };
+}
+
+const stats = (paths, t0, extra) => {
+  const ok = paths.every(Boolean);
+  const c = ok ? countConflicts(paths) : { n: 0, where: [] };
+  return { ok, paths, makespan: ok ? Math.max(...paths.map(p => p.length - 1)) : null, soc: ok ? paths.reduce((s, p) => s + p.length - 1, 0) : null, conflicts: c.n, where: c.where, ms: performance.now() - t0, ...extra };
+};
+
+export function solveIndependent(g, tasks) {
+  const t0 = performance.now();
+  const paths = tasks.map(({ s, t }) => { const h = bfsSteps(g, t); return h[s[1] * g.w + s[0]] < 0 ? null : stAstar(g, s, t, h, null).path; });
+  return stats(paths, t0, { method: 'independent' });
+}
+
+export function solvePrioritized(g, tasks, seed = 1, restarts = 8) {
+  const t0 = performance.now(), r = rng(seed), hs = tasks.map(({ t }) => bfsSteps(g, t));
+  let order = tasks.map((_, i) => i).sort((a, b) => hs[b][tasks[b].s[1] * g.w + tasks[b].s[0]] - hs[a][tasks[a].s[1] * g.w + tasks[a].s[0]]);
+  let pops = 0;
+  for (let attempt = 0; attempt <= restarts; attempt++) {
+    const res = new Reservations(g.w), paths = new Array(tasks.length).fill(null); let failed = -1;
+    for (const i of order) {
+      const out = stAstar(g, tasks[i].s, tasks[i].t, hs[i], res); pops += out.pops;
+      if (!out.path) { failed = i; break; }
+      paths[i] = out.path; res.add(out.path);
+    }
+    if (failed < 0) return stats(paths, t0, { method: 'prioritized', attempts: attempt + 1, pops });
+    // the robot that failed goes first next time; the rest are shuffled
+    order = [failed, ...order.filter(i => i !== failed).sort(() => r() - 0.5)];
+  }
+  return { ...stats(tasks.map(() => null), t0, { method: 'prioritized', attempts: restarts + 1, pops }), ok: false };
+}

@@ -10,6 +10,7 @@ import { startTour } from './tour.js';
 import { optimizeOrder } from './waypoints.js';
 import { speedProfile, speedColor } from './profile.js';
 import { Coverage, COVER_STRATS, BOT_COLORS } from './coverage.js';
+import { makeTasks, solveIndependent, solvePrioritized, FLEET_COLORS } from './mapf.js';
 import { ArmLab, ARM } from './arm.js';
 
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -718,20 +719,21 @@ function setMode(m) {
   if (m !== 'plan' && m !== 'code') S.anim = null;
   if (m === 'plan' && S.results.length) replay(S.focus, true);
   requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
-  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning', arm: 'Arm · 2-link manipulator in configuration space' }[m]);
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning', arm: 'Arm · 2-link manipulator in configuration space', fleet: 'Fleet · multi-robot path finding' }[m]);
+  if (m === 'fleet') { if (!S.fleet || S.fleet.rev !== S.mapRev) newFleet(); else renderFleet(); }
 }
 $$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
 document.addEventListener('keydown', e => {
   if (e.target.matches('input, textarea, select')) return;
   const k = e.key.toLowerCase();
-  if ('12345678'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc', 'cover', 'arm'][+k - 1]);
+  if ('123456789'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code', 'loc', 'cover', 'arm', 'fleet'][+k - 1]);
   else if (k === 'k' && S.mode === 'loc') $('#loc-kidnap').click();
   else if (k === 'z' && (e.ctrlKey || e.metaKey)) undo();
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
   else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === 'h') setTool('route'); else if (k === 'n') $('#theme').click(); else if (k === 'p') $('#wp-add').click(); else if (k === '?') $('#guide').showModal();
-  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover, arm: () => armLab.plan() })[S.mode](); }
+  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc, cover: startCover, arm: () => armLab.plan(), fleet: toggleFleet })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
 $('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed').value || 7);
@@ -885,6 +887,75 @@ $('#lib-save').onclick = () => {
   localStorage.setItem('sf.lib', JSON.stringify(l.slice(0, 40))); renderLibrary(); toast(`Saved “${name}”`);
 };
 
+// ── Fleet (multi-agent path finding) ─────────────────────────────
+function newFleet(reroll) {
+  if (reroll) S.fleetSeed = (S.fleetSeed || S.seed) + 1;
+  const tasks = makeTasks(S.inflated, +$('#fleet-n').value, S.fleetSeed || S.seed, $('#fleet-kind').value);
+  const ind = solveIndependent(S.inflated, tasks), pri = solvePrioritized(S.inflated, tasks, S.seed);
+  S.fleet = { tasks, ind, pri, show: pri.ok ? 'pri' : 'ind', t: 0, playing: false, rev: S.mapRev };
+  setBtn('#fleet-go', 'Play', false); renderFleet();
+}
+function toggleFleet() {
+  const F = S.fleet; if (!F) return newFleet();
+  const r = F[F.show], T = r && r.ok ? Math.max(...r.paths.map(p => p.length - 1)) : 0;
+  if (F.t >= T) F.t = 0;
+  F.playing = !F.playing; setBtn('#fleet-go', F.playing ? 'Pause' : 'Resume', F.playing);
+}
+function renderFleet() {
+  const F = S.fleet; if (!F) return;
+  const row = (k, name, r) => `<tr data-k="${k}" class="${F.show === k ? 'on' : ''}"><td><span class="sw" style="display:inline-block;width:12px;height:3px;background:${k === 'pri' ? 'var(--ok)' : 'var(--acc)'}"></span></td><td><b>${name}</b></td>
+    <td class="${r.ok ? (r.conflicts ? 'bad' : 'good') : 'bad'}">${r.ok ? (r.conflicts ? r.conflicts + (r.conflicts === 1 ? ' step' : ' steps') : 'none') : 'failed'}</td><td>${r.ok ? r.makespan : '—'}</td><td>${r.ok ? r.soc : '—'}</td><td>${r.ms.toFixed(0)} ms</td></tr>`;
+  $('#fleet-results tbody').innerHTML = row('ind', 'Independent', F.ind) + row('pri', 'Prioritized', F.pri);
+  const d = F.pri.ok && F.ind.ok ? F.pri.soc - F.ind.soc : null;
+  $('#fleet-explain').innerHTML = `${F.tasks.length} robots. One step = one cell (0.25 m). ` + (F.pri.ok
+    ? `Independent A* gives the shortest routes but ${F.ind.conflicts ? `<b>${F.ind.conflicts}</b> robot-step${F.ind.conflicts === 1 ? '' : 's'} in collision` : 'happens not to collide this time'}. Prioritized planning is collision-free for ${d > 0 ? `${d} extra steps of waiting and detours in total (+${(d / F.ind.soc * 100).toFixed(1)}%)` : 'no extra cost'}${F.pri.attempts > 1 ? `, after ${F.pri.attempts - 1} priority reshuffle${F.pri.attempts > 2 ? 's' : ''}` : ''}.`
+    : 'Prioritized planning found no order that works (a robot is boxed in by others). Try fewer robots or new tasks.');
+  drawFleetChart();
+}
+$('#fleet-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-k]'); if (!tr || !S.fleet) return; S.fleet.show = tr.dataset.k; S.fleet.t = 0; S.fleet.playing = true; setBtn('#fleet-go', 'Pause', true); renderFleet(); });
+$('#fleet-go').onclick = toggleFleet;
+$('#fleet-new').onclick = () => newFleet(true);
+$('#fleet-n').onchange = () => newFleet(); $('#fleet-kind').onchange = () => newFleet();
+const fleetAt = (p, t) => { const i = Math.min(Math.floor(t), p.length - 1), j = Math.min(i + 1, p.length - 1), f = Math.min(1, t - i); return [p[i][0] + (p[j][0] - p[i][0]) * f + .5, p[i][1] + (p[j][1] - p[i][1]) * f + .5]; };
+function drawFleet(c) {
+  const F = S.fleet; if (!F) return; const r = F[F.show], cp = sheet.cp;
+  F.tasks.forEach(({ s, t }, i) => {
+    const col = FLEET_COLORS[i % FLEET_COLORS.length];
+    c.save(); c.strokeStyle = col; c.lineWidth = 1.6;
+    c.strokeRect(sheet.X(s[0] + .5) - cp * .9, sheet.Y(s[1] + .5) - cp * .9, cp * 1.8, cp * 1.8);
+    const gx = sheet.X(t[0] + .5), gy = sheet.Y(t[1] + .5), k = cp * .9; c.beginPath(); c.moveTo(gx - k, gy - k); c.lineTo(gx + k, gy + k); c.moveTo(gx + k, gy - k); c.lineTo(gx - k, gy + k); c.stroke(); c.restore();
+  });
+  if (!r || !r.ok) return;
+  r.paths.forEach((p, i) => { const col = FLEET_COLORS[i % FLEET_COLORS.length]; c.save(); c.strokeStyle = col; c.globalAlpha = .35; c.lineWidth = 1.4; c.setLineDash([3, 3]); c.beginPath(); p.forEach(([x, y], k) => k ? c.lineTo(sheet.X(x + .5), sheet.Y(y + .5)) : c.moveTo(sheet.X(x + .5), sheet.Y(y + .5))); c.stroke(); c.restore(); });
+  const pos = r.paths.map(p => fleetAt(p, F.t));
+  // collision rings: centres closer than ~2 cells
+  for (let i = 0; i < pos.length; i++) for (let j = i + 1; j < pos.length; j++) if (Math.max(Math.abs(pos[i][0] - pos[j][0]), Math.abs(pos[i][1] - pos[j][1])) < 1.5) {
+    c.save(); c.strokeStyle = ACC; c.lineWidth = 2.5; c.beginPath(); c.arc(sheet.X((pos[i][0] + pos[j][0]) / 2), sheet.Y((pos[i][1] + pos[j][1]) / 2), cp * 2.4, 0, 7); c.stroke(); c.restore();
+  }
+  pos.forEach(([x, y], i) => {
+    const col = FLEET_COLORS[i % FLEET_COLORS.length], X = sheet.X(x), Y = sheet.Y(y), rr = cp * .9;
+    c.save(); c.fillStyle = col; c.strokeStyle = '#1b2430'; c.lineWidth = 1.2; c.beginPath(); c.arc(X, Y, rr, 0, 7); c.fill(); c.stroke();
+    c.fillStyle = '#fff'; c.font = `600 ${Math.max(8, cp * .9)}px IBM Plex Mono`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(i + 1, X, Y + .5); c.restore();
+  });
+  const T = Math.max(...r.paths.map(p => p.length - 1));
+  hud([[`${r === F.pri ? 'prioritized' : 'independent'} · step ${Math.floor(F.t)}/${T}`], [r.conflicts ? `${r.conflicts} collision steps` : 'collision-free', r.conflicts ? 'acc' : '']]);
+}
+function drawFleetChart() {
+  const cv = $('#fleet-chart'), F = S.fleet; if (!cv || !cv.clientWidth || !F) return;
+  const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 160, L = 30, B = 20, T = 10, Rr = 8;
+  cv.width = W * dpr; cv.height = H * dpr; const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H);
+  const runs = [['ind', '#e2552c'], ['pri', '#2f7d4f']].filter(([k]) => F[k].ok), n = F.tasks.length;
+  const Tm = Math.max(1, ...runs.map(([k]) => F[k].makespan)), X = t => L + (W - L - Rr) * t / Tm, Y = v => H - B - (H - B - T) * v / n;
+  c.strokeStyle = '#c9c2b0'; c.lineWidth = 1; c.beginPath(); c.moveTo(L, T); c.lineTo(L, H - B); c.lineTo(W - Rr, H - B); c.stroke();
+  c.fillStyle = '#4a5563'; c.font = '10px IBM Plex Mono'; c.textAlign = 'right'; c.fillText(n, L - 4, T + 8); c.fillText(0, L - 4, H - B); c.textAlign = 'center'; c.fillText(Tm + ' steps', W - 40, H - 5);
+  for (const [k, col] of runs) {
+    const r = F[k]; c.strokeStyle = col; c.lineWidth = 1.8; c.beginPath();
+    for (let t = 0; t <= r.makespan; t++) { const v = r.paths.filter(p => p.length - 1 > t).length; t ? c.lineTo(X(t), Y(v)) : c.moveTo(X(t), Y(v)); }
+    c.stroke();
+    if (r.conflicts) { c.fillStyle = col; c.font = '9px IBM Plex Mono'; c.textAlign = 'center'; const seen = new Set(); for (const [t] of r.where) { if (seen.has(t)) continue; seen.add(t); c.fillText('✕', X(t), H - B - 3); } }
+  }
+}
+
 // ── Cover (coverage planning) ────────────────────────────────────
 S.covStrat = 'lawn'; S.cov = null; S.covRunning = false; S.covRuns = [];
 function renderCoverStrats() {
@@ -1035,6 +1106,11 @@ function frame(now) {
       for (let i = 0; i < steps && !S.slam.done; i++) S.slam.step(1 / 20);
       if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
     }
+    if (S.mode === 'fleet' && S.fleet && S.fleet.playing) {
+      const F = S.fleet, r = F[F.show], T = r && r.ok ? Math.max(...r.paths.map(p => p.length - 1)) : 0;
+      F.t = Math.min(T, F.t + dt * +$('#fleet-speed').value * 1.2);
+      if (F.t >= T) { F.playing = false; setBtn('#fleet-go', 'Replay', false); }
+    }
     if (S.mode === 'cover' && S.covRunning && S.cov) { const k = +$('#cover-speed').value, n = Math.ceil(k / 3); for (let i = 0; i < n && !S.cov.done; i++) S.cov.step((k / 60) / n); if (S.cov.done) coverFinished(); }
     if (S.mode === 'loc' && S.locRunning && S.loc) { const k = +$('#loc-speed').value; for (let i = 0; i < k * 2; i++) S.loc.step(1 / 40); }
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
@@ -1161,9 +1237,10 @@ function draw() {
       hud([[`${L.N} particles`], [L.converged ? 'converged' : 'searching…', 'acc']]);
     } else hud([['press space · robot is lost']]);
   }
+  if (S.mode === 'fleet') drawFleet(c);
   if (S.mode === 'cover') { drawCoverage(c); hud(S.cov ? [[`${S.cov.pct().toFixed(1)}% covered`], [fmtTime(S.cov.t), 'acc']] : [['press space to start cleaning']]); }
   drawWaypoints();
-  if (S.mode !== 'slam' && S.mode !== 'loc' && S.mode !== 'cover') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
+  if (S.mode !== 'slam' && S.mode !== 'loc' && S.mode !== 'cover' && S.mode !== 'fleet') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
   if (S.mode === 'cover' && !S.cov) sheet.marker(w.start, 'start');
   if (S.hover && S.mode !== 'drive' && S.mode !== 'slam' && (S.tool === 'wall' || S.tool === 'erase')) sheet.cursor(S.hover[0], S.hover[1], S.brush, S.tool);
 }

@@ -36,6 +36,7 @@
       <button data-mode="loc" title="Localize (6)"><span>06</span>Localize</button>
       <button data-mode="cover" title="Coverage (7)"><span>07</span>Cover</button>
       <button data-mode="arm" title="Arm & configuration space (8)"><span>08</span>Arm</button>
+      <button data-mode="fleet" title="Multi-robot path finding (9)"><span>09</span>Fleet</button>
     </nav>
     <div class="world-pick">
       <label class="field"><span>Challenge</span><select id="challenge"></select></label>
@@ -207,6 +208,23 @@
     </section>
 
     <!-- LOCALIZE -->
+    <section data-for="fleet" hidden>
+      <h2>Fleet <em>no collisions</em></h2>
+      <p class="lede">Several robots share one floor, each with its own goal (□ start, ✕ goal). Planned one by one, their routes cross and they crash. <b>Prioritized planning</b> plans them in turn through <i>space-time</i>, reserving each robot's cells at each step so the next one waits or detours.</p>
+      <div class="row gap wrap">
+        <label class="field inline"><span>Robots</span><select id="fleet-n"><option>2</option><option selected>4</option><option>6</option><option>8</option><option>10</option></select></label>
+        <label class="field inline"><span>Traffic</span><select id="fleet-kind"><option value="random">Random trips</option><option value="cross" selected>Cross traffic</option></select></label>
+        <button class="btn" id="fleet-new" title="New start/goal pairs">New tasks</button>
+      </div>
+      <div class="row gap">
+        <button class="btn primary" id="fleet-go">Play <kbd>Space</kbd></button>
+        <label class="field inline"><span>Replay</span><input type="range" id="fleet-speed" min="1" max="12" value="5"></label>
+      </div>
+      <table class="results" id="fleet-results"><thead><tr><th></th><th>Method</th><th title="Robot-steps where two robots overlap">Crashes</th><th title="Steps until the last robot arrives">Makespan</th><th title="Sum of every robot's arrival step">Σ steps</th><th>CPU</th></tr></thead><tbody></tbody></table>
+      <p class="note" id="fleet-explain"></p>
+      <div class="scope-wrap"><canvas id="fleet-chart" width="600" height="160"></canvas><div class="scope-cap">robots still travelling vs step · ✕ = collision</div></div>
+    </section>
+
     <section data-for="arm" hidden>
       <h2>Arm <em>configuration space</em></h2>
       <p class="lede">A two-joint arm (1.0 m + 0.8 m). Its pose is just two angles, so <b>every pose is one point</b> in the square on the right. The coloured blobs there are all the poses where the arm would hit the matching disc. Planning the arm's motion becomes plain path-finding through that picture.</p>
