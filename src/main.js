@@ -1,0 +1,500 @@
+import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth } from './grid.js';
+import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, smoothPath } from './planners.js';
+import { Mission } from './robot.js';
+import { Slam } from './slam.js';
+import { Sheet, INK, ACC, COBALT } from './render.js';
+import { TEMPLATE, EXAMPLES } from './custom.js';
+
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const app = $('#app'), sheet = new Sheet($('#sheet'));
+const DASHES = [null, [7, 4], [2, 3], [10, 3, 2, 3], [4, 4], [1, 4], [12, 4]];
+const fmtM = c => (c * CELL_M).toFixed(2);
+
+const S = {
+  mode: 'plan', ch: 'warehouse', seed: 7, world: null, inflated: null, tool: 'wall', brush: 2, showInflate: false,
+  selected: new Set(JSON.parse(localStorage.getItem('sf.sel') || 'null') || ['astar', 'dijkstra', 'theta', 'rrtstar']),
+  results: [], focus: null, anim: null, hover: null,
+  mission: null, driving: false, slam: null, slamming: false, bench: null, custom: null,
+};
+
+// ── world management ─────────────────────────────────────────────
+function loadChallenge(id, seed, keepHash) {
+  S.ch = id; S.seed = seed;
+  S.world = buildChallenge(id, seed);
+  afterMapChange(true);
+  const ch = CHALLENGES.find(c => c.id === id);
+  $('#tb-name').textContent = ch ? ch.name : 'Custom map'; $('#tb-code').textContent = ch ? ch.code : 'U-00'; $('#tb-seed').textContent = seed;
+  $('#challenge').value = id; $('#seed').value = seed;
+  if (!keepHash) history.replaceState(null, '', `#${id}/${seed}`);
+}
+function afterMapChange(full) {
+  S.inflated = S.world.grid.inflate(1);
+  S.world.start = nearestFree(S.inflated, S.world.start); S.world.goal = nearestFree(S.inflated, S.world.goal);
+  sheet.dirty = true; S.results = []; S.anim = null; S.focus = null; sheet.clearTrace();
+  S.custom = null; renderResults();
+  resetMission(); resetSlam();
+  if (full) fit();
+  if (S.mode === 'plan' && S.autoRun) runPlanners(false);
+}
+function fit() { sheet.resize(S.world.grid); sheet.dirty = true; S.anim && (S.anim.k = 0); }
+window.addEventListener('resize', () => { fit(); if (S.mode === 'plan' && S.results.length) replay(S.focus, true); });
+
+// ── planning ─────────────────────────────────────────────────────
+function runPlanners(animate = true) {
+  const g = S.inflated, w = S.world, s = [w.start[0] + 0.5, w.start[1] + 0.5], t = [w.goal[0] + 0.5, w.goal[1] + 0.5];
+  const smooth = $('#smooth').checked;
+  S.results = PLANNERS.filter(p => S.selected.has(p.id)).map((p, i) => {
+    const r = p.fn(g, s, t, { seed: S.seed });
+    if (r.ok && smooth) r.path = smoothPath(g, r.path);
+    return { p, r, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
+  });
+  renderResults();
+  const first = S.results.find(x => x.p.id === S.focus) || S.results[0];
+  if (first) replay(first.p.id, !animate);
+  status(S.results.length ? `${S.results.filter(x => x.r.ok).length}/${S.results.length} planners found a path` : 'Select a planner');
+}
+function replay(id, instant) {
+  const res = S.results.find(x => x.p.id === id); if (!res) return;
+  S.focus = id; sheet.clearTrace();
+  S.anim = { res, k: 0, e: 0, done: false };
+  if (instant) { finishAnim(); }
+  renderResults();
+  const ex = $('#explain'); const r = res.r;
+  ex.innerHTML = `<b>${res.p.name}</b> — ${res.p.blurb}<br><span style="font-family:var(--mono);font-size:11.5px">${r.ok ? `path ${fmtM(res.len)} m · ${r.path.length} waypoints · turning ${(res.turn * 180 / Math.PI).toFixed(0)}° · clearance ${fmtM(res.clear)} m` : 'no path found within budget'}</span>`;
+}
+function finishAnim() { const a = S.anim; if (!a) return; const r = a.res.r; sheet.paintCells(r.cells, a.k, r.cells.length, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue'); sheet.paintEdges(r.edges, a.e, r.edges.length); a.k = r.cells.length; a.e = r.edges.length; a.done = true; }
+function stepAnim() {
+  const a = S.anim; if (!a || a.done) return;
+  const r = a.res.r, sp = +$('#anim-speed').value, rate = Math.pow(1.9, sp) * 1.2;
+  const nk = Math.min(r.cells.length, a.k + Math.ceil(rate * Math.max(1, r.cells.length / 2500)));
+  const ne = Math.min(r.edges.length, a.e + 4 * Math.ceil(rate * Math.max(1, r.edges.length / 4 / 1500) * 0.6));
+  sheet.paintCells(r.cells, a.k, nk, r.cells.length, S.world.grid.w, a.res.p.id === 'dstar' ? 'violet' : 'blue');
+  sheet.paintEdges(r.edges, a.e, ne);
+  a.k = nk; a.e = ne; if (nk >= r.cells.length && ne >= r.edges.length) a.done = true;
+}
+function renderResults() {
+  const tb = $('#plan-results tbody'); if (!tb) return;
+  const ok = S.results.filter(x => x.r.ok);
+  const best = Math.min(...ok.map(x => x.len)), fastest = Math.min(...ok.map(x => x.r.ms)), fewest = Math.min(...ok.map(x => x.r.expanded));
+  tb.innerHTML = S.results.map(x => `<tr data-id="${x.p.id}" class="${x.p.id === S.focus ? 'focus' : ''}">
+    <td><span class="sw" style="background:${x.p.color}"></span></td><td class="nm">${x.p.name}</td>
+    <td class="${x.r.ok && x.len === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' : '<span class="fail">fail</span>'}</td>
+    <td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
+    <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`).join('');
+  $('#explain').innerHTML = S.focus ? $('#explain').innerHTML : '';
+}
+$('#plan-results').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) replay(tr.dataset.id); });
+function renderAlgoPicker() {
+  $('#algos').innerHTML = PLANNERS.map(p => `<label class="algo ${S.selected.has(p.id) ? 'on' : ''}" data-id="${p.id}" title="${p.blurb}"><input type="checkbox" ${S.selected.has(p.id) ? 'checked' : ''}><span class="sw" style="background:${p.color}"></span>${p.name}<span class="fam">${p.fam}</span></label>`).join('');
+}
+$('#algos').addEventListener('click', e => {
+  const el = e.target.closest('.algo'); if (!el) return; e.preventDefault();
+  const id = el.dataset.id; S.selected.has(id) ? S.selected.delete(id) : S.selected.add(id);
+  localStorage.setItem('sf.sel', JSON.stringify([...S.selected])); renderAlgoPicker();
+});
+$('#run-plan').onclick = () => { S.autoRun = true; runPlanners(true); };
+
+// ── drive ────────────────────────────────────────────────────────
+function resetMission() {
+  S.driving = false; S.mission = null; setBtn('#drive-go', 'Start mission', false); updateDriveTele(); drawScope();
+}
+function startMission() {
+  if (!S.mission || S.mission.done) S.mission = new Mission({ ...S.world, grid: S.world.grid }, { planner: $('#drive-planner').value, movers: $('#drive-movers').checked });
+  S.driving = !S.driving; setBtn('#drive-go', S.driving ? 'Pause' : 'Resume', S.driving);
+}
+$('#drive-go').onclick = startMission;
+$('#drive-reset').onclick = resetMission;
+$('#drive-planner').onchange = resetMission; $('#drive-movers').onchange = resetMission;
+function updateDriveTele() {
+  const m = S.mission, s = m ? m.summary() : null;
+  const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  $('#drive-tele').innerHTML = [
+    cell('Time', s ? s.time.toFixed(1) : '—', 's'),
+    cell('Distance', s ? fmtM(s.dist) : '—', 'm'),
+    cell('Status', !m ? 'idle' : m.done ? (m.failed ? 'timeout' : 'arrived') : S.driving ? 'driving' : 'paused', '', m && m.done ? (m.failed ? 'bad' : 'good') : ''),
+    cell('Replans', s ? s.replans : '—'),
+    cell('Plan CPU', s ? s.planMs.toFixed(0) : '—', 'ms'),
+    cell('Bumps', s ? s.collisions : '—', '', s && s.collisions ? 'bad' : ''),
+    cell('Min clear', s && isFinite(s.minClear) ? fmtM(s.minClear) : '—', 'm'),
+    cell('Speed', m ? fmtM(m.lastV || 0) : '—', 'm/s'),
+    cell('Frames', m ? m.log.length : '—', $('#drive-record').checked ? ' rec' : ''),
+  ].join('');
+}
+function drawScope() {
+  const cv = $('#scope'), c = cv.getContext('2d'), W = cv.width, R = W / 2 - 14;
+  c.fillStyle = '#fffdf8'; c.fillRect(0, 0, W, W);
+  c.strokeStyle = '#e8e2d3'; c.lineWidth = 1; c.font = '500 9px "IBM Plex Mono"'; c.fillStyle = '#8a8f96';
+  for (let k = 1; k <= 5; k++) { c.beginPath(); c.arc(W / 2, W / 2, R * k / 5, 0, 7); c.stroke(); c.fillText(`${k * 2}m`, W / 2 + 3, W / 2 - R * k / 5 + 10); }
+  c.beginPath(); c.moveTo(W / 2, 14); c.lineTo(W / 2, W - 14); c.moveTo(14, W / 2); c.lineTo(W - 14, W / 2); c.stroke();
+  const m = S.mode === 'slam' ? S.slam : S.mission; if (!m) return;
+  const L = m.lidar; const k = R / L.range;
+  c.fillStyle = 'rgba(226,85,44,0.10)'; c.beginPath();
+  for (let i = 0; i < L.beams; i++) { const a = L.angle(i) - Math.PI / 2, d = L.ranges[i] * k; const x = W / 2 + Math.cos(a) * d, y = W / 2 + Math.sin(a) * d; i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.closePath(); c.fill();
+  c.fillStyle = ACC;
+  for (let i = 0; i < L.beams; i++) { if (L.ranges[i] >= L.range - 0.01) continue; const a = L.angle(i) - Math.PI / 2, d = L.ranges[i] * k; c.fillRect(W / 2 + Math.cos(a) * d - 1.5, W / 2 + Math.sin(a) * d - 1.5, 3, 3); }
+  c.fillStyle = INK; c.beginPath(); c.moveTo(W / 2, W / 2 - 9); c.lineTo(W / 2 - 6, W / 2 + 6); c.lineTo(W / 2 + 6, W / 2 + 6); c.closePath(); c.fill();
+}
+
+// ── SLAM ─────────────────────────────────────────────────────────
+function resetSlam() { S.slamming = false; S.slam = null; setBtn('#slam-go', 'Start exploring', false); updateSlamTele(); }
+function startSlam() {
+  if (!S.slam || S.slam.done) S.slam = new Slam(S.world, { match: $('#slam-match').checked, odomNoise: +$('#slam-noise').value });
+  S.slamming = !S.slamming; setBtn('#slam-go', S.slamming ? 'Pause' : 'Resume', S.slamming);
+}
+$('#slam-go').onclick = startSlam; $('#slam-reset').onclick = resetSlam;
+$('#slam-match').onchange = () => { if (S.slam) S.slam.opts.match = $('#slam-match').checked; };
+$('#slam-noise').oninput = () => { $('#slam-noise-v').textContent = (+$('#slam-noise').value).toFixed(2) + '×'; if (S.slam) S.slam.opts.odomNoise = +$('#slam-noise').value; };
+function updateSlamTele() {
+  const s = S.slam; const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  const ate = s ? s.ate() * CELL_M : 0, drift = s ? s.drift() * CELL_M : 0;
+  $('#slam-tele').innerHTML = [
+    cell('Time', s ? s.t.toFixed(0) : '—', 's'),
+    cell('Explored', s ? (s.coverage() * 100).toFixed(0) : '—', '%'),
+    cell('Status', !s ? 'idle' : s.done ? 'mapped' : S.slamming ? 'exploring' : 'paused', '', s && s.done ? 'good' : ''),
+    cell('Pose err (ATE)', s ? ate.toFixed(2) : '—', 'm', s ? (ate < 0.3 ? 'good' : 'bad') : ''),
+    cell('Odom drift', s ? drift.toFixed(2) : '—', 'm', s && drift > 1 ? 'bad' : ''),
+    cell('Map agree', s ? (s.accuracy() * 100).toFixed(1) : '—', '%'),
+  ].join('');
+}
+
+// ── Bench ────────────────────────────────────────────────────────
+const benchSel = { ch: new Set(CHALLENGES.map(c => c.id)), pl: new Set(PLANNERS.map(p => p.id)) };
+function renderBenchPickers() {
+  $('#bench-ch').innerHTML = CHALLENGES.map(c => `<span class="chip-t ${benchSel.ch.has(c.id) ? 'on' : ''}" data-ch="${c.id}" title="${c.desc}"><small>${c.code}</small>${c.name}</span>`).join('');
+  $('#bench-pl').innerHTML = PLANNERS.map(p => `<span class="chip-t ${benchSel.pl.has(p.id) ? 'on' : ''}" data-pl="${p.id}">${p.name}</span>`).join('');
+}
+$('#bench-ch').onclick = e => { const t = e.target.closest('[data-ch]'); if (!t) return; const s = benchSel.ch; s.has(t.dataset.ch) ? s.delete(t.dataset.ch) : s.add(t.dataset.ch); renderBenchPickers(); };
+$('#bench-pl').onclick = e => { const t = e.target.closest('[data-pl]'); if (!t) return; const s = benchSel.pl; s.has(t.dataset.pl) ? s.delete(t.dataset.pl) : s.add(t.dataset.pl); renderBenchPickers(); };
+let benchWorker = null;
+$('#bench-run').onclick = () => {
+  if (benchWorker) { benchWorker.terminate(); benchWorker = null; $('#bench-run').textContent = 'Run benchmark'; $('#bench-prog').hidden = true; return; }
+  const seeds = Array.from({ length: +$('#bench-seeds').value }, (_, i) => 11 + i * 17);
+  const custom = $('#bench-custom').checked ? savedAlgos() : [];
+  benchWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  $('#bench-run').textContent = 'Cancel'; $('#bench-prog').hidden = false;
+  const t0 = performance.now();
+  benchWorker.onmessage = e => {
+    const m = e.data;
+    if (m.type === 'progress') { $('#bench-prog div').style.width = (100 * m.done / m.total) + '%'; $('#bench-prog span').textContent = `${m.done}/${m.total} · ${m.last}`; }
+    if (m.type === 'bench-done') {
+      benchWorker.terminate(); benchWorker = null; $('#bench-run').textContent = 'Run benchmark'; $('#bench-prog').hidden = true;
+      S.bench = { rows: m.rows, secs: (performance.now() - t0) / 1000, seeds: seeds.length };
+      localStorage.setItem('sf.bench', JSON.stringify(S.bench)); renderReport();
+    }
+  };
+  benchWorker.onerror = err => { toast('Benchmark error: ' + err.message); benchWorker.terminate(); benchWorker = null; $('#bench-run').textContent = 'Run benchmark'; };
+  benchWorker.postMessage({ type: 'bench', challenges: [...benchSel.ch], seeds, planners: [...benchSel.pl], custom });
+};
+function scoreRows(rows) {
+  const groups = new Map();
+  for (const r of rows) { const k = r.ch + '#' + r.seed; if (!groups.has(k)) groups.set(k, []); groups.get(k).push(r); }
+  for (const g of groups.values()) {
+    const ok = g.filter(r => r.ok); const bl = Math.min(...ok.map(r => r.len)), bm = Math.min(...ok.map(r => r.ms));
+    for (const r of g) { r.opt = r.ok ? bl / r.len : 0; r.score = r.ok ? 70 * r.opt + 20 * Math.min(1, (bm + 1) / (r.ms + 1)) + 10 * Math.min(1, r.clear / 2) : 0; }
+  }
+  const by = new Map();
+  for (const r of rows) { if (!by.has(r.algo)) by.set(r.algo, { algo: r.algo, name: r.name, runs: [] }); by.get(r.algo).runs.push(r); }
+  const board = [...by.values()].map(a => {
+    const n = a.runs.length, ok = a.runs.filter(r => r.ok);
+    return { ...a, score: a.runs.reduce((s, r) => s + r.score, 0) / n, success: ok.length / n, opt: ok.length ? ok.reduce((s, r) => s + r.opt, 0) / ok.length : 0, ms: ok.length ? ok.reduce((s, r) => s + r.ms, 0) / ok.length : 0, exp: ok.length ? ok.reduce((s, r) => s + r.exp, 0) / ok.length : 0 };
+  }).sort((a, b) => b.score - a.score);
+  return board;
+}
+function renderReport() {
+  const el = $('#report');
+  if (!S.bench) { el.innerHTML = `<div class="empty"><div><div class="big">No runs <em>yet</em></div>Pick challenges and planners on the right, then press <b>Run benchmark</b>.<br>Everything runs locally in a background worker.</div></div>`; return; }
+  const rows = S.bench.rows, board = scoreRows(rows), chs = [...new Set(rows.map(r => r.ch))];
+  const color = id => (plannerById(id) || { color: ACC }).color;
+  const cellScore = (algo, ch) => { const rs = rows.filter(r => r.algo === algo && r.ch === ch); return rs.reduce((s, r) => s + r.score, 0) / rs.length; };
+  const heat = v => `background:rgba(${v > 60 ? '47,125,79' : v > 30 ? '183,121,31' : '226,85,44'},${0.12 + (v > 60 ? (v - 60) / 40 : v > 30 ? 0.3 : 0.45) * 0.45})`;
+  // insights
+  const top = board[0], fastest = [...board].filter(b => b.success > 0).sort((a, b) => a.ms - b.ms)[0];
+  const hardest = chs.map(ch => ({ ch, s: board.reduce((s, b) => s + cellScore(b.algo, ch), 0) / board.length })).sort((a, b) => a.s - b.s)[0];
+  const flaky = board.filter(b => b.success < 1).sort((a, b) => a.success - b.success)[0];
+  const chName = id => (CHALLENGES.find(c => c.id === id) || { name: id }).name;
+  el.innerHTML = `
+    <h3>Leaderboard <em>${board.length} planners</em></h3>
+    <div class="sub">${chs.length} challenges × ${S.bench.seeds} seeds · ${rows.length} runs · ${S.bench.secs.toFixed(1)} s · inflated 1 cell</div>
+    <table class="board"><thead><tr><th>#</th><th>Planner</th><th>Score</th><th>Success</th><th>Optimality</th><th>Avg time</th><th>Expanded</th></tr></thead><tbody>
+    ${board.map((b, i) => `<tr><td class="rk">${i + 1}</td><td class="nm"><span class="sw" style="display:inline-block;width:14px;height:3px;background:${color(b.algo)};vertical-align:middle;margin-right:8px"></span>${b.name}${b.algo.startsWith('custom:') ? '<span class="tagc you">you</span>' : `<span class="tagc">${plannerById(b.algo).fam}</span>`}</td>
+      <td><div class="bar"><i style="width:${b.score}%;background:${i === 0 ? 'var(--acc)' : 'var(--ink)'}"></i><span style="color:${b.score > 85 ? '#fff' : 'var(--ink)'}">${b.score.toFixed(1)}</span></div></td>
+      <td>${(b.success * 100).toFixed(0)}%</td><td>${b.success ? (b.opt * 100).toFixed(1) + '%' : '—'}</td><td>${b.success ? b.ms.toFixed(1) + ' ms' : '—'}</td><td>${b.success ? Math.round(b.exp).toLocaleString() : '—'}</td></tr>`).join('')}
+    </tbody></table>
+    <div class="h4">Findings</div>
+    <div class="insights">
+      <div class="insight"><small>Winner</small><p><b>${top.name}</b> scored ${top.score.toFixed(1)}, finding ${(top.opt * 100).toFixed(1)}% of best length on average.</p></div>
+      ${fastest ? `<div class="insight"><small>Fastest</small><p><b>${fastest.name}</b> averaged ${fastest.ms.toFixed(2)} ms per query.</p></div>` : ''}
+      <div class="insight"><small>Hardest map</small><p><b>${chName(hardest.ch)}</b>: mean score ${hardest.s.toFixed(0)} across planners.</p></div>
+      ${flaky ? `<div class="insight"><small>Least reliable</small><p><b>${flaky.name}</b> failed ${((1 - flaky.success) * 100).toFixed(0)}% of runs. Usually narrow passages starving its samples.</p></div>` : ''}
+    </div>
+    <div class="h4">Score by challenge</div>
+    <table class="matrix"><thead><tr><th></th>${chs.map(c => `<th>${chName(c)}</th>`).join('')}</tr></thead><tbody>
+      ${board.map(b => `<tr><td class="nm">${b.name}</td>${chs.map(c => { const v = cellScore(b.algo, c); return `<td style="${heat(v)}">${v.toFixed(0)}</td>`; }).join('')}</tr>`).join('')}
+    </tbody></table>
+    <div class="row gap" style="margin-top:16px"><button class="btn sm" id="bench-csv">Download raw runs .csv</button></div>`;
+  $('#bench-csv').onclick = () => download('simforge-bench.csv', 'algo,challenge,seed,ok,length_m,turning_rad,clearance_m,expanded,ms,score\n' + rows.map(r => [r.name, r.ch, r.seed, r.ok ? 1 : 0, r.ok ? (r.len * CELL_M).toFixed(3) : '', r.ok ? r.turn.toFixed(3) : '', r.ok ? (r.clear * CELL_M).toFixed(3) : '', r.exp, r.ms.toFixed(3), r.score.toFixed(2)].join(',')).join('\n'));
+}
+
+// ── Code ─────────────────────────────────────────────────────────
+const code = $('#code'), gutter = $('#gutter');
+function savedAlgos() { return JSON.parse(localStorage.getItem('sf.algos') || '[]'); }
+function renderSaved() {
+  $('#saved').innerHTML = savedAlgos().map((a, i) => `<li><b>${escapeHtml(a.name)}</b><span style="color:var(--ink3);font:500 11px var(--mono)">${a.code.split('\n').length} lines</span><button data-load="${i}">edit</button><button data-del="${i}" class="ld">delete</button></li>`).join('');
+}
+$('#saved').onclick = e => {
+  const a = savedAlgos();
+  if (e.target.dataset.load) { const x = a[+e.target.dataset.load]; code.value = x.code; $('#code-name').value = x.name; syncGutter(); }
+  if (e.target.dataset.del) { a.splice(+e.target.dataset.del, 1); localStorage.setItem('sf.algos', JSON.stringify(a)); renderSaved(); }
+};
+function syncGutter() { const n = code.value.split('\n').length; gutter.textContent = Array.from({ length: n }, (_, i) => i + 1).join('\n'); gutter.scrollTop = code.scrollTop; localStorage.setItem('sf.code', code.value); }
+code.addEventListener('input', syncGutter); code.addEventListener('scroll', () => gutter.scrollTop = code.scrollTop);
+code.addEventListener('keydown', e => {
+  if (e.key === 'Tab') { e.preventDefault(); const s = code.selectionStart; code.setRangeText('  ', s, code.selectionEnd, 'end'); syncGutter(); }
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runCustomCode(); }
+});
+$('#code-example').innerHTML = Object.keys(EXAMPLES).map(k => `<option>${k}</option>`).join('');
+$('#code-example').onchange = () => { code.value = EXAMPLES[$('#code-example').value]; $('#code-name').value = $('#code-example').value.replace(/ \(.*\)/, ''); syncGutter(); };
+$('#code-run').onclick = () => runCustomCode();
+$('#code-save').onclick = () => {
+  const name = $('#code-name').value.trim() || 'My planner'; const a = savedAlgos().filter(x => x.name !== name);
+  a.push({ name, code: code.value }); localStorage.setItem('sf.algos', JSON.stringify(a)); renderSaved(); toast(`“${name}” will join the next benchmark run`);
+};
+$('#code-file').onchange = async e => { const f = e.target.files[0]; if (!f) return; code.value = await f.text(); $('#code-name').value = f.name.replace(/\.\w+$/, '').slice(0, 24); syncGutter(); };
+let codeWorker = null;
+function runCustomCode() {
+  if (codeWorker) codeWorker.terminate();
+  const out = $('#code-out'); out.innerHTML = 'running…';
+  codeWorker = new Worker(new URL('./worker.js', import.meta.url), { type: 'module' });
+  const timer = setTimeout(() => { codeWorker.terminate(); codeWorker = null; out.innerHTML = '<span class="err">✗ timed out after 8 s (infinite loop?)</span>'; }, 8000);
+  codeWorker.onmessage = e => {
+    clearTimeout(timer); codeWorker.terminate(); codeWorker = null; const r = e.data;
+    S.custom = r; sheet.clearTrace();
+    S.anim = { res: { p: { id: 'custom', name: 'yours', color: ACC }, r: { ...r, cells: Int32Array.from(r.cells), edges: r.edges } }, k: 0, e: 0, done: false };
+    // compare with A*
+    const a = plannerById('astar').fn(S.inflated, [S.world.start[0] + .5, S.world.start[1] + .5], [S.world.goal[0] + .5, S.world.goal[1] + .5]);
+    S.customRef = a.ok ? a.path : null;
+    out.innerHTML = r.ok
+      ? `<span class="ok">✓ valid path</span>  ${fmtM(r.len)} m  ·  ${r.expanded.toLocaleString()} expanded  ·  ${r.ms.toFixed(1)} ms\n  vs A*: ${a.ok ? ((pathLength(a.path) / r.len) * 100).toFixed(1) + '% optimal' : 'A* failed'}  ·  clearance ${fmtM(r.clear)} m`
+      : `<span class="err">✗ ${escapeHtml(r.error || 'failed')}</span>  ·  ${r.ms.toFixed(1)} ms`;
+  };
+  codeWorker.onerror = e => { clearTimeout(timer); out.innerHTML = `<span class="err">✗ ${escapeHtml(e.message)}</span>`; };
+  codeWorker.postMessage({ type: 'custom', code: code.value, grid: S.inflated.toJSON(), raw: S.world.grid.toJSON(), start: [S.world.start[0] + .5, S.world.start[1] + .5], goal: [S.world.goal[0] + .5, S.world.goal[1] + .5] });
+}
+
+// ── editing ──────────────────────────────────────────────────────
+const cv = $('#sheet'); let drag = null;
+function cellAt(e) { const r = cv.getBoundingClientRect(); return sheet.toCell(e.clientX - r.left, e.clientY - r.top); }
+function paint(cx, cy, v) {
+  const g = S.world.grid, r = Math.floor(S.brush / 2);
+  for (let y = Math.floor(cy) - r; y < Math.floor(cy) - r + S.brush; y++) for (let x = Math.floor(cx) - r; x < Math.floor(cx) - r + S.brush; x++) {
+    if (x <= 0 || y <= 0 || x >= g.w - 1 || y >= g.h - 1) continue;
+    if (v && (Math.hypot(x - S.world.start[0], y - S.world.start[1]) < 2 || Math.hypot(x - S.world.goal[0], y - S.world.goal[1]) < 2)) continue;
+    g.set(x, y, v);
+  }
+}
+function line(a, b, v) { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2) + 1; for (let i = 0; i <= n; i++) paint(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, v); }
+cv.addEventListener('contextmenu', e => e.preventDefault());
+cv.addEventListener('pointerdown', e => {
+  if (S.mode === 'bench') return;
+  const p = cellAt(e); if (p[0] < 0 || p[1] < 0 || p[0] >= S.world.grid.w || p[1] >= S.world.grid.h) return;
+  cv.setPointerCapture(e.pointerId);
+  const tool = e.button === 2 ? 'erase' : S.tool;
+  drag = { tool, a: p, last: p };
+  if (tool === 'wall' || tool === 'erase') { paint(p[0], p[1], tool === 'wall' ? 1 : 0); sheet.dirty = true; }
+  if (tool === 'start' || tool === 'goal') moveMarker(tool, p);
+});
+cv.addEventListener('pointermove', e => {
+  const p = cellAt(e); S.hover = p;
+  if (!drag) return;
+  if (drag.tool === 'wall' || drag.tool === 'erase') { line(drag.last, p, drag.tool === 'wall' ? 1 : 0); sheet.dirty = true; S.inflated = S.world.grid.inflate(1); }
+  if (drag.tool === 'start' || drag.tool === 'goal') moveMarker(drag.tool, p);
+  drag.last = p;
+});
+cv.addEventListener('pointerleave', () => S.hover = null);
+cv.addEventListener('pointerup', e => {
+  if (!drag) return; const p = cellAt(e);
+  if (drag.tool === 'box') { const g = S.world.grid; const x0 = Math.max(1, Math.floor(Math.min(drag.a[0], p[0]))), x1 = Math.min(g.w - 2, Math.floor(Math.max(drag.a[0], p[0]))), y0 = Math.max(1, Math.floor(Math.min(drag.a[1], p[1]))), y1 = Math.min(g.h - 2, Math.floor(Math.max(drag.a[1], p[1]))); g.rect(x0, y0, x1, y1, 1); }
+  drag = null; S.ch = 'custom'; history.replaceState(null, '', '#'); $('#tb-name').textContent = 'Custom map'; $('#tb-code').textContent = 'U-00';
+  afterMapChange(false);
+});
+function moveMarker(which, p) {
+  const c = [Math.floor(p[0]), Math.floor(p[1])]; if (S.inflated.get(c[0], c[1])) return;
+  S.world[which] = c; S.results = []; sheet.clearTrace(); S.anim = null; renderResults();
+  if (S.autoRun && S.mode === 'plan') runPlanners(false);
+}
+
+// ── tools & keys ─────────────────────────────────────────────────
+function setTool(t) { S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
+$$('#rail [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+$('[data-toggle=inflate]').onclick = () => { S.showInflate = !S.showInflate; $('[data-toggle=inflate]').classList.toggle('on', S.showInflate); sheet.dirty = true; };
+$('#clear').onclick = () => { const g = S.world.grid; g.c.fill(0); g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1); S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast('Blank sheet. Draw some walls.'); };
+function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textContent = S.brush; }
+function setMode(m) {
+  S.mode = m; app.dataset.mode = m;
+  $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
+  const bench = m === 'bench'; $('#sheetwrap').hidden = bench; $('#report').hidden = !bench;
+  if (bench) renderReport();
+  S.driving = S.driving && m === 'drive'; S.slamming = S.slamming && m === 'slam';
+  if (S.mission && m !== 'drive') setBtn('#drive-go', 'Resume', false);
+  if (S.slam && m !== 'slam') setBtn('#slam-go', 'Resume', false);
+  sheet.clearTrace(); if (S.anim) { S.anim.k = 0; S.anim.e = 0; S.anim.done = false; }
+  if (m !== 'plan' && m !== 'code') S.anim = null;
+  if (m === 'plan' && S.results.length) replay(S.focus, true);
+  requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm' }[m]);
+}
+$$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+document.addEventListener('keydown', e => {
+  if (e.target.matches('input, textarea, select')) return;
+  const k = e.key.toLowerCase();
+  if ('12345'.includes(k) && k.length === 1) setMode(['plan', 'drive', 'slam', 'bench', 'code'][+k - 1]);
+  else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
+  else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
+  else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 'c') $('#clear').click();
+  else if (k === 'r') $('#reroll').click(); else if (k === '?') $('#guide').showModal();
+  else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode })[S.mode](); }
+});
+$('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';
+$('#challenge').onchange = () => loadChallenge($('#challenge').value, +$('#seed').value || 7);
+$('#seed').onchange = () => loadChallenge(S.ch === 'custom' ? 'field' : S.ch, +$('#seed').value || 1);
+$('#reroll').onclick = () => loadChallenge(S.ch === 'custom' ? 'field' : S.ch, 1 + Math.floor(Math.random() * 9999));
+$('#help').onclick = () => $('#guide').showModal();
+$('#drive-planner').innerHTML = PLANNERS.map(p => `<option value="${p.id}" ${p.id === 'dstar' ? 'selected' : ''}>${p.name}</option>`).join('');
+
+// ── import / export ──────────────────────────────────────────────
+function download(name, text, type = 'text/plain') { const a = document.createElement('a'); a.href = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type })); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 2000); }
+function pgm(w, h, px) { const head = `P5\n# SimForge\n${w} ${h}\n255\n`; const b = new Uint8Array(head.length + w * h); for (let i = 0; i < head.length; i++) b[i] = head.charCodeAt(i); b.set(px, head.length); return new Blob([b], { type: 'image/x-portable-graymap' }); }
+function rosYaml(name) { return `image: ${name}.pgm\nresolution: ${CELL_M}\norigin: [0.0, 0.0, 0.0]\nnegate: 0\noccupied_thresh: 0.65\nfree_thresh: 0.196\n`; }
+$('#export-map').onclick = () => {
+  const g = S.world.grid, px = new Uint8Array(g.w * g.h);
+  for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) px[(g.h - 1 - y) * g.w + x] = g.c[y * g.w + x] ? 0 : 254; // ROS: row 0 = top, y up
+  const name = `simforge_${S.ch}_${S.seed}`; download(name + '.pgm', pgm(g.w, g.h, px)); setTimeout(() => download(name + '.yaml', rosYaml(name)), 300);
+  toast('Exported ROS map_server PGM + YAML');
+};
+$('#slam-export').onclick = () => {
+  const s = S.slam; if (!s) return toast('Run SLAM first');
+  const px = new Uint8Array(s.w * s.h);
+  for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) { const l = s.lo[y * s.w + x]; px[(s.h - 1 - y) * s.w + x] = l > 0.5 ? 0 : l < -0.5 ? 254 : 205; }
+  download('slam_map.pgm', pgm(s.w, s.h, px)); setTimeout(() => download('slam_map.yaml', rosYaml('slam_map')), 300);
+};
+$('#import').onclick = () => $('#file').click();
+$('#file').onchange = async e => {
+  const f = e.target.files[0]; if (!f) return; e.target.value = '';
+  const bmp = await createImageBitmap(f).catch(() => null);
+  if (!bmp) return toast('Could not read that image (PNG/JPG/PGM-as-PNG)');
+  const g = S.world.grid, c = new OffscreenCanvas(g.w, g.h), x = c.getContext('2d');
+  x.drawImage(bmp, 0, 0, g.w, g.h); const d = x.getImageData(0, 0, g.w, g.h).data;
+  for (let i = 0; i < g.w * g.h; i++) g.c[i] = (d[i * 4] + d[i * 4 + 1] + d[i * 4 + 2]) / 3 < 110 && d[i * 4 + 3] > 100 ? 1 : 0;
+  g.rect(0, 0, g.w - 1, 0); g.rect(0, g.h - 1, g.w - 1, g.h - 1); g.rect(0, 0, 0, g.h - 1); g.rect(g.w - 1, 0, g.w - 1, g.h - 1);
+  S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast(`Imported ${f.name}: dark pixels → walls`);
+};
+$('#share').onclick = async () => {
+  const w = S.world, url = location.origin + location.pathname + (S.ch !== 'custom' ? `#${S.ch}/${S.seed}` : '#map=' + btoa(JSON.stringify({ g: w.grid.toJSON().rle, s: w.start, t: w.goal })));
+  try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
+};
+$$('[data-export]').forEach(b => b.onclick = () => {
+  const m = S.mission; if (!m || !m.log.length) return toast('Record a mission first (tick “Record dataset”)');
+  const meta = { generator: 'SimForge', units: { distance: 'm', angle: 'rad', time: 's' }, cell_m: CELL_M, lidar: { beams: m.lidar.beams, range_m: m.lidar.range * CELL_M, angle_min: m.lidar.angle(0), angle_increment: m.lidar.fov / m.lidar.beams }, planner: m.opts.planner, challenge: S.ch, seed: S.seed };
+  const sc = v => +(v * CELL_M).toFixed(4);
+  if (b.dataset.export === 'json') download('simforge_episode.json', JSON.stringify({ meta, goal: S.world.goal.map(v => (v + .5) * CELL_M), map: S.world.grid.toJSON(), frames: m.log.map(f => ({ t: f.t, pose: [sc(f.x), sc(f.y), f.th], cmd: [sc(f.v), f.w], ranges: f.ranges.map(sc) })) }));
+  if (b.dataset.export === 'poses') download('simforge_poses.csv', 't,x_m,y_m,theta_rad,v_mps,w_radps\n' + m.log.map(f => [f.t, sc(f.x), sc(f.y), f.th, sc(f.v), f.w].join(',')).join('\n'));
+  if (b.dataset.export === 'scans') download('simforge_scans.csv', 't,' + Array.from({ length: m.lidar.beams }, (_, i) => 'r' + i).join(',') + '\n' + m.log.map(f => [f.t, ...f.ranges.map(sc)].join(',')).join('\n'));
+});
+
+// ── helpers ──────────────────────────────────────────────────────
+function setBtn(sel, text, running) { const b = $(sel); b.innerHTML = `${text} <kbd>Space</kbd>`; b.classList.toggle('running', running); }
+let toastT; function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('show'), 2400); }
+function status(msg) { $('#tb-status').textContent = msg; }
+function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]); }
+function hud(chips) { $('#hud').innerHTML = chips.map(([t, c]) => `<span class="chip ${c || ''}">${t}</span>`).join(''); }
+
+// ── frame loop ───────────────────────────────────────────────────
+let lastT = performance.now(), teleT = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - lastT) / 1000); lastT = now;
+  if (S.mode !== 'bench') {
+    if (sheet.dirty) sheet.drawStatic(S.world.grid, { inflated: S.showInflate ? S.inflated : null });
+    if (S.mode === 'drive' && S.driving && S.mission) {
+      const steps = Math.round(+$('#drive-speed').value * 2);
+      for (let i = 0; i < steps && !S.mission.done; i++) { const px = S.mission.pose.x, py = S.mission.pose.y; S.mission.step(1 / 120, $('#drive-record').checked && i % 4 === 0); S.mission.lastV = Math.hypot(S.mission.pose.x - px, S.mission.pose.y - py) * 120; }
+      if (S.mission.done) { S.driving = false; setBtn('#drive-go', 'Run again', false); toast(S.mission.failed ? 'Mission timed out' : `Arrived in ${S.mission.t.toFixed(1)} s · ${S.mission.replans} replans`); }
+    }
+    if (S.mode === 'slam' && S.slamming && S.slam) {
+      const steps = +$('#slam-speed').value;
+      for (let i = 0; i < steps && !S.slam.done; i++) S.slam.step(1 / 20);
+      if (S.slam.done) { S.slamming = false; setBtn('#slam-go', 'Explore again', false); toast(`Map complete · ${(S.slam.coverage() * 100).toFixed(0)}% explored · ATE ${(S.slam.ate() * CELL_M).toFixed(2)} m`); }
+    }
+    if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
+    draw();
+    if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } }
+  }
+  requestAnimationFrame(frame);
+}
+
+function draw() {
+  const c = sheet.begin(), w = S.world;
+  if (S.mode === 'plan') {
+    const focus = S.results.find(x => x.p.id === S.focus);
+    for (const x of S.results) if (x.r.ok && x !== focus) sheet.path(x.r.path, x.p.color, { width: 1.6, dash: x.dash, nodes: false, alpha: 0.85 });
+    if (focus && focus.r.ok && (!S.anim || S.anim.done)) sheet.path(focus.r.path, focus.p.color, { width: 3, nodes: focus.r.path.length < 40, label: `${focus.p.name} · ${fmtM(focus.len)} m` });
+    if (!S.results.length) sheet.dimension([w.start[0] + .5, w.start[1] + .5], [w.goal[0] + .5, w.goal[1] + .5], `${fmtM(Math.hypot(w.goal[0] - w.start[0], w.goal[1] - w.start[1]))} m line of sight`);
+    hud(S.results.length ? [[`${S.results.length} planners`], [focus ? `replay: ${focus.p.name}` : '', 'acc']] : [['press space to plan']]);
+  }
+  if (S.mode === 'code') {
+    if (S.customRef) sheet.path(S.customRef, '#8a8f96', { width: 1.4, dash: [4, 4], nodes: false });
+    if (S.custom && S.custom.ok && (!S.anim || S.anim.done)) sheet.path(S.custom.path, ACC, { width: 3, nodes: false, label: `yours · ${fmtM(S.custom.len)} m` });
+    if (S.custom && !S.custom.ok && S.custom.path && S.custom.path.length > 1) sheet.path(S.custom.path, ACC, { width: 2, dash: [3, 3], nodes: false, alpha: 0.8, label: 'invalid: ' + (S.custom.error || 'failed') });
+    hud(S.custom ? [['grey dashed = A* reference'], [S.custom.ok ? 'valid' : 'invalid', 'acc']] : [['ctrl+enter to run your planner']]);
+  }
+  if (S.mode === 'drive') {
+    const m = S.mission;
+    if (m) {
+      // sensed obstacles
+      c.fillStyle = 'rgba(31,78,140,0.55)';
+      for (let i = 0; i < m.sensed.length; i++) if (m.sensed[i]) c.fillRect(sheet.X(i % w.grid.w) + 1, sheet.Y((i / w.grid.w) | 0) + 1, sheet.cp - 2, sheet.cp - 2);
+      if ($('#drive-movers').checked) sheet.movers(m.movers);
+      sheet.path(m.path, INK, { width: 1.3, dash: [5, 4], nodes: false, alpha: 0.7 });
+      sheet.trail(m.trail, ACC);
+      sheet.lidar(m.pose, m.lidar, { rays: $('#drive-rays').checked });
+      sheet.robot(m.pose);
+      hud([[`t ${m.t.toFixed(1)} s`], [`${fmtM(m.dist)} m`], [`${m.replans} replans`, m.replans ? 'acc' : '']]);
+    } else {
+      if ($('#drive-movers').checked) sheet.movers(w.movers);
+      sheet.robot({ x: w.start[0] + .5, y: w.start[1] + .5, th: Math.atan2(w.goal[1] - w.start[1], w.goal[0] - w.start[0]) });
+      hud([['press space to start the mission']]);
+    }
+  }
+  if (S.mode === 'slam') {
+    const s = S.slam;
+    if (s) {
+      sheet.slamMap(s, $('#slam-truth').checked ? 0.86 : 1);
+      sheet.trail(s.odoTrail, COBALT, [5, 4]);
+      if ($('#slam-truth').checked) sheet.trail(s.trueTrail, INK);
+      sheet.trail(s.estTrail, ACC);
+      if (s.target && !s.done) { c.save(); c.strokeStyle = ACC; c.setLineDash([2, 2]); c.beginPath(); c.arc(sheet.X(s.target[0]), sheet.Y(s.target[1]), 7, 0, 7); c.stroke(); c.restore(); }
+      sheet.lidar(s.est, s.lidar, { rays: false });
+      if ($('#slam-truth').checked) sheet.robot(s.pose, { ghost: true });
+      sheet.robot(s.est, { color: ACC });
+      hud([[`${(s.coverage() * 100).toFixed(0)}% explored`], [`ATE ${(s.ate() * CELL_M).toFixed(2)} m`, 'acc']]);
+    } else { sheet.slamMap({ w: w.grid.w, h: w.grid.h, lo: new Float32Array(w.grid.w * w.grid.h) }, 0.9); sheet.robot({ x: w.start[0] + .5, y: w.start[1] + .5, th: 0 }); hud([['unknown world · press space']]); }
+  }
+  if (S.mode !== 'slam') { sheet.marker(w.start, 'start'); sheet.marker(w.goal, 'goal'); }
+  if (S.hover && S.mode !== 'drive' && S.mode !== 'slam' && (S.tool === 'wall' || S.tool === 'erase')) sheet.cursor(S.hover[0], S.hover[1], S.brush, S.tool);
+}
+
+// ── boot ─────────────────────────────────────────────────────────
+renderAlgoPicker(); renderBenchPickers(); renderSaved();
+try { S.bench = JSON.parse(localStorage.getItem('sf.bench') || 'null'); } catch { }
+code.value = localStorage.getItem('sf.code') || TEMPLATE; syncGutter();
+const hash = location.hash.slice(1);
+if (hash.startsWith('map=')) {
+  try { const o = JSON.parse(atob(hash.slice(4))); loadChallenge('field', 7, true); S.world.grid = Grid.fromJSON({ w: 96, h: 60, rle: o.g }); S.world.start = o.s; S.world.goal = o.t; S.world.movers = []; S.ch = 'custom'; afterMapChange(true); } catch { loadChallenge('warehouse', 7); }
+} else {
+  const [id, sd] = hash.split('/'); loadChallenge(CHALLENGES.some(c => c.id === id) ? id : 'warehouse', +sd || 7, true);
+}
+S.autoRun = true; runPlanners(true);
+requestAnimationFrame(frame);
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge };
+if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(() => $('#guide').showModal(), 600); }

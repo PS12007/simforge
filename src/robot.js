@@ -1,0 +1,197 @@
+// Differential-drive robot, 2D LiDAR, pure-pursuit tracking, replanning on a sensed map.
+import { Grid, composeTruth, stepMovers } from './grid.js';
+import { DStarLite, plannerById, pathLength } from './planners.js';
+
+export const ROBOT_R = 0.9; // cells (≈0.22 m)
+
+export function gauss(r) { let u = 0, v = 0; while (!u) u = r(); while (!v) v = r(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+// DDA ray cast on an occupancy grid. Returns distance (cells) to first occupied cell, or max.
+export function castRay(g, x, y, a, max) {
+  const dx = Math.cos(a), dy = Math.sin(a);
+  let cx = Math.floor(x), cy = Math.floor(y);
+  const sx = dx > 0 ? 1 : -1, sy = dy > 0 ? 1 : -1;
+  const tdx = Math.abs(1 / (dx || 1e-9)), tdy = Math.abs(1 / (dy || 1e-9));
+  let tx = (dx > 0 ? cx + 1 - x : x - cx) * tdx, ty = (dy > 0 ? cy + 1 - y : y - cy) * tdy;
+  let t = 0;
+  while (t < max) {
+    if (tx < ty) { t = tx; tx += tdx; cx += sx; } else { t = ty; ty += tdy; cy += sy; }
+    if (g.c[cy * g.w + cx] === 1 || cx < 0 || cy < 0 || cx >= g.w || cy >= g.h) return Math.min(t, max);
+  }
+  return max;
+}
+
+export class Lidar {
+  constructor({ beams = 180, range = 40, noise = 0.03, fov = Math.PI * 2 } = {}) { Object.assign(this, { beams, range, noise, fov }); this.ranges = new Float32Array(beams); }
+  angle(i) { return -this.fov / 2 + (this.fov * (i + 0.5)) / this.beams; }
+  scan(g, pose, r) {
+    for (let i = 0; i < this.beams; i++) {
+      let d = castRay(g, pose.x, pose.y, pose.th + this.angle(i), this.range);
+      if (d < this.range && this.noise) d = Math.max(0, d + gauss(r) * this.noise * (1 + d * 0.05));
+      this.ranges[i] = d;
+    }
+    return this.ranges;
+  }
+}
+
+// Pure pursuit on a polyline. Returns {v, w, idx, done}
+export function purePursuit(pose, path, idx, { look = 3, vmax = 6, wmax = 3.2 } = {}) {
+  if (!path || path.length < 2) return { v: 0, w: 0, idx, done: true };
+  // advance closest index
+  let best = idx, bd = Infinity;
+  for (let i = idx; i < Math.min(path.length, idx + 30); i++) { const d = Math.hypot(path[i][0] - pose.x, path[i][1] - pose.y); if (d < bd) { bd = d; best = i; } }
+  idx = best;
+  const last = path[path.length - 1];
+  const dGoal = Math.hypot(last[0] - pose.x, last[1] - pose.y);
+  if (dGoal < 0.6) return { v: 0, w: 0, idx, done: true };
+  let tgt = last;
+  for (let i = idx; i < path.length; i++) { if (Math.hypot(path[i][0] - pose.x, path[i][1] - pose.y) >= look) { tgt = path[i]; break; } }
+  let a = Math.atan2(tgt[1] - pose.y, tgt[0] - pose.x) - pose.th;
+  a = Math.atan2(Math.sin(a), Math.cos(a));
+  const curv = (2 * Math.sin(a)) / Math.max(look, 0.5);
+  let v = vmax * Math.max(0.15, Math.cos(a)) * Math.min(1, dGoal / 3 + 0.3);
+  if (Math.abs(a) > 1.2) v = 0.4; // turn in place-ish
+  let w = Math.max(-wmax, Math.min(wmax, v * curv + 1.8 * a * (Math.abs(a) > 1.2 ? 1 : 0.2)));
+  return { v, w, idx, done: false };
+}
+
+// A mission: robot drives start→goal through a world with movers, sensing with LiDAR,
+// writing detections into its own known map and replanning when its path is blocked.
+export class Mission {
+  constructor(world, opts = {}) {
+    this.base = world.grid; this.movers = world.movers.map(m => ({ ...m }));
+    this.truth = new Grid(this.base.w, this.base.h);
+    this.opts = { planner: 'astar', vmax: 6, movers: true, inflate: 1, noise: 0.03, beams: 180, ...opts };
+    this.lidar = new Lidar({ beams: this.opts.beams, noise: this.opts.noise });
+    this.rand = (() => { let a = 99; return () => ((a = (a * 1664525 + 1013904223) >>> 0) / 4294967296); })();
+    // Known map = static map (robots are given the floor plan) + sensed obstacles
+    this.sensed = new Uint8Array(this.base.c.length); // 1 = sensed occupied
+    this.known = this.base.inflate(this.opts.inflate);
+    this.start = world.start; this.goal = world.goal;
+    this.pose = { x: world.start[0] + 0.5, y: world.start[1] + 0.5, th: Math.atan2(world.goal[1] - world.start[1], world.goal[0] - world.start[0]) };
+    this.t = 0; this.dist = 0; this.replans = 0; this.planMs = 0; this.collisions = 0; this.minClear = Infinity; this.done = false; this.failed = false;
+    this.trail = [[this.pose.x, this.pose.y]]; this.idx = 0; this.log = []; this.hits = [];
+    this.dstar = null; this.stuck = 0;
+    this.replan(true);
+  }
+  composeTruth() { if (this.opts.movers) composeTruth(this.base, this.movers, this.truth); else this.truth.c.set(this.base.c); }
+  replan(first) {
+    const t0 = performance.now();
+    const s = [this.pose.x, this.pose.y], g = [this.goal[0] + 0.5, this.goal[1] + 0.5];
+    // Clear the robot's own footprint in the known map so it can always escape.
+    const kx = Math.floor(this.pose.x), ky = Math.floor(this.pose.y);
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.known.get(kx + dx, ky + dy) === 2) this.known.set(kx + dx, ky + dy, 0);
+    if (this.opts.planner === 'dstar') {
+      if (!this.dstar) this.dstar = new DStarLite(this.known, s, g); else this.dstar.moveStart(s[0], s[1]);
+      this.dstar.compute(); this.path = this.dstar.path() || [];
+    } else {
+      const p = plannerById(this.opts.planner) || plannerById('astar');
+      const r = p.fn(this.known, s, g, { seed: 1 + this.replans });
+      this.path = r.ok ? r.path : [];
+    }
+    if (this.path.length) this.path[0] = [this.pose.x, this.pose.y];
+    this.planMs += performance.now() - t0; if (!first) this.replans++;
+    this.idx = 0;
+  }
+  // Integrate LiDAR into the known map: endpoints mark occupied (with inflation), clear rays.
+  integrate() {
+    const { x, y, th } = this.pose, L = this.lidar, changed = [];
+    const g = this.known, w = g.w, base = this.base;
+    this.hits.length = 0;
+    for (let i = 0; i < L.beams; i++) {
+      const d = L.ranges[i]; const a = th + L.angle(i);
+      const ex = x + Math.cos(a) * d, ey = y + Math.sin(a) * d;
+      if (d < L.range - 0.01) {
+        this.hits.push(ex, ey);
+        const cx = Math.floor(ex + Math.cos(a) * 0.3), cy = Math.floor(ey + Math.sin(a) * 0.3);
+        // ignore returns from the known floor plan (anything within one cell of a static wall)
+        let nearWall = false;
+        for (let dy = -1; dy <= 1 && !nearWall; dy++) for (let dx = -1; dx <= 1; dx++) if (base.get(cx + dx, cy + dy)) { nearWall = true; break; }
+        if (!nearWall && g.inside(cx, cy) && !this.sensed[cy * w + cx]) {
+          this.sensed[cy * w + cx] = 1;
+          for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const qx = cx + dx, qy = cy + dy; if (g.inside(qx, qy) && g.c[qy * w + qx] === 0) { g.c[qy * w + qx] = dy || dx ? 2 : 1; changed.push(qy * w + qx); } }
+          g.c[cy * w + cx] = 1;
+        }
+      }
+      // free-space carving: cells the beam passed through that were sensed-occupied become free again
+      const n = Math.floor(d * 1.5);
+      for (let k = 2; k < n - 1; k++) {
+        const t = (k / n) * d, qx = Math.floor(x + Math.cos(a) * t), qy = Math.floor(y + Math.sin(a) * t), q = qy * w + qx;
+        if (this.sensed[q]) { this.sensed[q] = 0; this.uninflate(qx, qy, changed); }
+      }
+    }
+    return changed;
+  }
+  uninflate(cx, cy, changed) {
+    const g = this.known, w = g.w, inf = this.baseInf || (this.baseInf = this.base.inflate(this.opts.inflate));
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+      const qx = cx + dx, qy = cy + dy; if (!g.inside(qx, qy)) continue; const q = qy * w + qx;
+      // recompute: static inflation OR any sensed cell within 1
+      let v = inf.c[q];
+      if (!v) for (let ey = -1; ey <= 1 && !v; ey++) for (let ex = -1; ex <= 1; ex++) { const s = (qy + ey) * w + qx + ex; if (this.sensed[s]) { v = ex || ey ? 2 : 1; if (!ex && !ey) break; } }
+      if (g.c[q] !== v) { g.c[q] = v; changed.push(q); }
+    }
+  }
+  pathBlocked() {
+    const p = this.path; if (!p || p.length < 2) return true;
+    const g = this.known;
+    for (let i = Math.max(1, this.idx); i < Math.min(p.length, this.idx + 40); i++) {
+      if (Math.hypot(p[i][0] - this.pose.x, p[i][1] - this.pose.y) < 1.6) continue;
+      const x0 = p[i - 1][0], y0 = p[i - 1][1], dx = p[i][0] - x0, dy = p[i][1] - y0, n = Math.ceil(Math.hypot(dx, dy) * 3) + 1;
+      for (let k = 0; k <= n; k++) { const x = x0 + dx * k / n, y = y0 + dy * k / n; if (Math.hypot(x - this.pose.x, y - this.pose.y) < 1.6) continue; if (g.get(Math.floor(x), Math.floor(y))) return true; }
+    }
+    return false;
+  }
+  step(dt, record = false) {
+    if (this.done) return;
+    this.t += dt;
+    if (this.opts.movers) stepMovers(this.movers, dt);
+    this.composeTruth();
+    this.lidar.scan(this.truth, this.pose, this.rand);
+    const changed = this.integrate();
+    if (changed.length) {
+      if (this.dstar) this.dstar.changed(changed);
+      if (this.pathBlocked()) this.replan();
+    }
+    const c = purePursuit(this.pose, this.path, this.idx, { vmax: this.opts.vmax });
+    this.idx = c.idx;
+    if (c.done && this.path.length) {
+      if (Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1) { this.done = true; return; }
+      this.replan();
+    }
+    if (!this.path.length) { this.stuck += dt; if (this.stuck > 1) { this.stuck = 0; this.replan(); } c.v = 0; c.w = 0; }
+    // integrate kinematics with collision check against truth
+    const nth = this.pose.th + c.w * dt;
+    const nx = this.pose.x + Math.cos(nth) * c.v * dt, ny = this.pose.y + Math.sin(nth) * c.v * dt;
+    const clear = footprintClear(this.truth, nx, ny);
+    this.pose.th = nth;
+    const cur = footprintClear(this.truth, this.pose.x, this.pose.y);
+    if (clear >= ROBOT_R * 0.55 || clear > cur + 1e-3) { this.dist += Math.hypot(nx - this.pose.x, ny - this.pose.y); this.pose.x = nx; this.pose.y = ny; }
+    else {
+      // bumped: back off a little along the heading and replan (rate-limited)
+      this.collisions++;
+      const bx = this.pose.x - Math.cos(nth) * 0.15, by = this.pose.y - Math.sin(nth) * 0.15;
+      if (footprintClear(this.truth, bx, by) > cur) { this.pose.x = bx; this.pose.y = by; }
+      this.pose.th += (this.collisions % 2 ? 0.25 : -0.25);
+      if (this.t - (this.lastBump || -9) > 0.5) { this.lastBump = this.t; this.replan(); }
+    }
+    this.minClear = Math.min(this.minClear, footprintClear(this.truth, this.pose.x, this.pose.y));
+    if (this.trail.length === 0 || Math.hypot(this.trail[this.trail.length - 1][0] - this.pose.x, this.trail[this.trail.length - 1][1] - this.pose.y) > 0.3) this.trail.push([this.pose.x, this.pose.y]);
+    if (record) this.log.push({ t: +this.t.toFixed(3), x: +this.pose.x.toFixed(3), y: +this.pose.y.toFixed(3), th: +this.pose.th.toFixed(4), v: +c.v.toFixed(3), w: +c.w.toFixed(3), ranges: Array.from(this.lidar.ranges, r => +r.toFixed(3)) });
+    if (this.t > 240) { this.failed = true; this.done = true; }
+  }
+  summary() {
+    return { time: this.t, dist: this.dist, replans: this.replans, planMs: this.planMs, collisions: this.collisions, minClear: this.minClear, reached: this.done && !this.failed, planned: pathLength(this.path || []) };
+  }
+}
+
+// distance from (x,y) to nearest occupied cell (cells), searched within 3
+export function footprintClear(g, x, y) {
+  let best = 3; const cx = Math.floor(x), cy = Math.floor(y);
+  for (let dy = -3; dy <= 3; dy++) for (let dx = -3; dx <= 3; dx++) {
+    const qx = cx + dx, qy = cy + dy; if (!g.get(qx, qy)) continue;
+    const px = Math.max(qx, Math.min(x, qx + 1)), py = Math.max(qy, Math.min(y, qy + 1));
+    const d = Math.hypot(px - x, py - y); if (d < best) best = d;
+  }
+  return best;
+}

@@ -1,0 +1,383 @@
+// Path planners. Every planner: (grid, start, goal, opts) -> result
+// result = { ok, path:[[x,y],...] (continuous, cell centres), cells:[idx...] expansion order,
+//            edges:[x1,y1,x2,y2,...] tree edges, expanded, ms }
+import { rng } from './grid.js';
+
+const SQ2 = Math.SQRT2;
+const DIRS = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, SQ2], [1, -1, SQ2], [-1, 1, SQ2], [-1, -1, SQ2]];
+
+export class Heap {
+  constructor() { this.k = []; this.v = []; }
+  get size() { return this.k.length; }
+  push(key, val) {
+    const k = this.k, v = this.v; let i = k.length; k.push(key); v.push(val);
+    while (i > 0) { const p = (i - 1) >> 1; if (k[p] <= key) break; k[i] = k[p]; v[i] = v[p]; i = p; }
+    k[i] = key; v[i] = val;
+  }
+  peekKey() { return this.k[0]; }
+  pop() {
+    const k = this.k, v = this.v, top = v[0], lk = k.pop(), lv = v.pop(), n = k.length;
+    if (n) {
+      let i = 0;
+      for (;;) {
+        let c = 2 * i + 1; if (c >= n) break;
+        if (c + 1 < n && k[c + 1] < k[c]) c++;
+        if (k[c] >= lk) break;
+        k[i] = k[c]; v[i] = v[c]; i = c;
+      }
+      k[i] = lk; v[i] = lv;
+    }
+    return top;
+  }
+}
+
+export const octile = (ax, ay, bx, by) => { const dx = Math.abs(ax - bx), dy = Math.abs(ay - by); return Math.max(dx, dy) + (SQ2 - 1) * Math.min(dx, dy); };
+
+// Neighbour iteration with no corner cutting.
+function* nbrs(g, x, y) {
+  for (const [dx, dy, c] of DIRS) {
+    const nx = x + dx, ny = y + dy;
+    if (g.get(nx, ny)) continue;
+    if (dx && dy && (g.get(x + dx, y) || g.get(x, y + dy))) continue;
+    yield [nx, ny, c];
+  }
+}
+
+function snapFree(g, p) {
+  let [x, y] = [Math.floor(p[0]), Math.floor(p[1])];
+  if (!g.get(x, y)) return [x, y];
+  for (let r = 1; r < 6; r++) for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) if (!g.get(x + dx, y + dy)) return [x + dx, y + dy];
+  return [x, y];
+}
+
+// Generic best-first grid search. mode: 'astar' | 'dijkstra' | 'greedy' | 'theta'
+function gridSearch(g, start, goal, mode, opts = {}) {
+  const t0 = performance.now();
+  const [sx, sy] = snapFree(g, start), [gx, gy] = snapFree(g, goal);
+  const N = g.w * g.h, w = g.w;
+  const gs = new Float64Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
+  const wgt = opts.weight ?? 1;
+  const h = (x, y) => mode === 'dijkstra' ? 0 : octile(x, y, gx, gy) * (mode === 'greedy' ? 1 : wgt);
+  const s = sy * w + sx, goalI = gy * w + gx;
+  const open = new Heap(); gs[s] = 0; par[s] = s; open.push(h(sx, sy), s);
+  const cells = []; let expanded = 0;
+  const cx = i => i % w + 0.5, cy = i => ((i / w) | 0) + 0.5;
+  while (open.size) {
+    const u = open.pop();
+    if (closed[u]) continue;
+    closed[u] = 1; expanded++; cells.push(u);
+    if (u === goalI) break;
+    if (expanded > (opts.maxExpand || 200000)) break;
+    const ux = u % w, uy = (u / w) | 0;
+    for (const [nx, ny, c] of nbrs(g, ux, uy)) {
+      const v = ny * w + nx; if (closed[v]) continue;
+      if (mode === 'theta') {
+        const p = par[u];
+        if (p !== u && g.lineFree(cx(p), cy(p), nx + 0.5, ny + 0.5)) {
+          const ng = gs[p] + Math.hypot(cx(p) - nx - 0.5, cy(p) - ny - 0.5);
+          if (ng < gs[v]) { gs[v] = ng; par[v] = p; open.push(ng + h(nx, ny), v); }
+          continue;
+        }
+      }
+      const ng = (mode === 'greedy' ? 0 : gs[u]) + c;
+      if (mode === 'greedy' ? gs[v] === Infinity : ng < gs[v]) { gs[v] = ng; par[v] = u; open.push((mode === 'greedy' ? 0 : ng) + h(nx, ny), v); }
+    }
+  }
+  const ok = closed[goalI] === 1;
+  const path = [];
+  if (ok) { let i = goalI; while (true) { path.push([cx(i), cy(i)]); if (par[i] === i) break; i = par[i]; } path.reverse(); }
+  return { ok, path, cells, edges: [], expanded, ms: performance.now() - t0 };
+}
+
+export const astar = (g, s, t, o) => gridSearch(g, s, t, 'astar', o);
+export const dijkstra = (g, s, t, o) => gridSearch(g, s, t, 'dijkstra', o);
+export const greedy = (g, s, t, o) => gridSearch(g, s, t, 'greedy', o);
+export const thetastar = (g, s, t, o) => gridSearch(g, s, t, 'theta', o);
+export const wastar = (g, s, t, o) => gridSearch(g, s, t, 'astar', { ...o, weight: 2.5 });
+
+// Breadth-first wavefront (4-connected) — the textbook baseline.
+export function bfs(g, start, goal) {
+  const t0 = performance.now(); const w = g.w;
+  const [sx, sy] = snapFree(g, start), [gx, gy] = snapFree(g, goal);
+  const par = new Int32Array(g.w * g.h).fill(-1), q = new Int32Array(g.w * g.h);
+  const s = sy * w + sx, gi = gy * w + gx; let qh = 0, qt = 0; q[qt++] = s; par[s] = s;
+  const cells = [];
+  while (qh < qt) {
+    const u = q[qh++]; cells.push(u); if (u === gi) break;
+    const x = u % w, y = (u / w) | 0;
+    for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nx = x + dx, ny = y + dy; if (g.get(nx, ny)) continue; const v = ny * w + nx;
+      if (par[v] < 0) { par[v] = u; q[qt++] = v; }
+    }
+  }
+  const ok = par[gi] >= 0, path = [];
+  if (ok) { let i = gi; while (true) { path.push([i % w + 0.5, ((i / w) | 0) + 0.5]); if (par[i] === i) break; i = par[i]; } path.reverse(); }
+  return { ok, path, cells, edges: [], expanded: cells.length, ms: performance.now() - t0 };
+}
+
+// ── Sampling planners ─────────────────────────────────────────────
+function sampleFree(g, r) {
+  for (let k = 0; k < 200; k++) { const x = 1 + r() * (g.w - 2), y = 1 + r() * (g.h - 2); if (!g.get(Math.floor(x), Math.floor(y))) return [x, y]; }
+  return [g.w / 2, g.h / 2];
+}
+
+class SpatialHash {
+  constructor(cell = 4) { this.cell = cell; this.m = new Map(); }
+  key(x, y) { return (Math.floor(x / this.cell) << 16) | Math.floor(y / this.cell); }
+  add(i, x, y) { const k = this.key(x, y); let a = this.m.get(k); if (!a) this.m.set(k, a = []); a.push(i); }
+  near(x, y, r, out = []) {
+    out.length = 0; const c = this.cell, R = Math.ceil(r / c);
+    const bx = Math.floor(x / c), by = Math.floor(y / c);
+    for (let j = by - R; j <= by + R; j++) for (let i = bx - R; i <= bx + R; i++) { const a = this.m.get((i << 16) | j); if (a) for (const v of a) out.push(v); }
+    return out;
+  }
+}
+
+function nearestIdx(xs, ys, n, hash, x, y) {
+  let best = -1, bd = Infinity;
+  for (let r = 4; best < 0 || r < 200; r *= 2) {
+    for (const i of hash.near(x, y, r)) { const d = (xs[i] - x) ** 2 + (ys[i] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+    if (best >= 0 && Math.sqrt(bd) <= r) break;
+    if (r > 256) break;
+  }
+  if (best < 0) for (let i = 0; i < n; i++) { const d = (xs[i] - x) ** 2 + (ys[i] - y) ** 2; if (d < bd) { bd = d; best = i; } }
+  return best;
+}
+
+function rrtCore(g, start, goal, opts, star) {
+  const t0 = performance.now();
+  const r = rng(opts.seed ?? 1), step = opts.step ?? 3, maxIt = opts.iters ?? (star ? 4000 : 6000), bias = opts.goalBias ?? 0.08;
+  const xs = [start[0]], ys = [start[1]], par = [-1], cost = [0], kids = [[]];
+  const hash = new SpatialHash(4); hash.add(0, start[0], start[1]);
+  const edges = []; let goalNode = -1, it = 0; const tmp = [];
+  const gamma = opts.rewire ?? 7;
+  for (; it < maxIt; it++) {
+    const [qx, qy] = r() < bias ? goal : sampleFree(g, r);
+    const ni = nearestIdx(xs, ys, xs.length, hash, qx, qy);
+    let dx = qx - xs[ni], dy = qy - ys[ni]; const d = Math.hypot(dx, dy) || 1;
+    const k = Math.min(1, step / d); const nx = xs[ni] + dx * k, ny = ys[ni] + dy * k;
+    if (!g.lineFree(xs[ni], ys[ni], nx, ny)) continue;
+    let bp = ni, bc = cost[ni] + Math.hypot(nx - xs[ni], ny - ys[ni]);
+    const id = xs.length;
+    if (star) {
+      const rad = Math.min(gamma, gamma * Math.sqrt(Math.log(id + 1) / (id + 1)) * 4);
+      for (const j of hash.near(nx, ny, rad, tmp)) {
+        const dj = Math.hypot(xs[j] - nx, ys[j] - ny); if (dj > rad) continue;
+        const c = cost[j] + dj; if (c < bc && g.lineFree(xs[j], ys[j], nx, ny)) { bc = c; bp = j; }
+      }
+      xs.push(nx); ys.push(ny); par.push(bp); cost.push(bc); kids.push([]); kids[bp].push(id); hash.add(id, nx, ny);
+      for (const j of hash.near(nx, ny, rad, tmp)) {
+        if (j === bp || j === id) continue;
+        const dj = Math.hypot(xs[j] - nx, ys[j] - ny); if (dj > rad) continue;
+        if (bc + dj < cost[j] - 1e-9 && g.lineFree(xs[j], ys[j], nx, ny)) {
+          const delta = cost[j] - (bc + dj); const ok = kids[par[j]]; ok.splice(ok.indexOf(j), 1); kids[id].push(j); par[j] = id; cost[j] = bc + dj;
+          propagate(j, delta);
+          edges.push(nx, ny, xs[j], ys[j]);
+        }
+      }
+    } else { xs.push(nx); ys.push(ny); par.push(bp); cost.push(bc); kids.push([]); kids[bp].push(id); hash.add(id, nx, ny); }
+    edges.push(xs[bp], ys[bp], nx, ny);
+    if (Math.hypot(nx - goal[0], ny - goal[1]) < step && g.lineFree(nx, ny, goal[0], goal[1])) {
+      const c = bc + Math.hypot(nx - goal[0], ny - goal[1]);
+      if (goalNode < 0 || c < cost[goalNode]) {
+        if (goalNode < 0) { goalNode = xs.length; xs.push(goal[0]); ys.push(goal[1]); par.push(id); cost.push(c); kids.push([]); kids[id].push(goalNode); }
+        else { const ok = kids[par[goalNode]]; ok.splice(ok.indexOf(goalNode), 1); kids[id].push(goalNode); par[goalNode] = id; cost[goalNode] = c; }
+      }
+      if (!star) break;
+    }
+  }
+  function propagate(root, delta) { // RRT* cost update for descendants (lazy: O(n) scan, bounded)
+    const stack = [...kids[root]];
+    while (stack.length) { const p = stack.pop(); cost[p] -= delta; for (const c of kids[p]) stack.push(c); }
+  }
+  // refresh goal cost through parents (rewires may have improved it)
+  const path = [];
+  if (goalNode >= 0) { let i = goalNode; while (i >= 0) { path.push([xs[i], ys[i]]); i = par[i]; } path.reverse(); }
+  return { ok: goalNode >= 0, path, cells: [], edges, expanded: xs.length, ms: performance.now() - t0, iters: it };
+}
+export const rrt = (g, s, t, o = {}) => rrtCore(g, s, t, o, false);
+export const rrtstar = (g, s, t, o = {}) => rrtCore(g, s, t, o, true);
+
+// RRT-Connect: two trees growing toward each other.
+export function rrtconnect(g, start, goal, opts = {}) {
+  const t0 = performance.now(); const r = rng(opts.seed ?? 1), step = opts.step ?? 3, maxIt = opts.iters ?? 5000;
+  const T = [mk(start), mk(goal)]; const edges = [];
+  function mk(p) { const h = new SpatialHash(4); h.add(0, p[0], p[1]); return { xs: [p[0]], ys: [p[1]], par: [-1], hash: h }; }
+  function extend(t, qx, qy) {
+    const ni = nearestIdx(t.xs, t.ys, t.xs.length, t.hash, qx, qy);
+    const dx = qx - t.xs[ni], dy = qy - t.ys[ni], d = Math.hypot(dx, dy);
+    if (d < 1e-6) return { s: 'reached', i: ni };
+    const k = Math.min(1, step / d), nx = t.xs[ni] + dx * k, ny = t.ys[ni] + dy * k;
+    if (!g.lineFree(t.xs[ni], t.ys[ni], nx, ny)) return { s: 'trapped' };
+    const id = t.xs.length; t.xs.push(nx); t.ys.push(ny); t.par.push(ni); t.hash.add(id, nx, ny);
+    edges.push(t.xs[ni], t.ys[ni], nx, ny);
+    return { s: k === 1 ? 'reached' : 'advanced', i: id };
+  }
+  let a = 0, it = 0, meet = null;
+  for (; it < maxIt && !meet; it++) {
+    const [qx, qy] = sampleFree(g, r);
+    const e = extend(T[a], qx, qy);
+    if (e.s !== 'trapped') {
+      const tx = T[a].xs[e.i], ty = T[a].ys[e.i]; let c;
+      do { c = extend(T[1 - a], tx, ty); } while (c.s === 'advanced');
+      if (c.s === 'reached') meet = a === 0 ? [e.i, c.i] : [c.i, e.i];
+    }
+    a = 1 - a;
+  }
+  const path = [];
+  if (meet) {
+    let i = meet[0]; while (i >= 0) { path.push([T[0].xs[i], T[0].ys[i]]); i = T[0].par[i]; } path.reverse();
+    i = meet[1]; while (i >= 0) { path.push([T[1].xs[i], T[1].ys[i]]); i = T[1].par[i]; }
+  }
+  return { ok: !!meet, path, cells: [], edges, expanded: T[0].xs.length + T[1].xs.length, ms: performance.now() - t0 };
+}
+
+// Probabilistic roadmap: sample, connect k-nearest, A* over the roadmap.
+export function prm(g, start, goal, opts = {}) {
+  const t0 = performance.now(); const r = rng(opts.seed ?? 1), N = opts.samples ?? 700, K = opts.k ?? 10;
+  const xs = [start[0], goal[0]], ys = [start[1], goal[1]];
+  for (let i = 0; i < N; i++) { const [x, y] = sampleFree(g, r); xs.push(x); ys.push(y); }
+  const n = xs.length, adj = Array.from({ length: n }, () => []), edges = [];
+  const hash = new SpatialHash(6); for (let i = 0; i < n; i++) hash.add(i, xs[i], ys[i]);
+  const tmp = [];
+  for (let i = 0; i < n; i++) {
+    const cand = hash.near(xs[i], ys[i], 14, tmp).filter(j => j !== i).map(j => [j, Math.hypot(xs[j] - xs[i], ys[j] - ys[i])]).sort((a, b) => a[1] - b[1]).slice(0, K);
+    for (const [j, d] of cand) {
+      if (j < i && adj[i].some(e => e[0] === j)) continue;
+      if (g.lineFree(xs[i], ys[i], xs[j], ys[j])) { adj[i].push([j, d]); adj[j].push([i, d]); edges.push(xs[i], ys[i], xs[j], ys[j]); }
+    }
+  }
+  const gs = new Float64Array(n).fill(Infinity), par = new Int32Array(n).fill(-1), h = new Heap();
+  gs[0] = 0; h.push(0, 0); let expanded = 0;
+  while (h.size) {
+    const u = h.pop(); expanded++; if (u === 1) break;
+    for (const [v, d] of adj[u]) { const ng = gs[u] + d; if (ng < gs[v]) { gs[v] = ng; par[v] = u; h.push(ng + Math.hypot(xs[v] - xs[1], ys[v] - ys[1]), v); } }
+  }
+  const path = []; const ok = gs[1] < Infinity;
+  if (ok) { let i = 1; while (i >= 0) { path.push([xs[i], ys[i]]); i = par[i]; } path.reverse(); }
+  return { ok, path, cells: [], edges, expanded: n, ms: performance.now() - t0 };
+}
+
+// ── D* Lite (Koenig & Likhachev 2002), 8-connected, incremental ────
+export class DStarLite {
+  constructor(g, start, goal) {
+    this.g = g; const w = g.w, N = g.w * g.h; this.w = w;
+    [this.sx, this.sy] = snapFree(g, start); [this.gx, this.gy] = snapFree(g, goal);
+    this.G = new Float64Array(N).fill(Infinity); this.RHS = new Float64Array(N).fill(Infinity);
+    this.k1 = new Float64Array(N); this.k2 = new Float64Array(N); this.inOpen = new Uint8Array(N);
+    this.U = new Heap(); this.km = 0; this.expanded = 0; this.cells = [];
+    const gi = this.gy * w + this.gx; this.RHS[gi] = 0; this.insert(gi);
+    this.lastS = [this.sx, this.sy];
+  }
+  h(i) { return octile(i % this.w, (i / this.w) | 0, this.sx, this.sy); }
+  key(i) { const m = Math.min(this.G[i], this.RHS[i]); return [m + this.h(i) + this.km, m]; }
+  insert(i) { const [a, b] = this.key(i); this.k1[i] = a; this.k2[i] = b; this.inOpen[i] = 1; this.U.push(a * 1e6 + b, i); }
+  cost(u, v) {
+    const w = this.w, ux = u % w, uy = (u / w) | 0, vx = v % w, vy = (v / w) | 0, g = this.g;
+    if (g.get(ux, uy) || g.get(vx, vy)) return Infinity;
+    if (ux !== vx && uy !== vy) { if (g.get(vx, uy) || g.get(ux, vy)) return Infinity; return SQ2; }
+    return 1;
+  }
+  *adj(u) { const w = this.w, x = u % w, y = (u / w) | 0; for (const [dx, dy] of DIRS) { const nx = x + dx, ny = y + dy; if (this.g.inside(nx, ny)) yield ny * w + nx; } }
+  update(u) {
+    const gi = this.gy * this.w + this.gx;
+    if (u !== gi) { let m = Infinity; for (const s of this.adj(u)) { const c = this.cost(u, s) + this.G[s]; if (c < m) m = c; } this.RHS[u] = m; }
+    this.inOpen[u] = 0;
+    if (this.G[u] !== this.RHS[u]) this.insert(u);
+  }
+  topKey() {
+    while (this.U.size) { const i = this.U.v[0]; const k = this.U.k[0]; if (this.inOpen[i] && k === this.k1[i] * 1e6 + this.k2[i]) return k; this.U.pop(); }
+    return Infinity;
+  }
+  compute(limit = 400000) {
+    const t0 = performance.now(); const si = this.sy * this.w + this.sx; let n = 0;
+    for (;;) {
+      const tk = this.topKey(); const [a, b] = this.key(si);
+      if (!(tk < a * 1e6 + b || this.RHS[si] !== this.G[si])) break;
+      if (tk === Infinity || ++n > limit) break;
+      const u = this.U.pop(); this.inOpen[u] = 0; this.expanded++; this.cells.push(u);
+      const kold = tk, [n1, n2] = this.key(u), knew = n1 * 1e6 + n2;
+      if (kold < knew) this.insert(u);
+      else if (this.G[u] > this.RHS[u]) { this.G[u] = this.RHS[u]; for (const s of this.adj(u)) this.update(s); }
+      else { this.G[u] = Infinity; this.update(u); for (const s of this.adj(u)) this.update(s); }
+    }
+    return performance.now() - t0;
+  }
+  moveStart(x, y) {
+    const nx = Math.floor(x), ny = Math.floor(y);
+    if (nx === this.sx && ny === this.sy) return;
+    this.km += octile(this.lastS[0], this.lastS[1], nx, ny); this.sx = nx; this.sy = ny; this.lastS = [nx, ny];
+  }
+  changed(idxs) { for (const u of idxs) { this.update(u); for (const s of this.adj(u)) this.update(s); } }
+  path(max = 5000) {
+    const w = this.w; let u = this.sy * w + this.sx; const out = [[this.sx + 0.5, this.sy + 0.5]];
+    const gi = this.gy * w + this.gx;
+    if (this.G[u] === Infinity) return null;
+    for (let k = 0; k < max && u !== gi; k++) {
+      let best = -1, bc = Infinity;
+      for (const s of this.adj(u)) { const c = this.cost(u, s) + this.G[s]; if (c < bc) { bc = c; best = s; } }
+      if (best < 0 || bc === Infinity) return null;
+      u = best; out.push([u % w + 0.5, ((u / w) | 0) + 0.5]);
+    }
+    return out;
+  }
+}
+export function dstarlite(g, s, t) {
+  const t0 = performance.now(); const d = new DStarLite(g, s, t); d.compute(); const p = d.path();
+  return { ok: !!p, path: p || [], cells: d.cells, edges: [], expanded: d.expanded, ms: performance.now() - t0 };
+}
+
+// ── Registry ──────────────────────────────────────────────────────
+export const PLANNERS = [
+  { id: 'astar', name: 'A*', fam: 'grid', fn: astar, color: '#d9480f', blurb: 'Best-first on f = g + h with the octile heuristic. Optimal on the 8-grid.' },
+  { id: 'dijkstra', name: 'Dijkstra', fam: 'grid', fn: dijkstra, color: '#1c5d99', blurb: 'Uniform-cost search, no heuristic. Optimal, explores a disc.' },
+  { id: 'bfs', name: 'BFS', fam: 'grid', fn: bfs, color: '#6b7280', blurb: '4-connected breadth-first wavefront. Fewest steps, not shortest metres.' },
+  { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#b7791f', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
+  { id: 'wastar', name: 'Weighted A*', fam: 'grid', fn: wastar, color: '#9c4221', blurb: 'A* with h×2.5. Trades optimality (bounded) for speed.' },
+  { id: 'theta', name: 'Theta*', fam: 'grid', fn: thetastar, color: '#2f855a', blurb: 'Any-angle A*: parents skip ahead by line of sight. Taut paths.' },
+  { id: 'dstar', name: 'D* Lite', fam: 'incremental', fn: dstarlite, color: '#6b46c1', blurb: 'Searches goal→start and repairs locally when the map changes.' },
+  { id: 'rrt', name: 'RRT', fam: 'sampling', fn: rrt, color: '#c53030', blurb: 'Rapidly-exploring random tree. Finds a path fast; jagged, not optimal.' },
+  { id: 'rrtstar', name: 'RRT*', fam: 'sampling', fn: rrtstar, color: '#285e61', blurb: 'RRT plus choose-parent and rewiring. Asymptotically optimal.' },
+  { id: 'rrtc', name: 'RRT-Connect', fam: 'sampling', fn: rrtconnect, color: '#975a16', blurb: 'Two trees grow greedily toward each other. Very fast in clutter.' },
+  { id: 'prm', name: 'PRM', fam: 'sampling', fn: prm, color: '#2c5282', blurb: 'Build a roadmap of random free samples, then search it.' },
+];
+export const plannerById = id => PLANNERS.find(p => p.id === id);
+
+// ── Metrics ───────────────────────────────────────────────────────
+export function pathLength(p) { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; }
+export function pathTurning(p) {
+  let T = 0;
+  for (let i = 2; i < p.length; i++) {
+    const a = Math.atan2(p[i - 1][1] - p[i - 2][1], p[i - 1][0] - p[i - 2][0]), b = Math.atan2(p[i][1] - p[i - 1][1], p[i][0] - p[i - 1][0]);
+    let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; T += d;
+  }
+  return T;
+}
+// Clearance: min distance (cells) from path samples to an occupied cell in the raw map.
+export function pathClearance(raw, p) {
+  let m = Infinity;
+  for (let i = 1; i < p.length; i++) {
+    const L = Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]), n = Math.max(1, Math.ceil(L * 2));
+    for (let k = 0; k <= n; k++) {
+      const x = p[i - 1][0] + (p[i][0] - p[i - 1][0]) * k / n, y = p[i - 1][1] + (p[i][1] - p[i - 1][1]) * k / n;
+      m = Math.min(m, distToObstacle(raw, x, y, 6));
+    }
+  }
+  return m;
+}
+function distToObstacle(g, x, y, R) {
+  let best = R; const cx = Math.floor(x), cy = Math.floor(y);
+  for (let dy = -R; dy <= R; dy++) for (let dx = -R; dx <= R; dx++) {
+    if (g.c[(cy + dy) * g.w + cx + dx] !== 1 && g.inside(cx + dx, cy + dy)) continue;
+    const qx = Math.max(cx + dx, Math.min(x, cx + dx + 1)), qy = Math.max(cy + dy, Math.min(y, cy + dy + 1));
+    best = Math.min(best, Math.hypot(qx - x, qy - y));
+  }
+  return best;
+}
+// Shortcut smoothing (post-processing), deterministic.
+export function smoothPath(g, p) {
+  if (p.length < 3) return p.slice();
+  const out = [p[0]]; let i = 0;
+  while (i < p.length - 1) { let j = p.length - 1; while (j > i + 1 && !g.lineFree(p[i][0], p[i][1], p[j][0], p[j][1])) j--; out.push(p[j]); i = j; }
+  return out;
+}

@@ -1,0 +1,37 @@
+// Off-main-thread runner: benchmark sweeps and user-code execution.
+import { Grid, buildChallenge } from './grid.js';
+import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance } from './planners.js';
+import { compile, runCustom } from './custom.js';
+
+function metrics(raw, r) {
+  return r.ok ? { ok: true, len: pathLength(r.path), turn: pathTurning(r.path), clear: pathClearance(raw, r.path), exp: r.expanded, ms: r.ms } : { ok: false, exp: r.expanded, ms: r.ms, error: r.error };
+}
+
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'bench') {
+    const customs = (m.custom || []).map(c => { try { return { ...c, fn: compile(c.code) }; } catch (err) { return { ...c, err: String(err.message) }; } });
+    const algos = [...m.planners.map(id => ({ id, name: plannerById(id).name })), ...customs.map(c => ({ id: 'custom:' + c.name, name: c.name, custom: c }))];
+    const total = m.challenges.length * m.seeds.length * algos.length; let done = 0;
+    const rows = [];
+    for (const ch of m.challenges) for (const seed of m.seeds) {
+      const w = buildChallenge(ch, seed), raw = w.grid, g = raw.inflate(1);
+      const s = [w.start[0] + 0.5, w.start[1] + 0.5], t = [w.goal[0] + 0.5, w.goal[1] + 0.5];
+      for (const a of algos) {
+        let r;
+        if (a.custom) r = a.custom.fn ? runCustom(a.custom.fn, g, s, t, seed) : { ok: false, expanded: 0, ms: 0, error: a.custom.err };
+        else r = plannerById(a.id).fn(g, s, t, { seed });
+        rows.push({ algo: a.id, name: a.name, ch, seed, ...metrics(raw, r) });
+        done++;
+        if (done % 3 === 0 || done === total) self.postMessage({ type: 'progress', done, total, last: `${a.name} · ${ch} #${seed}` });
+      }
+    }
+    self.postMessage({ type: 'bench-done', rows });
+  }
+  if (m.type === 'custom') {
+    const g = Grid.fromJSON(m.grid); const raw = Grid.fromJSON(m.raw);
+    let fn; try { fn = compile(m.code); } catch (err) { self.postMessage({ type: 'custom-done', ok: false, error: 'Syntax: ' + err.message, path: [], cells: [], edges: [] }); return; }
+    const r = runCustom(fn, g, m.start, m.goal, 1);
+    self.postMessage({ type: 'custom-done', ...r, ...(r.ok ? { len: pathLength(r.path), turn: pathTurning(r.path), clear: pathClearance(raw, r.path) } : {}) });
+  }
+};

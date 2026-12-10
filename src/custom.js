@@ -1,0 +1,131 @@
+// User-submitted planners: compile, provide a small API, validate the returned path.
+import { Heap, octile, pathLength } from './planners.js';
+import { rng } from './grid.js';
+
+export const TEMPLATE = `// SimForge planner API — write plan(map, start, goal, api) and return a path.
+//   map.w, map.h            grid size in cells (1 cell = 0.25 m)
+//   map.blocked(x, y)       true if the (inflated) cell is not traversable
+//   start, goal             [x, y] integer cells
+//   api.neighbors(x, y)     -> [[nx, ny, cost], ...] 8-connected, no corner cutting
+//   api.lineFree(x0,y0,x1,y1) continuous line-of-sight test (cell-centre coords)
+//   api.octile(ax,ay,bx,by) / api.euclid(...)
+//   api.visit(x, y)         mark a cell as expanded (drawn + counted)
+//   api.edge(x0,y0,x1,y1)   draw a tree/graph edge
+//   api.Heap                min-heap: h.push(key, value), h.pop(), h.size
+//   api.random()            seeded RNG in [0,1)
+// Return [[x, y], ...] from start to goal (cells or continuous coords). [] = no path.
+
+function plan(map, start, goal, api) {
+  // Example: A* with a tie-breaking heuristic (slightly prefers progress toward goal).
+  const key = (x, y) => y * map.w + x;
+  const g = new Map([[key(...start), 0]]), parent = new Map();
+  const open = new api.Heap();
+  const h = (x, y) => api.octile(x, y, goal[0], goal[1]) * 1.001;
+  open.push(h(...start), start);
+  const closed = new Set();
+  while (open.size) {
+    const [x, y] = open.pop(), k = key(x, y);
+    if (closed.has(k)) continue;
+    closed.add(k); api.visit(x, y);
+    if (x === goal[0] && y === goal[1]) {
+      const path = [[x, y]]; let c = k;
+      while (parent.has(c)) { c = parent.get(c); path.push([c % map.w, Math.floor(c / map.w)]); }
+      return path.reverse();
+    }
+    for (const [nx, ny, cost] of api.neighbors(x, y)) {
+      const nk = key(nx, ny), ng = g.get(k) + cost;
+      if (ng < (g.get(nk) ?? Infinity)) { g.set(nk, ng); parent.set(nk, k); open.push(ng + h(nx, ny), [nx, ny]); }
+    }
+  }
+  return [];
+}
+`;
+
+export const EXAMPLES = {
+  'A* (template)': TEMPLATE,
+  'Bidirectional BFS': `function plan(map, start, goal, api) {
+  // Two breadth-first frontiers meet in the middle.
+  const K = (x, y) => y * map.w + x, W = map.w;
+  const pa = new Map([[K(...start), -1]]), pb = new Map([[K(...goal), -1]]);
+  let fa = [start], fb = [goal], meet = -1;
+  while (fa.length && fb.length && meet < 0) {
+    const grow = (front, mine, other) => {
+      const next = [];
+      for (const [x, y] of front) for (const [nx, ny] of api.neighbors(x, y)) {
+        const k = K(nx, ny); if (mine.has(k)) continue;
+        mine.set(k, K(x, y)); api.visit(nx, ny); next.push([nx, ny]);
+        if (other.has(k)) { meet = k; return next; }
+      }
+      return next;
+    };
+    if (fa.length <= fb.length) fa = grow(fa, pa, pb); else fb = grow(fb, pb, pa);
+  }
+  if (meet < 0) return [];
+  const out = []; let c = meet;
+  while (c !== -1) { out.push([c % W, Math.floor(c / W)]); c = pa.get(c); }
+  out.reverse(); c = pb.get(meet);
+  while (c !== -1 && c !== undefined) { out.push([c % W, Math.floor(c / W)]); c = pb.get(c); }
+  return out;
+}
+`,
+  'Potential field (naive)': `function plan(map, start, goal, api) {
+  // Attractive pull to the goal + repulsion from nearby obstacles. Gets stuck in traps!
+  let x = start[0] + 0.5, y = start[1] + 0.5; const path = [[x, y]];
+  for (let i = 0; i < 1500; i++) {
+    let fx = goal[0] + 0.5 - x, fy = goal[1] + 0.5 - y; const d = Math.hypot(fx, fy);
+    if (d < 1) { path.push([goal[0] + 0.5, goal[1] + 0.5]); return path; }
+    fx /= d; fy /= d;
+    for (let dy = -4; dy <= 4; dy++) for (let dx = -4; dx <= 4; dx++) {
+      if (!map.blocked(Math.floor(x) + dx, Math.floor(y) + dy)) continue;
+      const r = Math.hypot(dx, dy) || 0.5; fx -= dx / (r * r * r) * 0.8; fy -= dy / (r * r * r) * 0.8;
+    }
+    const n = Math.hypot(fx, fy) || 1; const nx = x + fx / n * 0.5, ny = y + fy / n * 0.5;
+    if (map.blocked(Math.floor(nx), Math.floor(ny))) break;
+    x = nx; y = ny; path.push([x, y]); api.visit(Math.floor(x), Math.floor(y));
+  }
+  return [];
+}
+`,
+};
+
+export function compile(code) {
+  // eslint-disable-next-line no-new-func
+  return new Function('map', 'start', 'goal', 'api', `"use strict";\n${code}\n;return plan(map, start, goal, api);`);
+}
+
+export function runCustom(fn, grid, start, goal, seed = 1) {
+  const cells = [], edges = []; const t0 = performance.now();
+  const map = { w: grid.w, h: grid.h, blocked: (x, y) => !!grid.get(x, y) };
+  const D = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [-1, -1, Math.SQRT2]];
+  const api = {
+    neighbors(x, y) { const o = []; for (const [dx, dy, c] of D) { const nx = x + dx, ny = y + dy; if (grid.get(nx, ny)) continue; if (dx && dy && (grid.get(x + dx, y) || grid.get(x, y + dy))) continue; o.push([nx, ny, c]); } return o; },
+    lineFree: (a, b, c, d) => grid.lineFree(a, b, c, d),
+    octile, euclid: (a, b, c, d) => Math.hypot(a - c, b - d),
+    visit(x, y) { if (cells.length < 400000) cells.push(y * grid.w + x); },
+    edge(a, b, c, d) { if (edges.length < 400000) edges.push(a, b, c, d); },
+    Heap, random: rng(seed),
+  };
+  let raw, error = null;
+  try { raw = fn(map, [Math.floor(start[0]), Math.floor(start[1])], [Math.floor(goal[0]), Math.floor(goal[1])], api); }
+  catch (e) { error = String(e && e.message || e); raw = []; }
+  if (Array.isArray(raw) && raw.length === 0 && cells.length) { // show how far it got
+    const tail = cells.slice(-1)[0]; const v0 = { ok: false, path: [], error: 'no path returned' };
+    const ms0 = performance.now() - t0; return { ok: false, path: [], cells, edges, expanded: cells.length, ms: ms0, error: error || v0.error, stuckAt: [tail % grid.w + 0.5, ((tail / grid.w) | 0) + 0.5] };
+  }
+  const ms = performance.now() - t0;
+  const v = validate(grid, raw, start, goal);
+  return { ok: v.ok && !error, path: v.path, cells, edges, expanded: cells.length || v.path.length, ms, error: error || v.error };
+}
+
+export function validate(grid, raw, start, goal) {
+  if (!Array.isArray(raw) || raw.length === 0) return { ok: false, path: [], error: 'no path returned' };
+  let path;
+  try { path = raw.map(p => [Number(p[0]), Number(p[1])]); } catch { return { ok: false, path: [], error: 'path must be [[x,y],...]' }; }
+  if (path.some(p => !isFinite(p[0]) || !isFinite(p[1]))) return { ok: false, path: [], error: 'non-numeric point' };
+  if (path.every(p => Number.isInteger(p[0]) && Number.isInteger(p[1]))) path = path.map(p => [p[0] + 0.5, p[1] + 0.5]);
+  const s = [Math.floor(start[0]) + 0.5, Math.floor(start[1]) + 0.5], g = [Math.floor(goal[0]) + 0.5, Math.floor(goal[1]) + 0.5];
+  if (Math.hypot(path[0][0] - s[0], path[0][1] - s[1]) > 1.5) return { ok: false, path, error: 'path does not begin at start' };
+  if (Math.hypot(path.at(-1)[0] - g[0], path.at(-1)[1] - g[1]) > 1.5) return { ok: false, path, error: 'path does not end at goal' };
+  for (let i = 1; i < path.length; i++) if (!grid.lineFree(path[i - 1][0], path[i - 1][1], path[i][0], path[i][1])) return { ok: false, path, error: `segment ${i} crosses an obstacle` };
+  return { ok: true, path, length: pathLength(path) };
+}
