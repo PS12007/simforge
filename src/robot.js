@@ -134,7 +134,7 @@ export class Mission {
     // Clear the robot's own footprint in the known map so it can always escape.
     const kx = Math.floor(this.pose.x), ky = Math.floor(this.pose.y);
     for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (this.known.get(kx + dx, ky + dy) === 2) this.known.set(kx + dx, ky + dy, 0);
-    if (this.opts.planner === 'bug2') {
+    if (this.opts.planner === 'bug2' || this.opts.planner === 'bug1') {
       if (!this.bug || first) this.bug = { mode: 'line', m0: [this.pose.x, this.pose.y], hitD: Infinity, hit: null, wallT: 0, leaves: 0 };
       this.path = [[this.pose.x, this.pose.y], g];
     } else if (this.opts.planner === 'dstar') {
@@ -210,7 +210,7 @@ export class Mission {
     const changed = this.integrate();
     if (this.si < this.stops.length - 1 && Math.hypot(this.goal[0] + 0.5 - this.pose.x, this.goal[1] + 0.5 - this.pose.y) < 1.5) this.nextStop();
     let c;
-    if (this.opts.planner === 'bug2') {
+    if (this.opts.planner === 'bug2' || this.opts.planner === 'bug1') {
       c = this.bug2Step(dt);
       if (c.arrived) { if (this.si < this.stops.length - 1) { this.nextStop(); return; } this.stopTimes.push(this.t); this.done = true; return; }
       if (c.gaveUp) { this.failed = true; this.done = true; return; }
@@ -264,14 +264,14 @@ export class Mission {
       const bx = this.pose.x - Math.cos(nth) * 0.15, by = this.pose.y - Math.sin(nth) * 0.15;
       if (footprintClear(this.truth, bx, by) > cur) { this.pose.x = bx; this.pose.y = by; }
       this.pose.th += (this.collisions % 2 ? 0.25 : -0.25);
-      if (this.t - (this.lastBump || -9) > 0.5) { this.lastBump = this.t; if (this.opts.planner !== 'bug2') this.replan(); }
+      if (this.t - (this.lastBump || -9) > 0.5) { this.lastBump = this.t; if (this.opts.planner !== 'bug2' && this.opts.planner !== 'bug1') this.replan(); }
     }
     this.minClear = Math.min(this.minClear, footprintClear(this.truth, this.pose.x, this.pose.y));
     if (this.trail.length === 0 || Math.hypot(this.trail[this.trail.length - 1][0] - this.pose.x, this.trail[this.trail.length - 1][1] - this.pose.y) > 0.3) this.trail.push([this.pose.x, this.pose.y]);
     this.snapT = (this.snapT || 0) + dt;
     if (this.snapT >= 1 / 30) { this.snapT = 0; (this.snaps || (this.snaps = [])).push({ t: this.t, x: this.pose.x, y: this.pose.y, th: this.pose.th, tl: this.trail.length, mv: this.movers.map(m => [m.x, m.y]), path: this.path, r: Float32Array.from(this.lidar.ranges), rp: this.replans }); }
     if (record) this.log.push({ t: +this.t.toFixed(3), x: +this.pose.x.toFixed(3), y: +this.pose.y.toFixed(3), th: +this.pose.th.toFixed(4), v: +c.v.toFixed(3), w: +c.w.toFixed(3), ranges: Array.from(this.lidar.ranges, r => +r.toFixed(3)) });
-    if (this.t > (this.opts.planner === 'bug2' ? 600 : 240)) { this.failed = true; this.done = true; }
+    if (this.t > (this.opts.planner === 'bug2' || this.opts.planner === 'bug1' ? 600 : 240)) { this.failed = true; this.done = true; }
   }
   // Bug 2 (Lumelsky & Stepanov 1987) as a reactive LiDAR controller. No map, no planner.
   // line: drive along the m-line to the goal. wall: keep the obstacle on the robot's left at
@@ -288,13 +288,23 @@ export class Mission {
     const [ax, ay] = B.m0, lx = gx - ax, ly = gy - ay, ll = Math.hypot(lx, ly) || 1, offLine = Math.abs((p.x - ax) * ly - (p.y - ay) * lx) / ll;
     const SIDE = -Math.PI / 2, D0 = 1.15;
     if (B.mode === 'line') {
-      if (R(0) < 1.5 && Math.abs(toGoal) < 0.6) { B.mode = 'wall'; B.hitD = dG; B.hit = [p.x, p.y]; B.wallT = 0; B.far = 0; B.hits = (B.hits || 0) + 1; }
+      if (R(0) < 1.5 && Math.abs(toGoal) < 0.6) { B.mode = 'wall'; B.hitD = dG; B.hit = [p.x, p.y]; B.wallT = 0; B.far = 0; B.hits = (B.hits || 0) + 1; B.phase = 'circle'; B.bestD = dG; B.best = [p.x, p.y]; }
       else return { v: Math.abs(toGoal) < 0.5 ? vmax * 0.6 : 0.4, w: clamp(3 * toGoal, 3) };
     }
     B.wallT += dt;
-    if (B.wallT > 1 && offLine < 0.6 && dG < B.hitD - 1) { B.mode = 'line'; B.leaves++; return { v: 0.4, w: clamp(3 * toGoal, 3) }; }
     const away = Math.hypot(p.x - B.hit[0], p.y - B.hit[1]); B.far = Math.max(B.far || 0, away);
-    if (B.far > 3 && away < 0.7) return { gaveUp: true, v: 0, w: 0 };
+    if (this.opts.planner === 'bug1') {
+      // Bug 1: go all the way round, remembering the boundary point closest to the goal,
+      // then keep following the wall back to that point and leave from there.
+      if (B.phase === 'circle') {
+        if (dG < B.bestD) { B.bestD = dG; B.best = [p.x, p.y]; }
+        // the orbit runs ~1.15 cells off the wall but the hit point was taken ~1.5 cells off, so allow slack
+        if (B.far > 4 && away < 1.6) { if (B.bestD > B.hitD - 0.5) return { gaveUp: true, v: 0, w: 0 }; B.phase = 'return'; B.laps = (B.laps || 0) + 1; }
+      } else if (Math.hypot(p.x - B.best[0], p.y - B.best[1]) < 0.7) { B.mode = 'line'; B.leaves++; return { v: 0.4, w: clamp(3 * toGoal, 3) }; }
+    } else {
+      if (B.wallT > 1 && offLine < 0.6 && dG < B.hitD - 1) { B.mode = 'line'; B.leaves++; return { v: 0.4, w: clamp(3 * toGoal, 3) }; }
+      if (B.far > 3 && away < 0.7) return { gaveUp: true, v: 0, w: 0 };
+    }
     const front = R(0), side = Math.min(R(SIDE), R(SIDE / 2) * Math.SQRT1_2);
     if (front < 1.3) return { v: 0.3, w: 2.6 };                         // wall ahead: turn away (to the right)
     return { v: vmax * 0.6, w: clamp(-2.4 * (side - D0), 3) };       // too far from the wall: turn towards it
