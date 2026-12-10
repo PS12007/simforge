@@ -6,7 +6,7 @@ import { Heap } from './planners.js';
 const N = 180, STEP = (2 * Math.PI) / N;          // 2° per C-space cell
 const L1 = 1.0, L2 = 0.8, THICK = 0.05, EXT = 2.15; // metres; workspace shown as [-EXT, EXT]²
 const OB_COLORS = ['#1f4e8c', '#e2552c', '#0f766e', '#b7791f', '#7c3aed'];
-const INK = '#1b2430', PAPER = '#fbf9f3';
+const INK = '#1b2430', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3');
 const wrap = i => ((i % N) + N) % N;
 const ang = i => i * STEP - Math.PI;              // cell → angle in [-π, π)
 const cell = a => wrap(Math.round((a + Math.PI) / STEP));

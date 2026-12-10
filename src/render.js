@@ -1,7 +1,7 @@
 // Drafting-sheet renderer: paper, grid, hatched obstacles, rulers, zone marks, annotations.
 import { CELL_M } from './grid.js';
 
-export const INK = '#1b2430', INK2 = '#4a5563', PAPER = '#fbf9f3', RULE = '#d9d2c0', ACC = '#e2552c', COBALT = '#1f4e8c';
+export const INK = '#1b2430', INK2 = '#4a5563', PAPER = (globalThis.SF_PAL?.paper || '#fbf9f3'), RULE = (globalThis.SF_PAL?.rule || '#d9d2c0'), ACC = '#e2552c', COBALT = '#1f4e8c';
 
 export class Sheet {
   constructor(canvas) {
@@ -28,7 +28,7 @@ export class Sheet {
 
   makeHatch(ctx) {
     const p = document.createElement('canvas'), s = Math.round(7 * this.dpr); p.width = p.height = s;
-    const c = p.getContext('2d'); c.fillStyle = '#ece5d3'; c.fillRect(0, 0, s, s);
+    const c = p.getContext('2d'); c.fillStyle = (globalThis.SF_PAL?.wall || '#ece5d3'); c.fillRect(0, 0, s, s);
     c.strokeStyle = 'rgba(27,36,48,0.55)'; c.lineWidth = 0.9 * this.dpr;
     c.beginPath(); c.moveTo(-1, s + 1); c.lineTo(s + 1, -1); c.moveTo(-1, 1); c.lineTo(1, -1); c.moveTo(s - 1, s + 1); c.lineTo(s + 1, s - 1); c.stroke();
     return ctx.createPattern(p, 'repeat');
@@ -164,7 +164,7 @@ export class Sheet {
   robot(pose, { color = INK, ghost = false, r = 0.9 } = {}) {
     const c = this.ctx, x = this.X(pose.x), y = this.Y(pose.y), R = r * this.cp;
     c.save(); c.globalAlpha = ghost ? 0.5 : 1;
-    c.fillStyle = ghost ? 'transparent' : '#fff8ec'; c.strokeStyle = color; c.lineWidth = 1.8; if (ghost) c.setLineDash([3, 2]);
+    c.fillStyle = ghost ? 'transparent' : (globalThis.SF_PAL?.hi || '#fff8ec'); c.strokeStyle = color; c.lineWidth = 1.8; if (ghost) c.setLineDash([3, 2]);
     c.beginPath(); c.arc(x, y, R, 0, 7); c.fill(); c.stroke(); c.setLineDash([]);
     c.translate(x, y); c.rotate(pose.th);
     c.fillStyle = color; c.beginPath(); c.moveTo(R * 0.85, 0); c.lineTo(-R * 0.35, R * 0.5); c.lineTo(-R * 0.15, 0); c.lineTo(-R * 0.35, -R * 0.5); c.closePath(); c.fill();

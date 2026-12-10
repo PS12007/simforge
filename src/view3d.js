@@ -15,8 +15,8 @@ export class View3D {
     this.renderer.setPixelRatio(Math.min(2, devicePixelRatio));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     host.appendChild(this.renderer.domElement);
-    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color('#fbf9f3');
-    this.scene.fog = new THREE.Fog('#fbf9f3', 120, 260);
+    this.scene = new THREE.Scene(); this.scene.background = new THREE.Color((globalThis.SF_PAL?.paper || '#fbf9f3'));
+    this.scene.fog = new THREE.Fog((globalThis.SF_PAL?.paper || '#fbf9f3'), 120, 260);
     this.camera = new THREE.PerspectiveCamera(42, 1, 0.1, 1000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true; this.controls.maxPolarAngle = Math.PI * 0.48;
@@ -25,7 +25,7 @@ export class View3D {
     this.world = new THREE.Group(); this.scene.add(this.world);
     // robot
     const r = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.9, 32), new THREE.MeshStandardMaterial({ color: '#fff8ec', roughness: 0.6 }));
+    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.9, 0.9, 32), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.hi || '#fff8ec'), roughness: 0.6 }));
     body.position.y = 0.55; r.add(body);
     const edge = new THREE.LineSegments(new THREE.EdgesGeometry(body.geometry, 30), new THREE.LineBasicMaterial({ color: '#1b2430' })); edge.position.copy(body.position); r.add(edge);
     const head = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 0.5, 20), new THREE.MeshStandardMaterial({ color: '#1b2430' })); head.position.y = SENSOR_Z * 0.85; r.add(head);
@@ -52,7 +52,7 @@ export class View3D {
     const W = grid.w, H = grid.h;
     // floor with drafting grid
     const cv = document.createElement('canvas'); cv.width = W * 8; cv.height = H * 8; const c = cv.getContext('2d');
-    c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, cv.width, cv.height);
+    c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, cv.width, cv.height);
     // terrain painted into the floor texture: grass tufts / mud ripples
     if (grid.t && grid.t.some(v => v)) {
       const fill = [null, '#dfe6cf', '#dccdb5'];
@@ -73,7 +73,7 @@ export class View3D {
     floor.rotation.x = -Math.PI / 2; floor.position.set(W / 2, 0, H / 2); this.world.add(floor);
     // walls: instanced cells
     let n = 0; for (let i = 0; i < W * H; i++) if (grid.c[i] === 1) n++;
-    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), new THREE.MeshStandardMaterial({ color: '#ece5d3', roughness: 0.9 }), n);
+    const inst = new THREE.InstancedMesh(new THREE.BoxGeometry(1, WALL_H, 1), new THREE.MeshStandardMaterial({ color: (globalThis.SF_PAL?.wall || '#ece5d3'), roughness: 0.9 }), n);
     const m = new THREE.Matrix4(); let k = 0;
     for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (grid.c[y * W + x] === 1) { m.makeTranslation(x + 0.5, WALL_H / 2, y + 0.5); inst.setMatrixAt(k++, m); }
     this.world.add(inst);

@@ -326,7 +326,7 @@ function drawCamera() {
   const pose = m ? m.pose : { x: w.start[0] + .5, y: w.start[1] + .5, th: Math.atan2(w.goal[1] - w.start[1], w.goal[0] - w.start[0]) };
   const truth = m ? m.truth : w.grid, base = w.grid;
   // sky = paper, floor = drafting grid tone
-  c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, W, Hv / 2); const fg = c.createLinearGradient(0, Hv / 2, 0, Hv); fg.addColorStop(0, '#efe9da'); fg.addColorStop(1, '#d9d2c0'); c.fillStyle = fg; c.fillRect(0, Hv / 2, W, Hv / 2);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, W, Hv / 2); const fg = c.createLinearGradient(0, Hv / 2, 0, Hv); fg.addColorStop(0, '#efe9da'); fg.addColorStop(1, '#d9d2c0'); c.fillStyle = fg; c.fillRect(0, Hv / 2, W, Hv / 2);
   const fov = 70 * Math.PI / 180, cols = 160, cw = W / cols, R = 40;
   for (let i = 0; i < cols; i++) {
     const a = -fov / 2 + fov * (i + 0.5) / cols, d = castRay(truth, pose.x, pose.y, pose.th + a, R), dc = Math.max(0.15, d * Math.cos(a));
@@ -341,7 +341,7 @@ function drawCamera() {
       if (!mover && ((Math.floor(ex * 2) + Math.floor(ey * 2)) % 2 === 0)) { c.fillStyle = 'rgba(27,36,48,0.05)'; c.fillRect(i * cw, y0, cw + 0.6, h); }
     }
     // depth strip
-    const g = Math.floor(Math.min(1, d / R) * 220 + 20); c.fillStyle = d >= R ? '#fbf9f3' : `rgb(${g},${g},${Math.min(255, g + 10)})`; c.fillRect(i * cw, Hv + 4, cw + 0.6, 24);
+    const g = Math.floor(Math.min(1, d / R) * 220 + 20); c.fillStyle = d >= R ? (globalThis.SF_PAL?.paper || '#fbf9f3') : `rgb(${g},${g},${Math.min(255, g + 10)})`; c.fillRect(i * cw, Hv + 4, cw + 0.6, 24);
   }
   c.strokeStyle = '#1b2430'; c.lineWidth = 1; c.strokeRect(0.5, Hv + 4.5, W - 1, 23);
   // crosshair
@@ -484,7 +484,7 @@ async function shareCard(board, rows, chs) {
   await document.fonts.ready;
   const W = 1200, H = 630, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const c = cv.getContext('2d');
   c.fillStyle = '#f1ede2'; c.fillRect(0, 0, W, H);
-  c.fillStyle = '#fbf9f3'; c.fillRect(24, 24, W - 48, H - 48);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(24, 24, W - 48, H - 48);
   c.strokeStyle = 'rgba(31,78,140,0.08)'; c.lineWidth = 1;
   for (let x = 24; x < W - 24; x += 16) { c.beginPath(); c.moveTo(x + .5, 24); c.lineTo(x + .5, H - 24); c.stroke(); }
   for (let y = 24; y < H - 24; y += 16) { c.beginPath(); c.moveTo(24, y + .5); c.lineTo(W - 24, y + .5); c.stroke(); }
@@ -688,7 +688,7 @@ function drawWaypoints() {
   W.forEach((q, i) => {
     const x = sheet.X(q[0] + .5), y = sheet.Y(q[1] + .5), r = Math.max(7, sheet.cp * 1.1), past = i < done;
     c.globalAlpha = past ? 0.35 : 1;
-    c.fillStyle = past ? '#fbf9f3' : '#1f4e8c'; c.strokeStyle = '#1f4e8c'; c.lineWidth = 1.5;
+    c.fillStyle = past ? (globalThis.SF_PAL?.paper || '#fbf9f3') : '#1f4e8c'; c.strokeStyle = '#1f4e8c'; c.lineWidth = 1.5;
     c.beginPath(); c.moveTo(x, y - r); c.lineTo(x + r, y); c.lineTo(x, y + r); c.lineTo(x - r, y); c.closePath(); c.fill(); c.stroke();
     c.fillStyle = past ? '#1f4e8c' : '#fff'; c.font = `700 ${Math.max(9, r * 0.95) | 0}px "IBM Plex Mono"`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(String(i + 1), x, y + .5);
   });
@@ -853,7 +853,7 @@ function draw3d() {
 const libLoad = () => JSON.parse(localStorage.getItem('sf.lib') || '[]');
 function thumb(grid, start, goal) {
   const k = 2, cv = document.createElement('canvas'); cv.width = grid.w * k; cv.height = grid.h * k; const c = cv.getContext('2d');
-  c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, cv.width, cv.height);
+  c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, cv.width, cv.height);
   c.fillStyle = '#1b2430'; for (let i = 0; i < grid.c.length; i++) if (grid.c[i] === 1) c.fillRect((i % grid.w) * k, ((i / grid.w) | 0) * k, k, k);
   c.fillStyle = '#1f4e8c'; c.fillRect(start[0] * k - 2, start[1] * k - 2, 6, 6); c.fillStyle = '#e2552c'; c.beginPath(); c.arc(goal[0] * k + 1, goal[1] * k + 1, 4, 0, 7); c.fill();
   return cv;
@@ -876,9 +876,9 @@ function renderLibrary() {
   }
 }
 $('#theme').onclick = () => {
-  const bp = document.documentElement.dataset.theme !== 'blueprint';
-  if (bp) document.documentElement.dataset.theme = 'blueprint'; else delete document.documentElement.dataset.theme;
-  localStorage.setItem('sf.theme', bp ? 'blueprint' : 'paper'); toast(bp ? 'Blueprint theme' : 'Paper theme');
+  const dark = document.documentElement.dataset.theme !== 'graphite';
+  document.documentElement.dataset.theme = dark ? 'graphite' : 'paper';
+  localStorage.setItem('sf.theme', dark ? 'graphite' : 'paper'); location.reload(); // canvases pick their palette at load
 };
 $('#library').onclick = () => { renderLibrary(); $('#lib-name').value = S.ch === 'custom' ? '' : `${$('#tb-name').textContent} #${S.seed}`; $('#libdlg').showModal(); };
 $('#lib-save').onclick = () => {
@@ -1023,7 +1023,7 @@ function updateCoverTele() {
 function drawCoverChart() {
   const cv = $('#cover-chart'); if (!cv || !cv.clientWidth) return; const dpr = devicePixelRatio || 1, W = cv.clientWidth, H = 180, L = 38, B = 22, T = 12, Rr = 10;
   if (cv.width !== Math.round(W * dpr)) { cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); cv.style.height = H + 'px'; }
-  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = '#fbf9f3'; c.fillRect(0, 0, W, H);
+  const c = cv.getContext('2d'); c.setTransform(dpr, 0, 0, dpr, 0, 0); c.clearRect(0, 0, W, H); c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.fillRect(0, 0, W, H);
   const runs = [...S.covRuns.filter(r => !S.cov || r.key !== S.cov.strategy + S.cov.n || S.cov.done)];
   if (S.cov && !S.cov.done) runs.push({ curve: S.cov.curve.concat([[S.cov.t, S.cov.pct()]]), color: COVER_STRATS.find(x => x.id === S.cov.strategy).color, live: true });
   const tMax = Math.max(120, ...runs.map(r => r.curve[r.curve.length - 1][0]));
@@ -1060,7 +1060,7 @@ function drawCoverage(c) {
     const col = b.color || base;
     c.save(); c.strokeStyle = col; c.globalAlpha = 0.5; c.lineWidth = 1; c.beginPath(); b.trail.forEach(([x, y], i) => i ? c.lineTo(sheet.X(x), sheet.Y(y)) : c.moveTo(sheet.X(x), sheet.Y(y))); c.stroke(); c.restore();
     const X = sheet.X(b.pose.x), Y = sheet.Y(b.pose.y), r = 1.5 * cp;
-    c.save(); c.fillStyle = '#fbf9f3'; c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
+    c.save(); c.fillStyle = (globalThis.SF_PAL?.paper || '#fbf9f3'); c.strokeStyle = '#1b2430'; c.lineWidth = 1.5; c.beginPath(); c.arc(X, Y, r, 0, 7); c.fill(); c.stroke();
     c.strokeStyle = col; c.lineWidth = 2; c.beginPath(); c.arc(X, Y, r * .6, 0, 7); c.stroke();
     c.beginPath(); c.moveTo(X, Y); c.lineTo(X + Math.cos(b.pose.th) * r, Y + Math.sin(b.pose.th) * r); c.strokeStyle = '#1b2430'; c.stroke();
     if (cov.n > 1) { c.fillStyle = col; c.font = '700 10px "IBM Plex Mono"'; c.textAlign = 'center'; c.fillText(String(b.k + 1), X, Y - r - 4); }

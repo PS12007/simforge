@@ -5,14 +5,15 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SimForge — robotics proving ground</title>
 <meta name="description" content="Draw a world, drop a robot, race path planners, run LiDAR SLAM and benchmark your own navigation algorithm — all in the browser.">
-<script>if (localStorage.getItem("sf.theme") === "blueprint") document.documentElement.dataset.theme = "blueprint";</script>
+<script>document.documentElement.dataset.theme = localStorage.getItem("sf.theme") === "paper" ? "paper" : "graphite";
+if (document.documentElement.dataset.theme === "graphite") window.SF_PAL = { paper: "#f7f7f8", wall: "#e4e4e8", hi: "#f7f7f8", rule: "#d5d6db" };</script>
 <meta property="og:title" content="SimForge — robotics proving ground">
 <meta property="og:description" content="Race 13 path planners, drive a LiDAR robot, run SLAM and particle-filter localization, and benchmark your own algorithm. All in the browser.">
 <meta property="og:image" content="https://ps12007.github.io/simforge/og.png">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600;700&family=IBM+Plex+Sans:wght@400;500;600&family=Instrument+Serif:ital@0;1&family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500;600&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/" } }</script>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23fbf9f3'/%3E%3Ccircle cx='16' cy='16' r='9' fill='none' stroke='%231b2430' stroke-width='2.5'/%3E%3Cpath d='M16 3v8M16 21v8M3 16h8M21 16h8' stroke='%23e2552c' stroke-width='2.5'/%3E%3C/svg%3E">
@@ -21,7 +22,7 @@
 <div class="app" id="app" data-mode="plan">
   <header class="top">
     <div class="brand">
-      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="20" cy="20" r="3.2" fill="#e2552c"/><path d="M20 2v10M20 28v10M2 20h10M28 20h10" stroke="currentColor" stroke-width="2.2"/><path d="M27.8 12.2l3.5-3.5" stroke="#e2552c" stroke-width="2.2"/></svg>
+      <svg class="mark" viewBox="0 0 40 40" aria-hidden="true"><circle cx="20" cy="20" r="11" fill="none" stroke="currentColor" stroke-width="2.2"/><circle cx="20" cy="20" r="3.2" style="fill:var(--acc)"/><path d="M20 2v10M20 28v10M2 20h10M28 20h10" stroke="currentColor" stroke-width="2.2"/><path d="M27.8 12.2l3.5-3.5" style="stroke:var(--acc)" stroke-width="2.2"/></svg>
       <div>
         <div class="wordmark">Sim<em>Forge</em></div>
         <div class="tag">robotics proving ground · rev&nbsp;0.1</div>
