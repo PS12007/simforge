@@ -1,0 +1,82 @@
+# SimForge
+
+**A robotics proving ground in your browser.** Draw a world, drop in a robot, race path planners against each other, watch a LiDAR robot map an unknown building, and put your own navigation algorithm on a leaderboard. You don't need ROS, Gazebo, a GPU or an install.
+
+It's plain ES modules with no build step. three.js loads from a CDN only when you open the 3D view.
+
+```
+python -m http.server 5190   # then open http://localhost:5190
+```
+
+## Modes
+
+| | Mode | What happens |
+|---|---|---|
+| 01 | **Plan** | Run any mix of 12 planners on the current map. It replays each search (blue wash shows expanded cells, grey lines show sampling trees) and compares length, nodes expanded and CPU time. |
+| 02 | **Drive** | A differential-drive robot (r = 0.22 m, 1.5 m/s) gets the floor plan but not the traffic. A 180-beam 2D LiDAR feeds a sensed map, it replans when its route is blocked, and pure pursuit steers it. **Race** sends several planners' robots off at once. **3D LiDAR** switches to a three.js view with a 16-layer spinning scanner (VLP-16 style, ±15°) that produces a live point cloud. |
+| 03 | **SLAM** | The robot starts with no map, noisy wheel odometry (gyro bias included) and a LiDAR. It explores frontiers, builds a log-odds occupancy grid, and corrects its pose with correlative scan matching. It shows the true path, the SLAM estimate and dead reckoning side by side. Turn matching off to watch the map smear. |
+| 04 | **Bench** | A standardized leaderboard: 7 challenge maps × N seeds × every planner, plus your own, all run in a Web Worker. It reports success rate, optimality relative to the best path found, time, a per-challenge heat matrix and a CSV of raw runs. |
+| 05 | **Code** | Write `plan(map, start, goal, api)` in JavaScript, or load a `.js` file. It runs sandboxed in a worker with an 8 s timeout. The returned path is validated (starts at start, ends at goal, never crosses an inflated obstacle) and compared with A*. Save it and it joins the next benchmark. |
+
+## Planners
+
+| Family | Planners |
+|---|---|
+| Grid search | A\*, Dijkstra, BFS (4-connected), Greedy best-first, Weighted A\* (ε = 2.5), Theta\* (any-angle) |
+| Incremental | D\* Lite (Koenig & Likhachev 2002); in Drive it repairs locally when the LiDAR changes the map |
+| Sampling | RRT, RRT\* (choose-parent + rewiring, cost propagation through children), RRT-Connect, PRM (k-nearest roadmap + A\*) |
+| Learning | Tabular Q-learning trained from scratch on each map: 1,500 episodes, ε-greedy, with potential-based reward shaping F = γΦ(s′) − Φ(s), which speeds learning without changing the optimal policy |
+
+All planners search the **inflated** map: obstacles are dilated by one cell (0.25 m) for the robot's footprint, and diagonal moves cannot cut corners.
+
+## Challenge maps
+
+`F-01` Open Field · `M-02` Labyrinth · `W-03` Warehouse (rack rows + forklifts) · `P-04` Pine Forest · `B-05` Bug Trap · `N-06` Needle Gap · `O-07` Office Floor. Every map is procedurally generated from a seed, so `#maze/42` is the same maze for everyone.
+
+**Score** for each run = 70 × (best length ÷ your length) + 20 × speed relative to the fastest + 10 × clearance (capped at 0.5 m). A failed run scores 0. Each planner's score is the average over all runs.
+
+## Writing your own planner
+
+```js
+function plan(map, start, goal, api) {
+  // map.w, map.h, map.blocked(x, y)
+  // api.neighbors(x, y) -> [[nx, ny, cost]]  (8-connected, no corner cutting)
+  // api.lineFree, api.octile, api.euclid, api.Heap, api.random (seeded)
+  // api.visit(x, y) / api.edge(x0, y0, x1, y1) draw your search on the sheet
+  return [[x, y], ...];   // cells or continuous coords, start → goal
+}
+```
+
+Three starters are included: A\*, bidirectional BFS, and a naive potential field. The potential field gets stuck in the Bug Trap on purpose.
+
+## Data out
+
+- **Map**: ROS `map_server` PGM + YAML (resolution 0.25 m, y-up origin), from the File rail, or the SLAM map from the SLAM tab.
+- **Episodes**: tick *Record dataset* in Drive to get a time-stamped pose, command (v, ω) and every LiDAR range at 30 Hz, in metres. Export as JSON, poses CSV or scans CSV.
+- **Benchmarks**: one CSV row per run.
+- **Import**: any PNG/JPG floor plan; dark pixels become walls.
+- **Share**: challenge links (`#warehouse/7`) or hand-drawn maps encoded in the URL.
+
+## Honest limitations
+
+- The world is 2D (96 × 60 cells, 24 × 15 m). The 3D LiDAR assumes vertical walls 1.25 m tall and a flat floor.
+- Kinematics are an ideal unicycle with no dynamics, wheel slip or inertia. Moving obstacles follow fixed back-and-forth routes and don't react to the robot.
+- The SLAM is front-end only (scan-to-map matching). It has no loop closure or pose graph, so error still accumulates slowly on long runs.
+- Q-learning is tabular and trained per map, so it does not generalize. It usually fails the Labyrinth, where the shaping heuristic points the wrong way. That's an instructive failure, so it was left in.
+- User code runs in a Web Worker on your own machine. It is isolated from the page, but it isn't a security sandbox for untrusted code from strangers.
+
+## Files
+
+```
+index.html  style.css
+src/grid.js      occupancy grid, challenge generators, moving obstacles
+src/planners.js  12 planners + metrics (length, turning, clearance) + smoothing
+src/rl.js        Q-learning agent
+src/robot.js     LiDAR ray casting, pure pursuit, Mission (sense → map → replan → drive)
+src/slam.js      log-odds mapping, scan matching, frontier exploration
+src/render.js    drafting-sheet canvas renderer
+src/view3d.js    three.js scene + 16-layer LiDAR point cloud
+src/custom.js    user-code compiler, API and path validator
+src/worker.js    benchmark + user-code worker
+src/main.js      UI
+```
