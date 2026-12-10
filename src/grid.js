@@ -3,18 +3,24 @@
 
 export const CELL_M = 0.25;
 export const W = 96, H = 60;
+// Terrain classes: traversal cost multipliers (also the robot's speed divisor in Drive)
+export const TERRAIN = [{ id: 0, name: 'Floor', k: 1 }, { id: 1, name: 'Grass', k: 2 }, { id: 2, name: 'Mud', k: 4 }];
+export const TERRAIN_K = TERRAIN.map(t => t.k);
 
 export class Grid {
-  constructor(w = W, h = H, data) {
+  constructor(w = W, h = H, data, terrain) {
     this.w = w; this.h = h;
     this.c = data ? data : new Uint8Array(w * h);
+    this.t = terrain || new Uint8Array(w * h); // terrain class per cell: 0 floor, 1 grass, 2 mud
   }
+  // traversal cost multiplier of a cell (1 = floor)
+  k(x, y) { return this.inside(x, y) ? TERRAIN_K[this.t[y * this.w + x]] || 1 : 1; }
   idx(x, y) { return y * this.w + x; }
   inside(x, y) { return x >= 0 && y >= 0 && x < this.w && y < this.h; }
   get(x, y) { return this.inside(x, y) ? this.c[y * this.w + x] : 1; }
   set(x, y, v = 1) { if (this.inside(x, y)) this.c[y * this.w + x] = v; }
   free(x, y) { return this.get(x, y) === 0; }
-  clone() { return new Grid(this.w, this.h, this.c.slice()); }
+  clone() { return new Grid(this.w, this.h, this.c.slice(), this.t.slice()); }
   rect(x0, y0, x1, y1, v = 1) {
     for (let y = Math.max(0, y0); y <= Math.min(this.h - 1, y1); y++)
       for (let x = Math.max(0, x0); x <= Math.min(this.w - 1, x1); x++) this.c[y * this.w + x] = v;
@@ -49,8 +55,9 @@ export class Grid {
     }
     return true;
   }
-  toJSON() { return { w: this.w, h: this.h, rle: rle(this.c) }; }
-  static fromJSON(o) { return new Grid(o.w, o.h, unrle(o.rle, o.w * o.h)); }
+  toJSON() { const o = { w: this.w, h: this.h, rle: rle(this.c) }; if (this.t.some(v => v)) o.ter = trle(this.t); return o; }
+  static fromJSON(o) { return new Grid(o.w, o.h, unrle(o.rle, o.w * o.h), o.ter ? untrle(o.ter, o.w * o.h) : undefined); }
+  terrainRect(x0, y0, x1, y1, v) { for (let y = Math.max(0, y0); y <= Math.min(this.h - 1, y1); y++) for (let x = Math.max(0, x0); x <= Math.min(this.w - 1, x1); x++) this.t[y * this.w + x] = v; }
 }
 
 function rle(a) {
@@ -58,6 +65,9 @@ function rle(a) {
   for (let i = 0; i < a.length; i++) { const b = a[i] ? 1 : 0; if (b === v) n++; else { out.push(n); v = b; n = 1; } }
   out.push(n); return (a[0] ? '1:' : '0:') + out.join('.');
 }
+// multi-valued run-length: "v*n,v*n"
+function trle(a) { const out = []; let v = a[0], n = 0; for (let i = 0; i < a.length; i++) { if (a[i] === v) n++; else { out.push(v + '*' + n); v = a[i]; n = 1; } } out.push(v + '*' + n); return out.join(','); }
+function untrle(s, len) { const a = new Uint8Array(len); let i = 0; for (const r of s.split(',')) { const [v, n] = r.split('*').map(Number); a.fill(v, i, i + n); i += n; } return a; }
 function unrle(s, len) {
   const a = new Uint8Array(len); const [first, body] = s.split(':');
   let v = +first, i = 0;
@@ -181,6 +191,24 @@ export const CHALLENGES = [
         if (r() < 0.6) { const y = 42 + Math.floor(r() * 12); g.rect(x + 5, y, x + 10, y + 2); }
       }
       return { grid: g, start: [8, 8], goal: [88, 52], movers: [{ x: 10, y: 29, w: 2, h: 2, ax: 6, ay: 29, bx: 88, by: 29, speed: 4, t: 0.3 }] };
+    },
+  },
+  {
+    id: 'swamp', name: 'Swamp Crossing', code: 'T-08', terrain: true,
+    desc: 'Mud is passable but costs ×4, grass ×2. The straight line is short but slow; cost-aware planners detour over the causeways.',
+    build(seed) {
+      const r = rng(seed), g = new Grid(); border(g);
+      for (let x = 1; x < 95; x++) {
+        const wob = Math.round(Math.sin(x * 0.18 + seed) * 3 + Math.sin(x * 0.07) * 2);
+        g.terrainRect(x, 14 + wob, x, 19 + wob, 1); g.terrainRect(x, 40 + wob, x, 45 + wob, 1);
+        g.terrainRect(x, 20 + wob, x, 39 + wob, 2);
+      }
+      const c1 = 14 + Math.floor(r() * 10), c2 = 68 + Math.floor(r() * 12);
+      g.terrainRect(c1, 8, c1 + 4, 52, 0); g.terrainRect(c2, 8, c2 + 4, 52, 0);
+      for (let i = 0; i < 18; i++) { const x = 8 + Math.floor(r() * 80), y = 22 + Math.floor(r() * 16); if (Math.abs(x - c1 - 2) > 5 && Math.abs(x - c2 - 2) > 5) g.disc(x, y, 1 + r() * 1.4); }
+      for (let i = 0; i < 10; i++) { const x = 6 + Math.floor(r() * 84), y = r() < .5 ? 4 + Math.floor(r() * 7) : 49 + Math.floor(r() * 7); g.rect(x, y, x + 1 + Math.floor(r() * 3), y + 1 + Math.floor(r() * 2)); }
+      clearAround(g, 47, 5, 3); clearAround(g, 47, 54, 3);
+      return { grid: g, start: [47, 5], goal: [47, 54], movers: [] };
     },
   },
 ];

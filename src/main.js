@@ -1,5 +1,5 @@
-import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth } from './grid.js';
-import { PLANNERS, plannerById, pathLength, pathTurning, pathClearance, smoothPath } from './planners.js';
+import { Grid, CHALLENGES, buildChallenge, CELL_M, nearestFree, composeTruth, TERRAIN } from './grid.js';
+import { PLANNERS, plannerById, pathLength, pathCost, pathTurning, pathClearance, smoothPath } from './planners.js';
 import { Mission, castRay } from './robot.js';
 import { Slam } from './slam.js';
 import { Localizer } from './localize.js';
@@ -50,7 +50,7 @@ function runPlanners(animate = true) {
   S.results = PLANNERS.filter(p => S.selected.has(p.id)).map((p, i) => {
     const r = p.fn(g, s, t, { seed: S.seed });
     if (r.ok && smooth) r.path = smoothPath(g, r.path);
-    return { p, r, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
+    return { p, r, dash: DASHES[i % DASHES.length], len: r.ok ? pathLength(r.path) : Infinity, cost: r.ok && w.grid.t.some(v => v) ? pathCost(w.grid, r.path) : null, turn: r.ok ? pathTurning(r.path) : 0, clear: r.ok ? pathClearance(w.grid, r.path) : 0 };
   });
   renderResults();
   const first = S.results.find(x => x.p.id === S.focus) || S.results[0];
@@ -91,10 +91,11 @@ function stepAnim() {
 function renderResults() {
   const tb = $('#plan-results tbody'); if (!tb) return;
   const ok = S.results.filter(x => x.r.ok);
-  const best = Math.min(...ok.map(x => x.len)), fastest = Math.min(...ok.map(x => x.r.ms)), fewest = Math.min(...ok.map(x => x.r.expanded));
+  const M = x => x.cost ?? x.len; // with terrain, the best route is the cheapest, not the shortest
+  const best = Math.min(...ok.map(M)), fastest = Math.min(...ok.map(x => x.r.ms)), fewest = Math.min(...ok.map(x => x.r.expanded));
   tb.innerHTML = S.results.map(x => `<tr data-id="${x.p.id}" class="${x.p.id === S.focus ? 'focus' : ''}">
     <td><span class="sw" style="background:${x.p.color}"></span></td><td class="nm">${x.p.name}</td>
-    <td class="${x.r.ok && x.len === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' : '<span class="fail">fail</span>'}</td>
+    <td class="${x.r.ok && M(x) === best ? 'best' : ''}">${x.r.ok ? fmtM(x.len) + ' m' + (x.cost != null ? `<small>cost ${fmtM(x.cost)}</small>` : '') : '<span class="fail">fail</span>'}</td>
     <td class="${x.r.ok && x.r.expanded === fewest ? 'best' : ''}">${x.r.expanded.toLocaleString()}</td>
     <td class="${x.r.ok && x.r.ms === fastest ? 'best' : ''}">${x.r.ms < 10 ? x.r.ms.toFixed(1) : x.r.ms.toFixed(0)} ms</td></tr>`).join('');
   $('#explain').innerHTML = S.focus ? $('#explain').innerHTML : '';
@@ -244,7 +245,7 @@ function updateSlamTele() {
 }
 
 // ── Bench ────────────────────────────────────────────────────────
-const benchSel = { ch: new Set(CHALLENGES.map(c => c.id)), pl: new Set(PLANNERS.map(p => p.id)) };
+const benchSel = { ch: new Set(CHALLENGES.filter(c => !c.terrain).map(c => c.id)), pl: new Set(PLANNERS.map(p => p.id)) };
 function renderBenchPickers() {
   $('#bench-ch').innerHTML = CHALLENGES.map(c => `<span class="chip-t ${benchSel.ch.has(c.id) ? 'on' : ''}" data-ch="${c.id}" title="${c.desc}"><small>${c.code}</small>${c.name}</span>`).join('');
   $('#bench-pl').innerHTML = PLANNERS.map(p => `<span class="chip-t ${benchSel.pl.has(p.id) ? 'on' : ''}" data-pl="${p.id}">${p.name}</span>`).join('');
@@ -411,10 +412,17 @@ function paint(cx, cy, v) {
     g.set(x, y, v);
   }
 }
+S.terrain = 2;
+function paintTerrain(cx, cy, v) {
+  const g = S.world.grid, r = Math.floor(S.brush / 2) + 1, n = S.brush + 2;
+  for (let y = Math.floor(cy) - r; y < Math.floor(cy) - r + n; y++) for (let x = Math.floor(cx) - r; x < Math.floor(cx) - r + n; x++) if (g.inside(x, y)) g.t[y * g.w + x] = v;
+}
+function terrainLine(a, b, v) { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2) + 1; for (let i = 0; i <= n; i++) paintTerrain(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, v); }
+function setTerrainChip() { const n = TERRAIN[S.terrain].name.toLowerCase(), ch = $('#ter-chip'); ch.textContent = n; ch.className = 'ter-chip ' + n; }
 function line(a, b, v) { const n = Math.ceil(Math.hypot(b[0] - a[0], b[1] - a[1]) * 2) + 1; for (let i = 0; i <= n; i++) paint(a[0] + (b[0] - a[0]) * i / n, a[1] + (b[1] - a[1]) * i / n, v); }
 const undoStack = [];
-function snapshot() { undoStack.push({ c: S.world.grid.c.slice(), s: S.world.start.slice(), g: S.world.goal.slice() }); if (undoStack.length > 40) undoStack.shift(); }
-function undo() { const u = undoStack.pop(); if (!u) return toast('Nothing to undo'); S.world.grid.c.set(u.c); S.world.start = u.s; S.world.goal = u.g; afterMapChange(false); toast('Undone'); }
+function snapshot() { undoStack.push({ t: S.world.grid.t.slice(), c: S.world.grid.c.slice(), s: S.world.start.slice(), g: S.world.goal.slice() }); if (undoStack.length > 40) undoStack.shift(); }
+function undo() { const u = undoStack.pop(); if (!u) return toast('Nothing to undo'); S.world.grid.c.set(u.c); if (u.t) S.world.grid.t.set(u.t); S.world.start = u.s; S.world.goal = u.g; afterMapChange(false); toast('Undone'); }
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('pointerdown', e => {
   if (S.mode === 'bench') return;
@@ -424,12 +432,14 @@ cv.addEventListener('pointerdown', e => {
   drag = { tool, a: p, last: p };
   if (tool === 'wall' || tool === 'erase') { paint(p[0], p[1], tool === 'wall' ? 1 : 0); sheet.dirty = true; }
   if (tool === 'start' || tool === 'goal') moveMarker(tool, p);
+  if (tool === 'terrain') { paintTerrain(p[0], p[1], S.terrain); sheet.dirty = true; }
 });
 cv.addEventListener('pointermove', e => {
   const p = cellAt(e); S.hover = p;
   if (!drag) return;
   if (drag.tool === 'wall' || drag.tool === 'erase') { line(drag.last, p, drag.tool === 'wall' ? 1 : 0); sheet.dirty = true; S.inflated = S.world.grid.inflate(1); }
   if (drag.tool === 'start' || drag.tool === 'goal') moveMarker(drag.tool, p);
+  if (drag.tool === 'terrain') { terrainLine(drag.last, p, S.terrain); sheet.dirty = true; }
   drag.last = p;
 });
 cv.addEventListener('pointerleave', () => S.hover = null);
@@ -481,7 +491,9 @@ function drawContours(c) {
 }
 
 // ── tools & keys ─────────────────────────────────────────────────
-function setTool(t) { S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
+function setTool(t) {
+  if (t === 'terrain' && S.tool === 'terrain') { S.terrain = (S.terrain + 2) % 3; setTerrainChip(); toast(`Terrain brush: ${TERRAIN[S.terrain].name} (×${TERRAIN[S.terrain].k} cost)`); }
+  S.tool = t; $$('#rail [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === t)); }
 $$('#rail [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 $('[data-toggle=inflate]').onclick = () => { S.showInflate = !S.showInflate; $('[data-toggle=inflate]').classList.toggle('on', S.showInflate); sheet.dirty = true; };
 $('[data-toggle=contours]').onclick = () => { S.contours = !S.contours; $('[data-toggle=contours]').classList.toggle('on', S.contours); if (S.contours) toast('Contours = travel distance to the goal, every 1 m. Paths cross them at right angles.'); };
@@ -513,7 +525,7 @@ document.addEventListener('keydown', e => {
   else if (k === 'w') setTool('wall'); else if (k === 'e') setTool('erase'); else if (k === 'b') setTool('box'); else if (k === 's') setTool('start'); else if (k === 'g') setTool('goal');
   else if (k === '[') setBrush(S.brush - 1); else if (k === ']') setBrush(S.brush + 1);
   else if (k === 'i') $('[data-toggle=inflate]').click(); else if (k === 't') $('[data-toggle=contours]').click(); else if (k === 'c') $('#clear').click();
-  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === '?') $('#guide').showModal();
+  else if (k === 'r') $('#reroll').click(); else if (k === 'l') $('#library').click(); else if (k === 'm') setTool('terrain'); else if (k === '?') $('#guide').showModal();
   else if (k === ' ') { e.preventDefault(); ({ plan: () => $('#run-plan').click(), drive: startMission, slam: startSlam, bench: () => $('#bench-run').click(), code: runCustomCode, loc: startLoc })[S.mode](); }
 });
 $('#challenge').innerHTML = CHALLENGES.map(c => `<option value="${c.id}">${c.code} · ${c.name}</option>`).join('') + '<option value="custom" disabled>U-00 · Custom map</option>';

@@ -1,7 +1,7 @@
 // Path planners. Every planner: (grid, start, goal, opts) -> result
 // result = { ok, path:[[x,y],...] (continuous, cell centres), cells:[idx...] expansion order,
 //            edges:[x1,y1,x2,y2,...] tree edges, expanded, ms }
-import { rng } from './grid.js';
+import { rng , TERRAIN_K } from './grid.js';
 import { qlearn } from './rl.js';
 import { hybridAstar } from './hybrid.js';
 
@@ -58,7 +58,7 @@ function gridSearch(g, start, goal, mode, opts = {}) {
   const [sx, sy] = snapFree(g, start), [gx, gy] = snapFree(g, goal);
   const N = g.w * g.h, w = g.w;
   const gs = new Float64Array(N).fill(Infinity), par = new Int32Array(N).fill(-1), closed = new Uint8Array(N);
-  const wgt = opts.weight ?? 1;
+  const wgt = opts.weight ?? 1, ter = g.t && g.t.some(v => v);
   const h = (x, y) => mode === 'dijkstra' ? 0 : octile(x, y, gx, gy) * (mode === 'greedy' ? 1 : wgt);
   const s = sy * w + sx, goalI = gy * w + gx;
   const open = new Heap(); gs[s] = 0; par[s] = s; open.push(h(sx, sy), s);
@@ -76,12 +76,13 @@ function gridSearch(g, start, goal, mode, opts = {}) {
       if (mode === 'theta') {
         const p = par[u];
         if (p !== u && g.lineFree(cx(p), cy(p), nx + 0.5, ny + 0.5)) {
-          const ng = gs[p] + Math.hypot(cx(p) - nx - 0.5, cy(p) - ny - 0.5);
+          const ng = gs[p] + (ter ? segCost(g, cx(p), cy(p), nx + 0.5, ny + 0.5) : Math.hypot(cx(p) - nx - 0.5, cy(p) - ny - 0.5));
           if (ng < gs[v]) { gs[v] = ng; par[v] = p; open.push(ng + h(nx, ny), v); }
-          continue;
+          if (!ter) continue; // with terrain a straight shot is not automatically cheapest: also try the grid edge
+
         }
       }
-      const ng = (mode === 'greedy' ? 0 : gs[u]) + c;
+      const ng = (mode === 'greedy' ? 0 : gs[u]) + (ter ? c * (TK[g.t[u]] + TK[g.t[v]]) / 2 : c);
       if (mode === 'greedy' ? gs[v] === Infinity : ng < gs[v]) { gs[v] = ng; par[v] = u; open.push((mode === 'greedy' ? 0 : ng) + h(nx, ny), v); }
     }
   }
@@ -331,7 +332,7 @@ export function dstarlite(g, s, t) {
 
 // ── Registry ──────────────────────────────────────────────────────
 export const PLANNERS = [
-  { id: 'astar', name: 'A*', fam: 'grid', fn: astar, color: '#d9480f', blurb: 'Best-first on f = g + h with the octile heuristic. Optimal on the 8-grid.' },
+  { id: 'astar', name: 'A*', fam: 'grid', fn: astar, color: '#d9480f', blurb: 'Best-first on f = g + h with the octile heuristic. Optimal on the 8-grid, and terrain-aware: mud and grass cost more per metre.' },
   { id: 'dijkstra', name: 'Dijkstra', fam: 'grid', fn: dijkstra, color: '#1c5d99', blurb: 'Uniform-cost search, no heuristic. Optimal, explores a disc.' },
   { id: 'bfs', name: 'BFS', fam: 'grid', fn: bfs, color: '#6b7280', blurb: '4-connected breadth-first wavefront. Fewest steps, not shortest metres.' },
   { id: 'greedy', name: 'Greedy BFS', fam: 'grid', fn: greedy, color: '#b7791f', blurb: 'Follows h only. Fast, often far from optimal, falls into traps.' },
@@ -348,6 +349,14 @@ export const PLANNERS = [
 export const plannerById = id => PLANNERS.find(p => p.id === id);
 
 // ── Metrics ───────────────────────────────────────────────────────
+// terrain-weighted cost of a polyline: ∫ k(x) ds (equals length on plain floor)
+const TK = TERRAIN_K;
+export function segCost(g, x0, y0, x1, y1) {
+  const L = Math.hypot(x1 - x0, y1 - y0), n = Math.max(1, Math.ceil(L * 3)); let c = 0;
+  for (let i = 0; i < n; i++) { const t = (i + 0.5) / n, x = Math.floor(x0 + (x1 - x0) * t), y = Math.floor(y0 + (y1 - y0) * t); c += (g.inside(x, y) ? TK[g.t[y * g.w + x]] || 1 : 1); }
+  return c * L / n;
+}
+export function pathCost(g, p) { let c = 0; for (let i = 1; i < p.length; i++) c += segCost(g, p[i - 1][0], p[i - 1][1], p[i][0], p[i][1]); return c; }
 export function pathLength(p) { let L = 0; for (let i = 1; i < p.length; i++) L += Math.hypot(p[i][0] - p[i - 1][0], p[i][1] - p[i - 1][1]); return L; }
 export function pathTurning(p) {
   let T = 0;

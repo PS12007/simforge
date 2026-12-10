@@ -42,6 +42,16 @@ export class Sheet {
     const x0 = m, y0 = m, x1 = m + grid.w * cp, y1 = m + grid.h * cp;
     if (cp >= 5) { c.strokeStyle = 'rgba(31,78,140,0.07)'; c.lineWidth = 1; c.beginPath(); for (let x = 0; x <= grid.w; x++) { c.moveTo(x0 + x * cp + .5, y0); c.lineTo(x0 + x * cp + .5, y1); } for (let y = 0; y <= grid.h; y++) { c.moveTo(x0, y0 + y * cp + .5); c.lineTo(x1, y0 + y * cp + .5); } c.stroke(); }
     c.strokeStyle = 'rgba(31,78,140,0.16)'; c.beginPath(); for (let x = 0; x <= grid.w; x += 4) { c.moveTo(x0 + x * cp + .5, y0); c.lineTo(x0 + x * cp + .5, y1); } for (let y = 0; y <= grid.h; y += 4) { c.moveTo(x0, y0 + y * cp + .5); c.lineTo(x1, y0 + y * cp + .5); } c.stroke();
+    // terrain: grass = green wash + tufts, mud = umber wash + ripples (drawn under everything else)
+    if (grid.t && grid.t.some(v => v)) {
+      const fills = [null, 'rgba(92,140,64,0.16)', 'rgba(133,94,52,0.22)'];
+      for (let y = 0; y < grid.h; y++) for (let x = 0; x < grid.w; x++) { const t = grid.t[y * grid.w + x]; if (t) { c.fillStyle = fills[t]; c.fillRect(x0 + x * cp, y0 + y * cp, cp, cp); } }
+      c.lineWidth = 1; c.beginPath(); c.strokeStyle = 'rgba(62,110,44,0.55)';
+      for (let y = 0; y < grid.h; y += 2) for (let x = (y / 2) % 2; x < grid.w; x += 3) if (grid.t[y * grid.w + x] === 1) { const X = x0 + (x + .5) * cp, Y = y0 + (y + .7) * cp, s = cp * .35; c.moveTo(X - s, Y - s); c.lineTo(X, Y); c.lineTo(X + s, Y - s); }
+      c.stroke(); c.beginPath(); c.strokeStyle = 'rgba(110,74,38,0.5)';
+      for (let y = 1; y < grid.h; y += 3) for (let x = (y % 2) * 2; x < grid.w - 2; x += 4) if (grid.t[y * grid.w + x] === 2 && grid.t[y * grid.w + x + 2] === 2) { const X = x0 + x * cp, Y = y0 + (y + .5) * cp, q = cp * .5; c.moveTo(X, Y); c.quadraticCurveTo(X + q, Y - q * .6, X + 2 * q, Y); c.quadraticCurveTo(X + 3 * q, Y + q * .6, X + 4 * q, Y); }
+      c.stroke();
+    }
     // inflation margin
     if (opts.inflated) {
       c.fillStyle = 'rgba(226,85,44,0.07)';

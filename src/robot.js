@@ -234,6 +234,8 @@ export class Mission {
     }
     if (!this.path.length) { this.stuck += dt; if (this.stuck > 1) { this.stuck = 0; this.replan(); } c.v = 0; c.w = 0; }
     // integrate kinematics with collision check against truth
+    // terrain slows the robot: speed ÷ cost multiplier of the cell it is on
+    const tk = this.base.k(Math.floor(this.pose.x), Math.floor(this.pose.y)); if (tk > 1) c = { ...c, v: c.v / tk };
     const nth = this.pose.th + c.w * dt;
     const nx = this.pose.x + Math.cos(nth) * c.v * dt, ny = this.pose.y + Math.sin(nth) * c.v * dt;
     const clear = footprintClear(this.truth, nx, ny);
