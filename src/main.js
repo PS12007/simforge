@@ -892,7 +892,7 @@ function setMode(m) {
   if (m !== 'plan' && m !== 'code') S.anim = null;
   if (m === 'plan' && S.results.length) replay(S.focus, true);
   requestAnimationFrame(() => { fit(); if (m === 'plan' && S.results.length) replay(S.focus, true); });
-  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning', arm: 'Arm · 2-link manipulator in configuration space', fleet: 'Fleet · multi-robot path finding' }[m]);
+  status({ plan: 'Plan · compare planners', drive: 'Drive · mission with live LiDAR', slam: 'SLAM · explore unknown map', bench: 'Bench · standardized leaderboard', code: 'Code · your algorithm', loc: 'Localize · Monte-Carlo particle filter', cover: 'Cover · robot-vacuum coverage planning', arm: 'Robots · 2-link manipulator in configuration space', fleet: 'Fleet · multi-robot path finding' }[m]);
   if (m === 'fleet') { if (!S.fleet || S.fleet.rev !== S.mapRev) newFleet(); else renderFleet(); }
 }
 $$('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
@@ -1339,7 +1339,7 @@ const armLab = new ArmLab($('#armcv'), { toast, change: lab => armTele(lab) });
 document.fonts.ready.then(() => armLab.draw()); // canvas text drawn before the web fonts arrive would stay in the fallback
 function armTele(lab = armLab) {
   const s = lab.stats, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`, deg = a => (ARM.ang(a) * 180 / Math.PI).toFixed(0);
-  if (lab.method === 'line' && s.msg) status('Arm · straight hand line: ' + s.msg);
+  if (lab.method === 'line' && s.msg) status('Robots · straight hand line: ' + s.msg);
   $('#arm-tele').innerHTML = [
     cell('Free poses', (s.free * 100).toFixed(1), '%'),
     cell('C-space', s.csMs != null ? s.csMs.toFixed(0) : '—', 'ms'),
@@ -1499,25 +1499,25 @@ function platTele() {
 async function setArmView(v) {
   S.armView = v; if (S.mode === 'arm') history.replaceState(null, '', '#robot=' + v); $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
-  status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
+  status(v === '3d' ? 'Robots · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Robots · 2-link manipulator in configuration space');
   $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#plat3d').hidden = v !== 'plat'; $('#biped3d').hidden = v !== 'biped'; $('#biped-ui').hidden = v !== 'biped'; $('#plat-ui').hidden = v !== 'plat'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === '3l') {
-    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Arm · 3-link planar arm, A* in a 72³ configuration-space torus');
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Robots · 3-link planar arm, A* in a 72³ configuration-space torus');
     if (!arm3l) { arm3lLoading = arm3lLoading || import('./arm3l.js').then(mod => { arm3l = new mod.Arm3L($('#arm3l'), { toast, change: () => arm3lTele() }); arm3lTele(); }); await arm3lLoading; }
     arm3l.resize(); return;
   }
   if (v === 'biped') {
-    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Biped <em>ZMP preview walking</em>'; status('Arm · 16-DOF biped, linear inverted pendulum, ZMP preview control (Kajita 2003)');
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Biped <em>ZMP preview walking</em>'; status('Robots · 16-DOF biped, linear inverted pendulum, ZMP preview control (Kajita 2003)');
     if (!biped) { bipedLoading = bipedLoading || import('./biped3d.js').then(mod => { biped = new mod.Biped3D($('#biped3d'), { fell: () => toast('It fell: the ZMP hit the edge of the feet and the body kept going. Standing it back up…') }); }); await bipedLoading; }
     biped.resize(); return;
   }
   if (v === 'plat') {
-    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Platform <em>6-DOF parallel robot</em>'; status('Arm · Stewart platform, closed-form IK, Newton forward kinematics, ball on plate');
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Platform <em>6-DOF parallel robot</em>'; status('Robots · Stewart platform, closed-form IK, Newton forward kinematics, ball on plate');
     if (!plat) { platLoading = platLoading || import('./stewart3d.js').then(mod => { plat = new mod.Stewart3D($('#plat3d'), { pattern: p => $$('#p-pat button').forEach(x => x.classList.toggle('on', x.dataset.p === p)) }); platSliders(); }); await platLoading; }
     plat.resize(); return;
   }
   if (v === 'snake') {
-    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Snake <em>serpenoid locomotion</em>'; status('Arm · 16-link snake, resistive-force friction, force balance solved each step');
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Snake <em>serpenoid locomotion</em>'; status('Robots · 16-link snake, resistive-force friction, force balance solved each step');
     if (!snake) { snakeLoading = snakeLoading || import('./snake3d.js').then(mod => { snake = new mod.Snake3D($('#snake3d')); }); await snakeLoading; }
     snake.resize(); return;
   }
@@ -1535,7 +1535,7 @@ $$('#arm-view button').forEach(b => b.onclick = () => setArmView(b.dataset.v));
 let drone = null, droneLoading = null;
 async function setDrone() {
   document.querySelector('section[data-for="arm"] h2').innerHTML = 'Drone <em>cascaded flight control</em>';
-  status('Arm · quadrotor rigid body, position PID → attitude PD → motor mixer');
+  status('Robots · quadrotor rigid body, position PID → attitude PD → motor mixer');
   if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
   drone.resize();
 }
@@ -1596,7 +1596,7 @@ function droneTele() {
 let quad = null, quadLoading = null;
 async function setQuad() {
   walkerTitle();
-  status('Arm · 12-DOF quadruped: gait phases, closed-form leg IK, support polygon');
+  status('Robots · 12-DOF quadruped: gait phases, closed-form leg IK, support polygon');
   if (!quad) { quadLoading = quadLoading || import('./quad3d.js').then(mod => { quad = new mod.Quad3D($('#quad3d')); }); await quadLoading; }
   quad.resize();
 }
@@ -1926,7 +1926,7 @@ S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
 window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get plat() { return plat; }, get biped() { return biped; }, get torus() { return torus; }, get snake() { return snake; } };
 // ── command palette ──
-const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
+const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Robots', 'arms, walkers, snake, drone, biped'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
 const palette = createPalette(() => [
   ...MODE_INFO.map(([id, name, what], i) => ({ group: 'Modes', icon: String(i + 1).padStart(2, '0'), label: `${name} · ${what}`, hint: String(i + 1), run: () => setMode(id) })),
