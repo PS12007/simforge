@@ -91,12 +91,12 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
   - **What didn't help**: narrow doorways split the coarse grid into islands, and touring every island with its own tree was slower (Office 449–499 s vs 423 s) than leaving the scraps to the clean-up pass, so it is off.
 - **Fleet lifelong: congestion.** A **Congestion heatmap** checkbox shades each cell by the robot-ticks spent waiting there, and the panel adds *job delay* (ticks taken ÷ shortest-path ticks when the job was assigned, minus 1). Warehouse map, seed 7, 600 ticks:
 
-  | Robots | Token passing | PIBT | No coordination |
+  | Robots | Token passing | PIBT | No coordination (collisions ignored) |
   |---|---|---|---|
-  | 6 | +1.8 % delay, 85 jobs | +0.6 %, 88 | +0.0 %, 81 (crashes) |
-  | 14 | +3.1 %, 179 | +2.1 %, 178 | +0.0 %, 190 (crashes) |
-  | 24 | +4.7 %, 286 | +4.6 %, 293 | +0.0 %, 302 (crashes) |
-  | 32 | +8.5 %, 403 | +5.5 %, 410 | +0.0 %, 432 (crashes) |
+  | 6 | +1.8 % delay, 85 jobs | +0.6 %, 88 | +0.0 %, 81 |
+  | 14 | +3.1 %, 179 | +2.1 %, 178 | +0.0 %, 190 |
+  | 24 | +4.7 %, 286 | +4.6 %, 293 | +0.0 %, 302 |
+  | 32 | +8.5 %, 403 | +5.5 %, 410 | +0.0 %, 432 |
 
   Robots almost never stand still (≤ 1 % of robot-ticks): on this open map they detour instead of waiting, so delay is the better congestion number. The waits that do happen bunch up: the busiest 5 % of cells hold 14–21 % of them at 24–32 robots.
 - **Fleet lifelong: PIBT** (Priority Inheritance with Backtracking, Okumura et al. 2019). No paths at all: every tick, robots step toward their goals in priority order (longest since last delivery first). A robot whose best cell is near an undecided robot asks it to move, lending it its priority; if that fails, everything it decided is rolled back and the next cell is tried. It is adapted for robots that must stay ≥ 2 cells apart (Chebyshev). 600 ticks, 2 seeds, compared with token passing:
