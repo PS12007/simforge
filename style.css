@@ -762,3 +762,8 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 #arm3l .a3l-cs { position: relative; flex: 1; height: 100%; min-width: 0; }
 #arm3l .a3l-cs canvas { display: block; }
 [data-theme="rainbow"] #arm3l { background: radial-gradient(70% 60% at 15% 0%, rgba(125, 211, 252, .35), transparent 70%), radial-gradient(60% 60% at 90% 5%, rgba(240, 171, 252, .35), transparent 70%), #fbfdff; }
+
+#arm-torus { position: absolute; border: 1.4px solid #1b2430; background: radial-gradient(90% 90% at 50% 30%, #ffffff 0%, #eef6fd 70%, #dfeaf6 100%); overflow: hidden; }
+#arm-torus canvas { position: static; inset: auto; display: block; }
+#arm-torus .a3-cap { top: auto; bottom: 6px; }
+[data-theme="rainbow"] #arm-torus { background: radial-gradient(70% 60% at 15% 0%, rgba(125, 211, 252, .35), transparent 70%), radial-gradient(60% 60% at 90% 5%, rgba(240, 171, 252, .35), transparent 70%), #fbfdff; }

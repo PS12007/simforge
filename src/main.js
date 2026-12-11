@@ -1375,7 +1375,7 @@ async function setArmView(v) {
   S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v !== '2d'; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  $('#armcv').hidden = v !== '2d'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === '3l') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Arm · 3-link planar arm, A* in a 72³ configuration-space torus');
     if (!arm3l) { arm3lLoading = arm3lLoading || import('./arm3l.js').then(mod => { arm3l = new mod.Arm3L($('#arm3l'), { toast, change: () => arm3lTele() }); arm3lTele(); }); await arm3lLoading; }
@@ -1548,6 +1548,11 @@ function arm3dTele() {
 }
 $('#arm-plan').onclick = () => { armLab.seed = (armLab.seed || 0) + 1; armLab.plan(); };
 $('#arm-method').onchange = e => { armLab.method = e.target.value; armLab.plan(); if (e.target.value === 'safe') toast('Safest motion: A* where every step costs 1 + 6 / clearance, so the arm keeps its distance from collisions at the price of more joint travel'); if (e.target.value === 'line') toast(armLab.stats.ok ? (armLab.stats.msg ? 'Straight line: ' + armLab.stats.msg : 'The hand moves in a straight line, and the joints trace a curve in C-space') : 'Straight line failed: ' + armLab.stats.msg); };
+let torus = null;
+$('#arm-torus-on').onchange = async e => {
+  if (e.target.checked && !torus) { const mod = await import('./torus.js'); torus = new mod.TorusView($('#arm-torus'), armLab, ARM.N); }
+  $('#arm-torus').hidden = !e.target.checked || S.armView !== '2d';
+};
 $('#arm-smooth').onchange = e => { armLab.smooth = e.target.checked; armLab.plan(); };
 $('#arm-edit').onclick = () => { armLab.editMode = !armLab.editMode; $('#arm-edit').classList.toggle('primary', armLab.editMode); $('#arm-edit').textContent = armLab.editMode ? 'Done editing' : 'Edit discs'; if (armLab.editMode) toast('Click to add a disc · drag to move · double-click to delete · scroll to resize'); };
 $('#arm-clear').onclick = () => armLab.clearDiscs();
@@ -1603,7 +1608,7 @@ function frame(now) {
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
     if (S.mode === 'arm' && S.armView === '3l' && arm3l) arm3l.frame(1 / 60);
-    if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); } } else { draw(); draw3d(); }
+    if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); if (torus && !$('#arm-torus').hidden) { torus.place(armLab.L.cs); torus.frame(); } } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
   }
@@ -1758,7 +1763,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get torus() { return torus; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
