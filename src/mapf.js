@@ -370,6 +370,8 @@ export class Lifelong {
     const taken = new Set(this.goal.map((q, j) => j !== i && q ? q.join() : '')), [px, py] = this.pos[i];
     const cand = this.stations.filter(s => !taken.has(s.join()) && Math.max(Math.abs(s[0] - px), Math.abs(s[1] - py)) > 3 && this.h(s)[py * this.g.w + px] >= 0);
     this.goal[i] = cand[Math.floor(this.r() * cand.length)] || this.goal[i];
+    // job delay: ticks actually taken vs the shortest path when the job was handed out
+    this.jobT0 = this.jobT0 || []; this.jobD = this.jobD || []; this.jobT0[i] = this.t; this.jobD[i] = this.h(this.goal[i])[py * this.g.w + px];
     this.plan(i);
   }
   plan(i) {
@@ -410,20 +412,35 @@ export class Lifelong {
     for (let i = 0; i < n; i++) { if (nxt[i][0] === this.pos[i][0] && nxt[i][1] === this.pos[i][1]) this.waitTicks++; this.pos[i] = nxt[i].slice(); this.path[i] = [this.pos[i].slice()]; this.t0[i] = this.t; this.since[i]++; }
     this.ms += performance.now() - t0; this.replans++;
   }
+  // congestion bookkeeping: a robot that has a job, is not at its goal and did not move this tick has waited in that cell
+  tally(prev) {
+    const w = this.g.w; if (!this.heat) { this.heat = new Float32Array(w * this.g.h); this.waitAll = 0; this.moveAll = 0; }
+    for (let i = 0; i < this.n; i++) { const p = this.pos[i], q = prev[i], g = this.goal[i];
+      if (p[0] === q[0] && p[1] === q[1] && !(g && p[0] === g[0] && p[1] === g[1])) { this.heat[p[1] * w + p[0]]++; this.waitAll++; } else this.moveAll++; }
+  }
+  closeJob(i) { const d = this.jobD && this.jobD[i]; if (d > 0) { this.sumTaken = (this.sumTaken || 0) + this.t - this.jobT0[i]; this.sumShort = (this.sumShort || 0) + d; } }
+  delay() { return this.sumShort ? this.sumTaken / this.sumShort - 1 : 0; }
+  // share of all waiting that happened in the busiest `frac` of the cells that saw any
+  hotShare(frac = 0.05) {
+    if (!this.heat || !this.waitAll) return { share: 0, cells: 0, waitFrac: 0 };
+    const v = Array.from(this.heat).filter(x => x > 0).sort((a, b) => b - a), k = Math.max(1, Math.round(v.length * frac));
+    return { share: v.slice(0, k).reduce((a, b) => a + b, 0) / this.waitAll, cells: k, waitFrac: this.waitAll / (this.waitAll + this.moveAll) };
+  }
   step() {
-    this.t++;
+    this.t++; const prev = this.pos.map(p => p.slice());
     if (this.mode === 'pibt') {
-      this.pibtStep();
+      this.pibtStep(); this.tally(prev);
       for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (Math.max(Math.abs(this.pos[i][0] - this.pos[j][0]), Math.abs(this.pos[i][1] - this.pos[j][1])) <= 1) this.crashes++;
-      for (let i = 0; i < this.n; i++) if (this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.jobs++; this.done[i]++; this.assign(i); }
+      for (let i = 0; i < this.n; i++) if (this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.closeJob(i); this.jobs++; this.done[i]++; this.assign(i); }
       this.log.push(this.jobs); return;
     }
     for (let i = 0; i < this.n; i++) this.pos[i] = this.at(i, this.t).slice();
+    this.tally(prev);
     for (let i = 0; i < this.n; i++) for (let j = i + 1; j < this.n; j++) if (Math.max(Math.abs(this.pos[i][0] - this.pos[j][0]), Math.abs(this.pos[i][1] - this.pos[j][1])) <= 1) this.crashes++;
     for (let i = 0; i < this.n; i++) {
       const arrived = this.t - this.t0[i] >= this.path[i].length - 1;
       if (this.fail[i]) { this.waitTicks++; if (this.fail[i] >= 6) this.assign(i); else this.plan(i); }
-      else if (arrived && this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.jobs++; this.done[i]++; this.assign(i); }
+      else if (arrived && this.pos[i][0] === this.goal[i][0] && this.pos[i][1] === this.goal[i][1]) { this.closeJob(i); this.jobs++; this.done[i]++; this.assign(i); }
     }
     this.log.push(this.jobs);
   }

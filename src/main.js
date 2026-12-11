@@ -1157,13 +1157,14 @@ function toggleLife() {
   S.life.running = true; $('#life-go').textContent = 'Pause'; $('#life-go').classList.add('running'); $('#life-tele').hidden = false; lifeTele();
 }
 $('#life-go').onclick = toggleLife;
+$('#life-heat').onchange = () => { sheet.dirty = true; };
 $('#life-mode').onchange = () => { if ($('#life-mode').value === 'pibt') toast('PIBT: no paths at all. Every tick each robot steps toward its goal in priority order, and a blocked robot asks the ones in its way to move, lending them its priority'); if (S.life) { stopLife(true); toggleLife(); } };
 function lifeTele() {
-  const L = S.life && S.life.sim; if (!L) return;
+  const L = S.life && S.life.sim; if (!L) return; const hs = L.hotShare();
   const cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   $('#life-tele').innerHTML = [
     cell('Jobs done', L.jobs), cell('Throughput', L.rate().toFixed(1), '/100 ticks'), cell('Crashes', L.crashes, '', L.crashes ? 'bad' : 'good'),
-    cell('Tick', L.t), cell('Waiting', L.fail.filter(Boolean).length, ` of ${L.n}`), cell('Replan CPU', L.replans ? (L.ms / L.replans).toFixed(1) : '—', 'ms'),
+    cell('Tick', L.t), cell('Waiting', L.fail.filter(Boolean).length, ` of ${L.n}`), cell('Time spent waiting', (hs.waitFrac * 100).toFixed(1), '%'), cell('Job delay', '+' + (L.delay() * 100).toFixed(1), '% vs shortest'), cell('Waits in top 5% cells', (hs.share * 100).toFixed(0), `% · ${hs.cells} cells`), cell('Replan CPU', L.replans ? (L.ms / L.replans).toFixed(1) : '—', 'ms'),
   ].join('');
 }
 // throughput vs fleet size (worker); the point of the chart: where congestion starts to bite
@@ -1204,6 +1205,11 @@ function drawLifeChart() {
 }
 function drawLifelong(c) {
   const L = S.life.sim, cp = sheet.cp, f = S.life.running ? Math.min(1, S.life.acc) : 0;
+  if ($('#life-heat').checked && L.heat) {
+    let mx = 0; for (const v of L.heat) mx = Math.max(mx, v);
+    if (mx > 0) { c.save(); for (let y = 0; y < L.g.h; y++) for (let x = 0; x < L.g.w; x++) { const v = L.heat[y * L.g.w + x]; if (!v) continue; const u = Math.sqrt(v / mx);
+      c.fillStyle = `hsla(${215 + 70 * u}, 85%, ${62 - 22 * u}%, ${0.18 + 0.62 * u})`; c.fillRect(sheet.X(x), sheet.Y(y), cp + .5, cp + .5); } c.restore(); }
+  }
   c.save(); c.strokeStyle = COBALT; c.lineWidth = 1.2; c.globalAlpha = .55;
   for (const [x, y] of L.stations) { const X = sheet.X(x + .5), Y = sheet.Y(y + .5), k = cp * .9; c.beginPath(); c.moveTo(X, Y - k); c.lineTo(X + k, Y); c.lineTo(X, Y + k); c.lineTo(X - k, Y); c.closePath(); c.stroke(); }
   c.restore();

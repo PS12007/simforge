@@ -218,7 +218,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <h2>Fleet <em>no collisions</em></h2>
       <p class="lede">Several robots share one floor, each with its own goal (□ start, ✕ goal). Planned one by one, their routes cross and they crash. <b>Prioritized planning</b> plans them in turn through <i>space-time</i>, reserving each robot's cells at each step so the next one waits or detours. <b>CBS</b> (conflict-based search) branches on every collision and returns the plan with the fewest total steps.</p>
       <div class="row gap wrap">
-        <label class="field inline"><span>Robots</span><select id="fleet-n"><option>2</option><option selected>4</option><option>6</option><option>8</option><option>10</option></select></label>
+        <label class="field inline"><span>Robots</span><select id="fleet-n"><option>2</option><option selected>4</option><option>6</option><option>8</option><option>10</option><option>16</option><option>24</option></select></label>
         <label class="field inline"><span>Traffic</span><select id="fleet-kind"><option value="random">Random trips</option><option value="cross" selected>Cross traffic</option></select></label>
         <button class="btn" id="fleet-new" title="New start/goal pairs">New tasks</button>
       </div>
@@ -240,6 +240,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <button class="btn" id="life-go">Run lifelong</button>
         <button class="btn" id="life-scale" title="Run both coordination modes for 2–16 robots in a background worker and plot throughput">Scale test</button>
       </div>
+      <label class="check" title="Shade every cell by how many robot-ticks were spent waiting there"><input type="checkbox" id="life-heat"> Congestion heatmap</label>
       <div class="telemetry" id="life-tele" hidden></div>
       <div class="scope-wrap" id="life-scale-box" hidden><canvas id="life-chart" width="600" height="190"></canvas><div class="scope-cap" id="life-scale-cap">jobs per 100 ticks vs robots · 300 ticks each</div></div>
     </section>
