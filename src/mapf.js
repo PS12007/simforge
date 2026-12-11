@@ -200,13 +200,72 @@ function firstConflict(paths) {
   }
   return null;
 }
+// ── Corridor reasoning (Li et al. 2020, adapted) ─────────────────────
+// A corridor is a maximal chain of free cells with exactly two neighbours; e1 and e2 are the cells just outside
+// its two ends. When two robots cross it in opposite directions, plain CBS forbids one cell at one time per branch
+// and may need many branches to push one robot all the way back. Instead branch once on who goes first:
+//   robot a (crossing e1 → e2) goes second: a may not be at e2 at any step ≤ min(t'_a(e2) − 1, t_b(e1) + k + 1)
+// where t_b(e1) is the earliest b can reach e1 under its constraints, k = steps from e1 to e2, the +1 is the
+// one-cell body gap, and t'_a(e2) is the earliest a could reach e2 *without* the corridor (so the constraint
+// can't block a path round the other way). The other branch mirrors it. Every solution satisfies one branch.
+export function corridors(g) {
+  const W = g.w, NC = W * g.h, nb = new Int8Array(NC), id = new Int32Array(NC).fill(-1), list = [];
+  for (let c = 0; c < NC; c++) if (!g.c[c]) nb[c] = moves(g, c % W, (c / W) | 0).length - 1;
+  for (let c = 0; c < NC; c++) {
+    if (g.c[c] || nb[c] !== 2 || id[c] >= 0) continue;
+    const k = list.length, cells = [c]; id[c] = k; const ends = [];
+    for (let q = 0; q < cells.length; q++) { const x = cells[q] % W, y = (cells[q] / W) | 0;
+      for (const [nx, ny] of moves(g, x, y)) { const n = ny * W + nx; if (n === cells[q] || id[n] === k) continue; if (nb[n] === 2) { id[n] = k; cells.push(n); } else if (!ends.includes(n)) ends.push(n); } }
+    list.push({ cells, ends, set: new Set(cells) });
+  }
+  return { id, list };
+}
+// earliest step at which a robot starting at s can stand on cell `to`, honouring its constraints; cells in `avoid` are walls
+function earliest(g, s, to, cons, avoid = null, T = 400) {
+  const W = g.w, NC = W * g.h; let cur = new Set([s[1] * W + s[0]]);
+  for (let t = 0; t <= T; t++) {
+    if (cur.has(to)) return t;
+    const nx = new Set();
+    for (const c of cur) for (const [x, y] of moves(g, c % W, (c / W) | 0)) { const n = y * W + x; if (avoid && avoid.has(n) || cons.has((t + 1) * NC + n)) continue; nx.add(n); }
+    if (!nx.size) return Infinity; cur = nx;
+  }
+  return Infinity;
+}
 export function solveCBS(g, tasks, opts = {}) {
   const { maxNodes = 4000, maxMs = 2500 } = opts;
   const t0 = performance.now(), W = g.w, NC = W * g.h, hs = tasks.map(({ t }) => bfsSteps(g, t));
   const cost = ps => ps.reduce((s, p) => s + p.length - 1, 0);
   const rootCons = tasks.map(() => new Set());
-  const useCat = opts.cat !== false, useBypass = opts.bypass !== false; let bypasses = 0, lb = 0;
+  const useCat = opts.cat !== false, useBypass = opts.bypass !== false, useCorr = opts.corridor !== false; let bypasses = 0, lb = 0, corrSplits = 0;
+  const COR = useCorr ? corridors(g) : null, inCor = new Set(); if (COR) for (const { s, t } of tasks) for (const [x, y] of [s, t]) { const k = COR.id[y * W + x]; if (k >= 0) inCor.add(k); }
   const catFor = (paths, ag) => useCat ? (x, y, t) => { let n = 0; for (let j = 0; j < paths.length; j++) { if (j === ag || !paths[j]) continue; const p = paths[j], q = p[Math.min(t, p.length - 1)]; if (Math.abs(q[0] - x) <= 1 && Math.abs(q[1] - y) <= 1) n++; } return n; } : null;
+  // which corridor end a path crosses from and to around step t: [entry, exit] cells, or null if it doesn't cross
+  function crossing(path, t, C) {
+    const at = q => { const p = path[Math.min(q, path.length - 1)]; return p[1] * W + p[0]; };
+    let a = t; while (a >= 0 && C.set.has(at(a))) a--; let b = t; while (b < path.length && C.set.has(at(b))) b++;
+    if (a < 0 || b >= path.length) return null; const en = at(a), ex = at(b);
+    return en !== ex && C.ends.includes(en) && C.ends.includes(ex) ? [en, ex, a, b] : null;
+  }
+  function corridorSplit(c, n) {
+    const ca = c.a[1] * W + c.a[0], cb = c.b[1] * W + c.b[0], k1 = COR.id[ca], k2 = COR.id[cb];
+    const k = k1 >= 0 ? k1 : k2; if (k < 0 || inCor.has(k)) return null;
+    const C = COR.list[k]; if (C.ends.length !== 2) return null;
+    const A = crossing(n.paths[c.i], c.t, C), B = crossing(n.paths[c.j], c.t, C);
+    if (!A || !B || A[0] !== B[1] || A[1] !== B[0]) return null;          // not head-on through the same corridor
+    const e1 = A[0], e2 = A[1], len = C.cells.length + 1;
+    // corridor bans always start at step 0: if one is already there, an ancestor made this split, so skip the costly arrival searches
+    if (n.cons[c.i].has(e2) || n.cons[c.j].has(e1)) return null;
+    const tB = earliest(g, tasks[c.j].s, e1, n.cons[c.j]), tA = earliest(g, tasks[c.i].s, e2, n.cons[c.i]);
+    // the round-about times only matter if they are below the corridor bound, so search no further than that
+    const tAr = earliest(g, tasks[c.i].s, e2, n.cons[c.i], C.set, Math.min(400, tB + len + 2)), tBr = earliest(g, tasks[c.j].s, e1, n.cons[c.j], C.set, Math.min(400, tA + len + 2));
+    const XA = Math.min(tAr - 1, tB + len + 1), XB = Math.min(tBr - 1, tA + len + 1);
+    if (!Number.isFinite(XA) || !Number.isFinite(XB) || XA < 0 || XB < 0) return null;
+    // a branch that adds nothing new would just copy the parent (A can still wait inside the corridor, re-creating the
+    // same conflict): use the ordinary split then, so the search always makes progress
+    const adds = (ag, cell, X) => { for (let t = 0; t <= X; t++) if (!n.cons[ag].has(t * NC + cell)) return true; return false; };
+    if (!adds(c.i, e2, XA) || !adds(c.j, e1, XB)) return null;
+    return [[c.i, e2, XA], [c.j, e1, XB]];
+  }
   const rootPaths = [];
   tasks.forEach(({ s, t }, i) => { rootPaths[i] = lowLevel(g, s, t, hs[i], rootCons[i], catFor(rootPaths, i)); });
   if (rootPaths.some(p => !p)) return { ...stats(tasks.map(() => null), t0, { method: 'cbs', nodes: 0 }), ok: false };
@@ -219,8 +278,20 @@ export function solveCBS(g, tasks, opts = {}) {
     const n = nodes[open.pop()]; expanded++;
     lb = Math.max(lb, n.cost);   // best-first on cost: every popped cost is a proven lower bound on the optimum
     const c = firstConflict(n.paths);
-    if (!c) return stats(n.paths, t0, { method: 'cbs', nodes: expanded, bypasses });
+    if (!c) return stats(n.paths, t0, { method: 'cbs', nodes: expanded, bypasses, corrSplits });
     const kids = [];
+    const cor = COR && corridorSplit(c, n);
+    if (cor) {
+      corrSplits++;
+      for (const [ag, cell, X] of cor) {
+        const cons = n.cons.slice(); cons[ag] = new Set(n.cons[ag]);
+        for (let t = 0; t <= X; t++) cons[ag].add(t * NC + cell);
+        const p = lowLevel(g, tasks[ag].s, tasks[ag].t, hs[ag], cons[ag], catFor(n.paths, ag)); if (!p) continue;
+        const paths = n.paths.slice(); paths[ag] = p;
+        kids.push({ cons, paths, cost: cost(paths), nconf: countC(paths) });
+      }
+      kids.forEach(push); continue;
+    }
     for (const [ag, pos] of [[c.i, c.a], [c.j, c.b]]) {
       const cons = n.cons.slice(); cons[ag] = new Set(n.cons[ag]);
       // constrain the agent's position at t; if it is parked at its goal, forbid the goal at t
