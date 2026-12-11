@@ -1441,7 +1441,7 @@ function droneTele() {
     cell('Speed', s.speed.toFixed(2), ' m/s'), cell('Wind', s.wind.toFixed(1), ' m/s'),
     ...(s.lqr ? [cell('Gain solve', s.lqr.ms.toFixed(0), ' ms'), cell('Closed-loop ρ', s.lqr.rho.toFixed(4), '', s.lqr.rho < 1 ? 'good' : 'bad')] : []),
     ...(s.task === 'race' ? [cell('Rings', s.hits, ` hit · ${s.misses} missed`, s.misses ? 'bad' : 'good'), cell('Lap time', (s.pace === 'planned' && s.prof ? s.prof.lap : drone.rings.length / (drone.opts.speed * 0.55)).toFixed(2), ' s'), cell('Laps', s.laps),
-      ...(s.pace === 'planned' && s.prof ? [cell('Planned speed', s.prof.vmin.toFixed(1) + '–' + s.prof.vmax.toFixed(1), ' m/s'), cell('Course', s.prof.len.toFixed(1), ' m')] : [])] : []),
+      ...(s.lapSpeed ? [cell('Track speed', s.lapSpeed.lo.toFixed(2) + '–' + s.lapSpeed.hi.toFixed(2), ' m/s')] : []), ...(s.prof ? [cell('Course', s.prof.len.toFixed(1), ' m')] : [])] : []),
   ].join('');
   if (s.lqr && !$('#d-K-wrap').hidden && drone._kDrawn !== s.lqr.K) { drawK(s.lqr.K); drone._kDrawn = s.lqr.K; }
   const cv = $('#d-motors'), c = cv.getContext('2d'), W = cv.width, Hh = cv.height - 16, rainbow = document.documentElement.dataset.theme === 'rainbow';

@@ -118,7 +118,7 @@ export class Drone3D {
     this.tc = new TransformControls(this.cam, R.domElement); this.tc.setSize(0.7); this.tc.attach(this.target);
     this.tc.addEventListener('dragging-changed', e => { this.orbit.enabled = !e.value; if (!e.value && this.gateSel != null) { this.prof = null; this.reset(); this.selectGate(this.gateSel); } });
     this.gateHandle = new THREE.Object3D(); S.add(this.gateHandle); this.gateSel = null;
-    this.tc.addEventListener('objectChange', () => { if (this.gateSel == null || this.tc.object !== this.gateHandle) return; const q = this.gateHandle.position; q.x = Math.max(-2.6, Math.min(2.6, q.x)); q.y = Math.max(0.5, Math.min(2.3, q.y)); q.z = Math.max(-2.6, Math.min(2.6, q.z)); this.rings[this.gateSel] = [q.x, q.y, q.z]; this.buildScene(); }); S.add(this.tc.getHelper ? this.tc.getHelper() : this.tc);
+    this.tc.addEventListener('objectChange', () => { if (this.gateSel == null || this.tc.object !== this.gateHandle) return; const q = this.gateHandle.position; q.x = Math.max(-2.6, Math.min(2.6, q.x)); q.y = Math.max(0.5, Math.min(2.3, q.y)); q.z = Math.max(-2.6, Math.min(2.6, q.z)); this.rings[this.gateSel] = [q.x, q.y, q.z]; this.prof = null; this.buildScene(); }); S.add(this.tc.getHelper ? this.tc.getHelper() : this.tc);
     this.trailN = 600; this.trailPos = new Float32Array(this.trailN * 3); this.trailCol = new Float32Array(this.trailN * 3); this.trailK = 0;
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3)); tg.setAttribute('color', new THREE.BufferAttribute(this.trailCol, 3)); tg.setDrawRange(0, 0);
     this.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })); this.trail.frustumCulled = false; S.add(this.trail);
@@ -161,8 +161,27 @@ export class Drone3D {
       });
       for (let k = 0; k <= 240; k++) pts.push(...catmull(RG, k / 240 * RG.length));
     } else if (t === 'eight') for (let k = 0; k <= 240; k++) { const r = this.ref(k / 240 * 2 * Math.PI / this.omega()); pts.push(r.p.x, r.p.y, r.p.z); }
-    this.refLine.visible = pts.length > 0;
+    this.drawSpeedTube();
+    this.refLine.visible = pts.length > 0 && t !== 'race';
     if (pts.length) { this.refLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); this.refLine.computeLineDistances(); this.refLine.geometry.computeBoundingSphere(); }
+  }
+  // race track coloured by the reference speed over one lap: pink = slow, violet, ice cyan = fast (rainbow theme: hue sweep)
+  drawSpeedTube() {
+    if (this.speedTube) { this.scene.remove(this.speedTube); this.speedTube.geometry.dispose(); this.speedTube.material.dispose(); this.speedTube = null; }
+    if (this.opts.task !== 'race') return;
+    const lap = this.opts.pace === 'planned' ? (this.uAt(0), this.prof.lap) : this.rings.length / (this.opts.speed * 0.55), M = 480, P = [], SPD = [];
+    for (let k = 0; k < M; k++) { const r = this.ref(k / M * lap); P.push(r.p); SPD.push(r.v.length()); }
+    const lo = Math.min(...SPD), hi = Math.max(...SPD); this.lapSpeed = { lo, hi, lap };
+    const curve = new THREE.CatmullRomCurve3(P, true), segs = 600, rad = 10, g = new THREE.TubeGeometry(curve, segs, 0.016, rad - 2, true);
+    const rainbow = document.documentElement.dataset.theme === 'rainbow', slow = new THREE.Color(0xec4899), midC = new THREE.Color(0x8b5cf6), fast = new THREE.Color(0x22d3ee), c = new THREE.Color(), col = new Float32Array(g.attributes.position.count * 3);
+    for (let i = 0; i <= segs; i++) {
+      const q = curve.getPointAt((i % segs) / segs); let best = 0, bd = Infinity; for (let k = 0; k < M; k++) { const d = q.distanceToSquared(P[k]); if (d < bd) { bd = d; best = k; } }
+      const f = hi - lo > 1e-6 ? (SPD[best] - lo) / (hi - lo) : 0.5;
+      if (rainbow) c.setHSL(0.92 - 0.42 * f, 0.85, 0.58); else if (f < 0.5) c.copy(slow).lerp(midC, f * 2); else c.copy(midC).lerp(fast, f * 2 - 1);
+      for (let j = 0; j < rad - 1; j++) { const v = i * (rad - 1) + j; if (v * 3 + 2 < col.length) col.set([c.r, c.g, c.b], v * 3); }
+    }
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    this.speedTube = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.85, toneMapped: false })); this.scene.add(this.speedTube);
   }
   omega() { return this.opts.speed * 0.75; }
   // reference position, velocity, acceleration at time t
@@ -525,6 +544,6 @@ export class Drone3D {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
     return { lqr: this.opts.ctrl === 'lqr' && this.lqr ? { iters: this.lqr.iters, ms: this.lqr.ms, rho: this.lqr.rho, K: this.lqr.K } : null, err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
       swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, poles: this.poles ? this.poles.length : 0, poleHits: this.poleHits, poleClr: this.poleClr, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
-      sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, pace: this.opts.pace, prof: this.opts.task === 'race' && this.prof ? { lap: this.prof.lap, len: this.prof.len, vmax: this.prof.vmax, vmin: this.prof.vmin } : null, gateSel: this.gateSel, task: this.opts.task };
+      sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, pace: this.opts.pace, prof: this.opts.task === 'race' && this.prof ? { lap: this.prof.lap, len: this.prof.len, vmax: this.prof.vmax, vmin: this.prof.vmin } : null, gateSel: this.gateSel, lapSpeed: this.lapSpeed, task: this.opts.task };
   }
 }

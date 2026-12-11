@@ -767,3 +767,6 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 #arm-torus canvas { position: static; inset: auto; display: block; }
 #arm-torus .a3-cap { top: auto; bottom: 6px; }
 [data-theme="rainbow"] #arm-torus { background: radial-gradient(70% 60% at 15% 0%, rgba(125, 211, 252, .35), transparent 70%), radial-gradient(60% 60% at 90% 5%, rgba(240, 171, 252, .35), transparent 70%), #fbfdff; }
+
+.spd-key { display: inline-block; width: 34px; height: 7px; border-radius: 4px; margin: 0 2px; vertical-align: middle; background: linear-gradient(90deg, #ec4899, #8b5cf6, #22d3ee); }
+[data-theme="rainbow"] .spd-key { background: linear-gradient(90deg, hsl(331 85% 58%), hsl(256 85% 58%), hsl(180 85% 58%)); }

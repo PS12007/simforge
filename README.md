@@ -137,6 +137,7 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
     | One gate pulled out, two squeezed together | 15–31% lower (2.60 vs 3.77 m/s² at speed 1.0) | lower in all 6 runs (21° vs 27°, LQR at speed 1.0) | the same within 0.4 cm |
 
     Gates missed: 0 in every run.
+  - **Speed-coloured track:** the race line is a tube coloured by the reference speed over one lap (pink = slow → violet → cyan = fast). On the uneven course above, constant pace swings from 0.15 to 1.54 m/s (crawling between the two close gates, then racing the long leg). The speed plan keeps it between 0.31 and 0.97 m/s, for the same 15.6 s lap.
   - **First attempt, kept as a lesson:** a speed plan whose limits weren't tied to lap time ran laps 3× faster than constant pace and crashed (LQR motors at limit 97–100%).
 
  **Donut view** (planar arm, checkbox): θ = π and θ = −π are the same pose, so the C-space square wraps on both axes: it is really a torus. The view wraps the C-space image onto a three.js torus (θ1 around the ring, θ2 around the tube), with grey seam rings where the square's edges were glued. The path is a tube on the surface, and a move that leaves one edge of the square and comes back on the other is drawn as one continuous curve. It is lazy-loaded and replaces the flat square while it is switched on.
