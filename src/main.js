@@ -1361,7 +1361,7 @@ function armTele(lab = armLab) {
   $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Clearance</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td class="${r.clr != null && r.clr === Math.max(...rows.map(([, q]) => q.clr ?? -1)) ? 'best' : ''}">${r.clr != null ? r.clr.toFixed(0) + '°' : '—'}</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
 // ── 3D arm (lazy-loaded three.js scene) ──
-S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null, snake = null, snakeLoading = null;
+S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null, snake = null, snakeLoading = null, plat = null, platLoading = null;
 function snakeTele() {
   if (!snake) return; const s = snake.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
   $('#s-tele').innerHTML = [cell('Joints', s.dof), cell('Speed', (s.speed * 100).toFixed(1), ' cm/s'), cell('Per wave cycle', s.perCycle.toFixed(2), ' body lengths'),
@@ -1419,15 +1419,52 @@ $$('#a3l-method button').forEach(b => b.onclick = () => { $$('#a3l-method button
 $('#a3l-rand').onclick = () => { if (arm3l) { arm3l.seed++; arm3l.randomize(arm3l.seed); } };
 $('#a3l-add').onclick = () => { if (arm3l && !arm3l.addDisc()) toast('Up to 8 discs'); };
 $('#a3l-swap').onclick = () => { if (arm3l) { const t = arm3l.start; arm3l.start = arm3l.goal; arm3l.goal = t; arm3l.plan(); } };
+// ── Stewart platform ──
+const PSL = { x: ['x', 0, v => (v * 100).toFixed(1) + ' cm'], y: ['y', 1, v => (v * 100).toFixed(1) + ' cm'], z: ['z', 2, v => (v * 100).toFixed(1) + ' cm'], roll: ['roll', 3, v => (v * 57.3).toFixed(0) + '°'], pitch: ['pitch', 4, v => (v * 57.3).toFixed(0) + '°'], yaw: ['yaw', 5, v => (v * 57.3).toFixed(0) + '°'] };
+for (const [id, [, k, f]] of Object.entries(PSL)) { const el = $('#p-' + id); el.oninput = () => { $('#p-' + id + '-v').textContent = f(+el.value); if (plat) { plat.manual[k] = +el.value; if (plat.cloud.visible) plat.buildWorkspace(); } }; }
+function platSliders() { const t = plat ? plat.opts.task : 'ball'; for (const id of Object.keys(PSL)) $('#p-' + id).closest('.field').classList.toggle('off', t === 'dance' || (t === 'ball' && !['y', 'yaw'].includes(id))); $('#p-ball-ui').hidden = t !== 'ball'; }
+$('#p-task').onclick = e => { const b = e.target.closest('button'); if (!b || !plat) return; $$('#p-task button').forEach(x => x.classList.toggle('on', x === b)); plat.opts.task = b.dataset.t; plat.errLog = []; plat.trailK = 0; platSliders();
+  toast({ ball: 'The plate tilts to roll the ball where you click', pose: 'Six sliders, six degrees of freedom: legs turn pink at the end of their stroke', dance: 'All six axes at once' }[b.dataset.t]); };
+$('#p-pat').onclick = e => { const b = e.target.closest('button'); if (!b || !plat) return; $$('#p-pat button').forEach(x => x.classList.toggle('on', x === b)); plat.opts.pattern = b.dataset.p; plat.errLog = []; if (b.dataset.p === 'hold') plat.target = [0, 0]; };
+$('#p-ff').onchange = e => { if (plat) { plat.opts.ff = e.target.checked; plat.errLog = []; } };
+$('#p-flick').onclick = () => plat && plat.flick();
+$('#p-wn').oninput = () => { $('#p-wn-v').textContent = (+$('#p-wn').value).toFixed(1) + ' rad/s'; if (plat) { plat.opts.wn = +$('#p-wn').value; plat.errLog = []; } };
+$('#p-legs-phys').onchange = e => { if (plat) plat.opts.legsPhys = e.target.checked; };
+$('#p-work').onchange = e => { if (!plat) return; plat.cloud.visible = e.target.checked; if (e.target.checked) { const w = plat.buildWorkspace(); toast(`Workspace at this orientation: ${w.n.toLocaleString()} of ${w.tot.toLocaleString()} grid points, ${w.vol.toFixed(1)} litres`); } };
+$('#p-reset').onclick = () => { if (!plat) return; plat.reset(); for (const id of Object.keys(PSL)) { $('#p-' + id).value = 0; $('#p-' + id).oninput(); } };
+function drawLegs(s) {
+  const cv = $('#p-legs'), c = cv.getContext('2d'), W = cv.width, H = cv.height, rainbow = document.documentElement.dataset.theme === 'rainbow', bw = (W - 40) / 6, base = H - 26, top = 14;
+  c.clearRect(0, 0, W, H); c.font = '500 18px "Martian Mono", monospace'; c.textAlign = 'center';
+  for (let i = 0; i < 6; i++) {
+    const e = Math.max(0, Math.min(1, s.ext[i])), ec = Math.max(0, Math.min(1, (s.Lc[i] - s.Lmin) / (s.Lmax - s.Lmin))), x = 20 + i * bw + bw * 0.2, w = bw * 0.6, at = e < 0.01 || e > 0.99;
+    c.fillStyle = '#eef4fa'; c.beginPath(); c.roundRect(x, top, w, base - top, 6); c.fill();
+    c.fillStyle = at ? '#ec4899' : rainbow ? `hsl(${190 + i * 25} 80% 60%)` : '#38bdf8'; c.beginPath(); c.roundRect(x, base - (base - top) * e, w, Math.max(2, (base - top) * e), 6); c.fill();
+    c.strokeStyle = '#0f172a'; c.lineWidth = 2; c.beginPath(); const yc = base - (base - top) * ec; c.moveTo(x - 4, yc); c.lineTo(x + w + 4, yc); c.stroke();
+    c.fillStyle = '#64748b'; c.fillText('L' + (i + 1), x + w / 2, H - 6);
+  }
+}
+function platTele() {
+  if (!plat) return; const s = plat.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>'; drawLegs(s);
+  const used = Math.max(...s.ext.map(e => Math.abs(e - 0.5) * 2));
+  $('#p-tele').innerHTML = [cell('DOF', 6, ' · 6 legs'), cell('Stroke used', (used * 100).toFixed(0), '%', used > 0.98 ? 'bad' : ''), cell('Dexterity', s.dex.toFixed(2), ' σmin/σmax', s.dex < 0.1 ? 'bad' : ''),
+    cell('Forward kin.', s.fkIt, ' Newton steps'), cell('FK residual', s.fkRes < 1e-12 ? '<1e-12' : s.fkRes.toExponential(0), ' m'),
+    ...(s.task === 'ball' ? [cell('Ball error', s.err != null ? (s.err * 1000).toFixed(0) : '—', ' mm', s.err != null && s.err < 0.01 ? 'good' : ''), cell('Error RMS (10 s)', s.rms != null ? (s.rms * 1000).toFixed(0) : '—', ' mm'), cell('Settle after flick', s.settle != null ? s.settle.toFixed(2) : s.flicked ? '…' : '—', ' s'), cell('Ball dropped', s.falls, '×', s.falls ? 'bad' : '')] : []),
+    ...(s.ws && plat.cloud.visible ? [cell('Workspace', s.ws.vol.toFixed(1), ' litres')] : [])].join('');
+}
 async function setArmView(v) {
   S.armView = v; if (S.mode === 'arm') history.replaceState(null, '', '#robot=' + v); $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#plat3d').hidden = v !== 'plat'; $('#plat-ui').hidden = v !== 'plat'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === '3l') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Arm · 3-link planar arm, A* in a 72³ configuration-space torus');
     if (!arm3l) { arm3lLoading = arm3lLoading || import('./arm3l.js').then(mod => { arm3l = new mod.Arm3L($('#arm3l'), { toast, change: () => arm3lTele() }); arm3lTele(); }); await arm3lLoading; }
     arm3l.resize(); return;
+  }
+  if (v === 'plat') {
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Platform <em>6-DOF parallel robot</em>'; status('Arm · Stewart platform, closed-form IK, Newton forward kinematics, ball on plate');
+    if (!plat) { platLoading = platLoading || import('./stewart3d.js').then(mod => { plat = new mod.Stewart3D($('#plat3d'), { pattern: p => $$('#p-pat button').forEach(x => x.classList.toggle('on', x.dataset.p === p)) }); platSliders(); }); await platLoading; }
+    plat.resize(); return;
   }
   if (v === 'snake') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Snake <em>serpenoid locomotion</em>'; status('Arm · 16-link snake, resistive-force friction, force balance solved each step');
@@ -1676,6 +1713,7 @@ function frame(now) {
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
     if (S.mode === 'arm' && S.armView === '3l' && arm3l) arm3l.frame(1 / 60);
+    if (S.mode === 'arm' && S.armView === 'plat' && plat) { plat.frame(1 / 60); if (now - (S.pT || 0) > 150) { S.pT = now; platTele(); } }
     if (S.mode === 'arm' && S.armView === 'snake' && snake) { snake.frame(1 / 60); if (now - (S.sT || 0) > 150) { S.sT = now; snakeTele(); } }
     if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); if (torus && !$('#arm-torus').hidden) { torus.place(armLab.L.cs); torus.frame(); } } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
@@ -1821,7 +1859,7 @@ function draw() {
 renderAlgoPicker(); renderBenchPickers(); renderSaved();
 try { S.bench = JSON.parse(localStorage.getItem('sf.bench') || 'null'); } catch { }
 code.value = localStorage.getItem('sf.code') || TEMPLATE; syncGutter();
-const ROBOT_VIEWS = ['2d', '3l', '3d', 'quad', 'drone', 'snake'];
+const ROBOT_VIEWS = ['2d', '3l', '3d', 'quad', 'drone', 'snake', 'plat'];
 const hash = location.hash.slice(1);
 if (hash.startsWith('board=')) {
   try { S.shared = JSON.parse(decodeURIComponent(escape(atob(hash.slice(6).replace(/-/g, '+').replace(/_/g, '/'))))); } catch { toast('That leaderboard link is damaged'); }
@@ -1835,7 +1873,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get torus() { return torus; }, get snake() { return snake; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get plat() { return plat; }, get torus() { return torus; }, get snake() { return snake; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
@@ -1847,6 +1885,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '⟁', label: 'Drone: quadcopter physics with cascaded PID, wind gusts and a ring race', keys: 'quadcopter drone uav fly pid flight 3d', run: () => { setMode('arm'); setArmView('drone'); } },
   { group: 'Actions', icon: '⟁', label: 'Walker: 12-DOF quadruped with walk, trot, pace and bound gaits', keys: 'quadruped legs dog gait walking robot 3d', run: () => { setMode('arm'); setArmView('quad'); } },
   { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
+  { group: 'Actions', icon: '⟁', label: 'Stewart platform: 6-DOF parallel robot balancing a ball', keys: 'stewart platform hexapod parallel ball balance plate 6dof', run: () => { setMode('arm'); setArmView('plat'); } },
   { group: 'Actions', icon: '⟁', label: 'Snake: 15-joint serpenoid robot on anisotropic friction', keys: 'snake serpent slither friction gait robot 3d', run: () => { setMode('arm'); setArmView('snake'); } },
   { group: 'Actions', icon: '⟁', label: 'Snake gait map: 144 gaits as a speed / efficiency heatmap', keys: 'snake sweep heatmap gait map efficiency', run: async () => { setMode('arm'); await setArmView('snake'); $('#s-sweep').click(); } },
   { group: 'Actions', icon: '⟁', label: '3-link arm: C-space as a 3D voxel cube, A* or RRT-Connect', keys: 'three link arm cspace cube voxel rrt astar', run: () => { setMode('arm'); setArmView('3l'); } },
