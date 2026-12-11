@@ -41,7 +41,7 @@ function symEig(S) {
 export class Stewart3D {
   constructor(host, hooks = {}) {
     this.host = host; this.hooks = hooks; this.rainbow = document.documentElement.dataset.theme === 'rainbow';
-    this.opts = { task: 'ball', pattern: 'hold', work: false, legsPhys: true, wn: 2.6, ff: true };
+    this.opts = { task: 'ball', pattern: 'hold', work: false, legsPhys: true, wn: 2.6, ff: true, sense: 'perfect', noise: 0.003 };
     // anchors: base pairs at 0/120/240° ± DB; plate pairs at 60/180/300° ∓ (60° − DP), so the legs zig-zag
     this.a = []; this.b = [];
     for (let i = 0; i < 6; i++) {
@@ -86,6 +86,8 @@ export class Stewart3D {
     this.tgt = new THREE.Mesh(new THREE.RingGeometry(0.034, 0.042, 40), new THREE.MeshBasicMaterial({ color: 0xec4899, side: THREE.DoubleSide, toneMapped: false })); this.tgt.rotation.x = -Math.PI / 2; this.tgt.position.y = TOP + 0.001; P.add(this.tgt);
     this.trailN = 400; this.trailPos = new Float32Array(this.trailN * 3); const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3));
     this.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ color: this.rainbow ? 0x8b5cf6 : 0x0284c7, transparent: true, opacity: 0.7 })); this.trail.frustumCulled = false; P.add(this.trail); this.trailK = 0;
+    this.measPts = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xec4899, size: 0.009, transparent: true, opacity: 0.85 })); this.measPts.geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(24 * 3), 3)); this.measPts.frustumCulled = false; P.add(this.measPts);
+    this.ghost = new THREE.Mesh(new THREE.RingGeometry(BALL_R * 0.95, BALL_R * 1.25, 36), new THREE.MeshBasicMaterial({ color: this.rainbow ? 0x8b5cf6 : 0x0284c7, side: THREE.DoubleSide, transparent: true, opacity: 0.8 })); this.ghost.rotation.x = -Math.PI / 2; this.ghost.position.y = TOP + 0.0015; P.add(this.ghost);
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 32, 24), new THREE.MeshStandardMaterial({ color: this.rainbow ? 0xf0abfc : 0x7dd3fc, roughness: 0.12, metalness: 0.35 }));
     this.ball.castShadow = true; S.add(this.ball);
     { const stripe = new THREE.Mesh(new THREE.TorusGeometry(BALL_R * 1.001, 0.004, 6, 32), new THREE.MeshBasicMaterial({ color: 0xffffff })); this.ball.add(stripe); }
@@ -120,7 +122,49 @@ export class Stewart3D {
   dexterity(x) { const J = this.jac(x).map(r => r.map((v, k) => k > 2 ? v / RP : v)), JtJ = J[0].map((_, i) => J[0].map((_, j) => J.reduce((s, r) => s + r[i] * r[j], 0))), ev = symEig(JtJ).map(v => Math.sqrt(Math.max(0, v))); return Math.min(...ev) / Math.max(...ev); }
   reset() {
     this.x = this.home.slice(); this.cmd = this.home.slice(); this.Lc = this.ik(this.x)[0]; this.La = this.Lc.slice(); this.t = 0;
-    this.manual = [0, 0, 0, 0, 0, 0]; this.ballP = [0.12, -0.08]; this.ballV = [0, 0]; this.target = [0, 0]; this.falls = 0; this.clipped = 0; this.flickT = null; this.settle = null; this.errLog = []; this.fkIt = 0; this.fkRes = 0; this.trailK = 0; this.drop = null;
+    this.manual = [0, 0, 0, 0, 0, 0]; this.ballP = [0.12, -0.08]; this.ballV = [0, 0]; this.target = [0, 0]; this.falls = 0; this.clipped = 0; this.flickT = null; this.settle = null; this.errLog = []; this.fkIt = 0; this.fkRes = 0; this.trailK = 0; this.drop = null; this.resetSense();
+  }
+  // ── Sensing ──
+  // perfect: the controller reads the true ball state. camera: 30 Hz, Gaussian noise σ, each frame arrives 1 frame
+  // (33 ms) late. raw: position = last frame, velocity = difference of the last two frames. kalman: a 2-state filter per
+  // axis (position, velocity) that predicts with the same rolling-ball model the plate is driven by (input: the plate tilt
+  // from forward kinematics) and corrects with each frame at the time it was taken, then rolls the correction forward.
+  resetSense() { this.est = { p: this.ballP.slice(), v: this.ballV.slice(), P: [[[1e-4, 0], [0, 1e-3]], [[1e-4, 0], [0, 1e-3]]] }; this.camT = 0; this.queue = []; this.hist = []; this.meas = []; this.lastZ = null; this.estLog = []; this.tiltLog = []; this.lastTilt = null; }
+  gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+  sense(dt, acc) {
+    const o = this.opts, E = this.est;
+    if (o.sense === 'perfect') { E.p = this.ballP.slice(); E.v = this.ballV.slice(); return; }
+    // camera frames: taken every 1/30 s, delivered one frame later
+    this.camT += dt; const FR = 1 / 30;
+    if (this.camT >= FR) { this.camT -= FR; this.queue.push({ t: this.t, z: [this.ballP[0] + o.noise * this.gauss(), this.ballP[1] + o.noise * this.gauss()] }); }
+    const ready = []; while (this.queue.length && this.queue[0].t <= this.t - FR + 1e-9) ready.push(this.queue.shift());
+    if (o.sense === 'raw') {
+      for (const m of ready) { if (this.lastZ) E.v = [0, 1].map(k => (m.z[k] - this.lastZ.z[k]) / (m.t - this.lastZ.t)); E.p = m.z.slice(); this.lastZ = m; this.meas.push(m.z); }
+      if (this.meas.length > 24) this.meas.splice(0, this.meas.length - 24); return;
+    }
+    // Kalman: predict with the known model (a = 5/7·g_inplane − 0.15·v), constant-acceleration process noise q
+    const q = this.opts.q ?? 0.1;   // process noise (m/s²)²·s: smaller = smoother plate, slower to notice a flick
+    for (let k = 0; k < 2; k++) {
+      const a = acc[k] - 0.15 * E.v[k]; E.v[k] += a * dt; E.p[k] += E.v[k] * dt;   // same integrator as the ball
+      const P = E.P[k], f = 1 - 0.15 * dt, p00 = P[0][0] + dt * (P[1][0] + P[0][1]) + dt * dt * P[1][1], p01 = f * (P[0][1] + dt * P[1][1]), p11 = f * f * P[1][1];
+      E.P[k] = [[p00 + q * dt ** 4 / 4, p01 + q * dt ** 3 / 2], [p01 + q * dt ** 3 / 2, p11 + q * dt * dt]];
+    }
+    this.hist.push({ t: this.t, p: E.p.slice(), v: E.v.slice() }); while (this.hist.length && this.hist[0].t < this.t - 0.2) this.hist.shift();
+    for (const m of ready) {
+      // the state the filter had when the frame was taken
+      let h = this.hist[0]; for (const x of this.hist) { if (x.t > m.t) break; h = x; }
+      const R = o.noise * o.noise + 1e-10;
+      for (let k = 0; k < 2; k++) {
+        const P = E.P[k], S = P[0][0] + R, K0 = P[0][0] / S, K1 = P[1][0] / S, inn = m.z[k] - h.p[k];
+        // the correction is made at the frame's time and carried forward by the constant-velocity transition, both to
+        // the current estimate and to the stored past ones (later frames compare against those)
+        E.p[k] += K0 * inn + (this.t - h.t) * K1 * inn; E.v[k] += K1 * inn;
+        for (const x of this.hist) if (x.t >= h.t) { x.p[k] += K0 * inn + (x.t - h.t) * K1 * inn; x.v[k] += K1 * inn; }
+        E.P[k] = [[(1 - K0) * P[0][0], (1 - K0) * P[0][1]], [P[1][0] - K1 * P[0][0], P[1][1] - K1 * P[0][1]]];
+      }
+      this.meas.push(m.z);
+    }
+    if (this.meas.length > 24) this.meas.splice(0, this.meas.length - 24);
   }
   // the pose the task wants (before leg limits)
   desired(dt) {
@@ -132,7 +176,7 @@ export class Stewart3D {
     const pat = o.pattern, w = 2 * Math.PI * 0.12; let td = [0, 0], tdd = [0, 0];   // target velocity and acceleration (feed-forward)
     if (pat === 'circle') { this.target = [0.16 * Math.cos(w * t), 0.16 * Math.sin(w * t)]; td = [-0.16 * w * Math.sin(w * t), 0.16 * w * Math.cos(w * t)]; tdd = [-0.16 * w * w * Math.cos(w * t), -0.16 * w * w * Math.sin(w * t)]; }
     if (pat === 'eight') { this.target = [0.19 * Math.sin(w * t), 0.12 * Math.sin(2 * w * t)]; td = [0.19 * w * Math.cos(w * t), 0.24 * w * Math.cos(2 * w * t)]; tdd = [-0.19 * w * w * Math.sin(w * t), -0.48 * w * w * Math.sin(2 * w * t)]; }
-    const wn = o.wn, z = 0.9, g = 9.81, lim = 11 * D, acc = [0, 1].map(k => (o.ff ? tdd[k] : 0) + wn * wn * (this.target[k] - this.ballP[k]) + 2 * z * wn * (td[k] - this.ballV[k]));
+    const wn = o.wn, z = 0.9, g = 9.81, lim = 11 * D, acc = [0, 1].map(k => (o.ff ? tdd[k] : 0) + wn * wn * (this.target[k] - this.est.p[k]) + 2 * z * wn * (td[k] - this.est.v[k]));
     const pitch = Math.asin(Math.max(-1, Math.min(1, -acc[0] * 7 / (5 * g)))), roll = Math.asin(Math.max(-1, Math.min(1, acc[1] * 7 / (5 * g))));
     return [0, m[1], 0, Math.max(-lim, Math.min(lim, roll)), Math.max(-lim, Math.min(lim, pitch)), m[5]];
   }
@@ -148,14 +192,19 @@ export class Stewart3D {
     // ball, in plate coordinates (the plate's own acceleration is ignored: it is small next to the tilt term)
     if (!this.drop) {
       const gl = V(0, -9.81, 0).applyMatrix4(new THREE.Matrix4().copy(this.rot(this.x)).invert());
-      for (let k = 0; k < 2; k++) { const a = 5 / 7 * (k ? gl.z : gl.x) - 0.15 * this.ballV[k]; this.ballV[k] += a * dt; this.ballP[k] += this.ballV[k] * dt; }
+      const acc = [5 / 7 * gl.x, 5 / 7 * gl.z];
+      for (let k = 0; k < 2; k++) { const a = acc[k] - 0.15 * this.ballV[k]; this.ballV[k] += a * dt; this.ballP[k] += this.ballV[k] * dt; }
+      this.sense(dt, acc);
+      this.estLog.push(Math.hypot(this.est.p[0] - this.ballP[0], this.est.p[1] - this.ballP[1])); if (this.estLog.length > 2400) this.estLog.shift();
+      // plate jitter: how fast the commanded tilt changes (noise fed straight to the motors shows up here)
+      const tilt = [this.cmd[3], this.cmd[4]]; if (this.lastTilt) { this.tiltLog.push(Math.hypot(tilt[0] - this.lastTilt[0], tilt[1] - this.lastTilt[1]) / dt); if (this.tiltLog.length > 2400) this.tiltLog.shift(); } this.lastTilt = tilt;
       if (Math.hypot(...this.ballP) > PLATE_R - BALL_R * 0.3) { this.falls++; this.drop = { t: 0, p: this.ballWorld(), v: V(this.ballV[0], 0, this.ballV[1]) }; }
       const e = Math.hypot(this.ballP[0] - this.target[0], this.ballP[1] - this.target[1]);
       if (this.opts.task === 'ball') { this.errLog.push(e); if (this.errLog.length > 600) this.errLog.shift(); }
       if (this.flickT != null && this.settle == null) { if (e < 0.01) { if (this.calmSince == null) this.calmSince = this.t; else if (this.t - this.calmSince > 0.5) this.settle = this.calmSince - this.flickT; } else this.calmSince = null; }
     } else {
       this.drop.t += dt; this.drop.v.y -= 9.81 * dt; this.drop.p.addScaledVector(this.drop.v, dt); if (this.drop.p.y < BALL_R) { this.drop.p.y = BALL_R; this.drop.v.multiplyScalar(0.5); this.drop.v.y *= -0.4; }
-      if (this.drop.t > 1.4) { this.drop = null; this.ballP = [0, 0]; this.ballV = [0, 0]; this.trailK = 0; }
+      if (this.drop.t > 1.4) { this.drop = null; this.ballP = [0, 0]; this.ballV = [0, 0]; this.trailK = 0; this.resetSense(); }
     }
   }
   ballWorld() { return V(this.ballP[0], TOP + BALL_R, this.ballP[1]).applyMatrix4(this.plate.matrixWorld); }
@@ -172,6 +221,8 @@ export class Stewart3D {
     }
     this.tgt.position.x = this.target[0]; this.tgt.position.z = this.target[1]; this.tgt.visible = this.opts.task === 'ball';
     this.ball.visible = this.opts.task === 'ball';
+    const cam = this.opts.sense !== 'perfect' && this.opts.task === 'ball' && !this.drop; this.measPts.visible = this.ghost.visible = cam;
+    if (cam) { const a = this.measPts.geometry.attributes.position; this.meas.forEach((z, i) => a.setXYZ(i, z[0], TOP + 0.003, z[1])); a.needsUpdate = true; this.measPts.geometry.setDrawRange(0, this.meas.length); this.ghost.position.x = this.est.p[0]; this.ghost.position.z = this.est.p[1]; }
     if (this.drop) this.ball.position.copy(this.drop.p);
     else {
       const prev = this.ball.position.clone(); this.ball.position.copy(this.ballWorld());
@@ -199,7 +250,8 @@ export class Stewart3D {
   }
   stats() {
     const L = this.La, ext = L.map(l => (l - this.Lmin) / (this.Lmax - this.Lmin)), lg = this.errLog, rms = lg.length ? Math.sqrt(lg.reduce((s, e) => s + e * e, 0) / lg.length) : null;
-    return { x: this.x, L, Lc: this.Lc, ext, Lmin: this.Lmin, Lmax: this.Lmax, dex: this.dexterity(this.x), fkIt: this.fkIt, fkRes: this.fkRes, err: lg.length ? lg[lg.length - 1] : null, rms, falls: this.falls, settle: this.settle, flicked: this.flickT != null, clipped: this.clipped, task: this.opts.task, ws: this.wsStats };
+    return { x: this.x, L, Lc: this.Lc, ext, Lmin: this.Lmin, Lmax: this.Lmax, dex: this.dexterity(this.x), fkIt: this.fkIt, fkRes: this.fkRes, err: lg.length ? lg[lg.length - 1] : null, rms, falls: this.falls, settle: this.settle, flicked: this.flickT != null, clipped: this.clipped, task: this.opts.task, ws: this.wsStats,
+      estRms: this.estLog.length ? Math.sqrt(this.estLog.reduce((s, e) => s + e * e, 0) / this.estLog.length) : null, jitter: this.tiltLog.length ? Math.sqrt(this.tiltLog.reduce((s, e) => s + e * e, 0) / this.tiltLog.length) : null, sense: this.opts.sense };
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
 }

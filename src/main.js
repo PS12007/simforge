@@ -1427,6 +1427,10 @@ $('#p-task').onclick = e => { const b = e.target.closest('button'); if (!b || !p
   toast({ ball: 'The plate tilts to roll the ball where you click', pose: 'Six sliders, six degrees of freedom: legs turn pink at the end of their stroke', dance: 'All six axes at once' }[b.dataset.t]); };
 $('#p-pat').onclick = e => { const b = e.target.closest('button'); if (!b || !plat) return; $$('#p-pat button').forEach(x => x.classList.toggle('on', x === b)); plat.opts.pattern = b.dataset.p; plat.errLog = []; if (b.dataset.p === 'hold') plat.target = [0, 0]; };
 $('#p-ff').onchange = e => { if (plat) { plat.opts.ff = e.target.checked; plat.errLog = []; } };
+$('#p-sense').onclick = e => { const b = e.target.closest('button'); if (!b || !plat) return; $$('#p-sense button').forEach(x => x.classList.toggle('on', x === b)); plat.opts.sense = b.dataset.s; plat.resetSense(); plat.errLog = [];
+  $('#p-noise-f').hidden = $('#p-sense-note').hidden = b.dataset.s === 'perfect';
+  toast({ perfect: 'Perfect sensing: the controller knows exactly where the ball is', raw: 'Raw camera: noise goes straight to the motors, watch the plate shiver', kalman: 'Kalman filter: predicts the roll, trusts each frame only as much as it deserves' }[b.dataset.s]); };
+$('#p-noise').oninput = () => { $('#p-noise-v').textContent = (+$('#p-noise').value * 1000).toFixed(1) + ' mm'; if (plat) { plat.opts.noise = +$('#p-noise').value; plat.errLog = []; plat.estLog = []; plat.tiltLog = []; } };
 $('#p-flick').onclick = () => plat && plat.flick();
 $('#p-wn').oninput = () => { $('#p-wn-v').textContent = (+$('#p-wn').value).toFixed(1) + ' rad/s'; if (plat) { plat.opts.wn = +$('#p-wn').value; plat.errLog = []; } };
 $('#p-legs-phys').onchange = e => { if (plat) plat.opts.legsPhys = e.target.checked; };
@@ -1448,7 +1452,7 @@ function platTele() {
   const used = Math.max(...s.ext.map(e => Math.abs(e - 0.5) * 2));
   $('#p-tele').innerHTML = [cell('DOF', 6, ' · 6 legs'), cell('Stroke used', (used * 100).toFixed(0), '%', used > 0.98 ? 'bad' : ''), cell('Dexterity', s.dex.toFixed(2), ' σmin/σmax', s.dex < 0.1 ? 'bad' : ''),
     cell('Forward kin.', s.fkIt, ' Newton steps'), cell('FK residual', s.fkRes < 1e-12 ? '<1e-12' : s.fkRes.toExponential(0), ' m'),
-    ...(s.task === 'ball' ? [cell('Ball error', s.err != null ? (s.err * 1000).toFixed(0) : '—', ' mm', s.err != null && s.err < 0.01 ? 'good' : ''), cell('Error RMS (10 s)', s.rms != null ? (s.rms * 1000).toFixed(0) : '—', ' mm'), cell('Settle after flick', s.settle != null ? s.settle.toFixed(2) : s.flicked ? '…' : '—', ' s'), cell('Ball dropped', s.falls, '×', s.falls ? 'bad' : '')] : []),
+    ...(s.task === 'ball' ? [cell('Ball error', s.err != null ? (s.err * 1000).toFixed(0) : '—', ' mm', s.err != null && s.err < 0.01 ? 'good' : ''), cell('Error RMS (10 s)', s.rms != null ? (s.rms * 1000).toFixed(0) : '—', ' mm'), cell('Settle after flick', s.settle != null ? s.settle.toFixed(2) : s.flicked ? '…' : '—', ' s'), cell('Ball dropped', s.falls, '×', s.falls ? 'bad' : ''), ...(s.sense !== 'perfect' ? [cell('Estimate error', s.estRms != null ? (s.estRms * 1000).toFixed(1) : '—', ' mm RMS'), cell('Plate jitter', s.jitter != null ? (s.jitter * 57.3).toFixed(0) : '—', ' °/s RMS', s.jitter != null && s.jitter * 57.3 > 200 ? 'bad' : '')] : [])] : []),
     ...(s.ws && plat.cloud.visible ? [cell('Workspace', s.ws.vol.toFixed(1), ' litres')] : [])].join('');
 }
 async function setArmView(v) {
