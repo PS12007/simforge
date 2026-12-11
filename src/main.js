@@ -1365,7 +1365,7 @@ S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoad
 function snakeTele() {
   if (!snake) return; const s = snake.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
   $('#s-tele').innerHTML = [cell('Joints', s.dof), cell('Speed', (s.speed * 100).toFixed(1), ' cm/s'), cell('Per wave cycle', s.perCycle.toFixed(2), ' body lengths'),
-    cell('Distance', s.dist.toFixed(2), ' m'), cell('Friction work', s.cot != null ? s.cot.toFixed(2) : '—', ' J/m'), cell('Turn bias γ', (s.gamma * 57.3).toFixed(1), '°'),
+    cell('Distance', s.dist.toFixed(2), ' m'), cell('Friction work', s.cot != null ? s.cot.toFixed(2) : '—', ' J/m'), cell('Turn bias γ', (s.gamma * 57.3).toFixed(1), '°'), ...(snake.opts.mode === 'sidewind' ? [cell('Travel vs body', s.side != null ? Math.abs(s.side * 57.3).toFixed(0) : '—', '°'), cell('On the ground', (s.ground * 100).toFixed(0), '% of links')] : []),
     cell('Goals reached', s.goals, s.lastGoalTime ? ' · last ' + s.lastGoalTime.toFixed(1) + ' s' : ''), cell('Net force left', (s.residual * 100).toPrecision(1), '% of friction', s.residual < 1e-3 ? 'good' : 'bad')].join('');
 }
 const sv = (id, f) => { const el = $('#' + id); el.oninput = () => { $('#' + id + '-v').textContent = f(+el.value); if (snake) { snake.opts[id.slice(2)] = +el.value; } }; };
@@ -1397,6 +1397,14 @@ $$('#s-metric button').forEach(b => b.onclick = () => { $$('#s-metric button').f
 $('#s-map').onclick = e => { if (!snake || !GM.res) return; const cv = $('#s-map'), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, L = 70, B = 46, T = 34, R = 96;
   const i = Math.floor((x - L) / ((cv.width - L - R) / GM.AMP.length)), j = Math.floor((cv.height - B - y) / ((cv.height - T - B) / GM.WAV.length)); if (i < 0 || j < 0 || i >= GM.AMP.length || j >= GM.WAV.length) return;
   for (const [id, v] of [['s-amp', GM.AMP[i]], ['s-waves', GM.WAV[j]]]) { $('#' + id).value = v; $('#' + id).oninput(); } drawGaitMap(); };
+sv('s-lift', v => (v * 100).toFixed(0) + '%');
+$('#s-mode').onclick = e => { const b = e.target.closest('button'); if (!b || !snake) return; const mode = b.dataset.m; if (mode === snake.opts.mode) return;
+  $('#s-mode').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); snake.opts.mode = mode; $('#s-lift-f').hidden = $('#s-side-note').hidden = mode !== 'sidewind';
+  // each gait gets the amplitude/waves it works best with (sidewinding: long waves, so it can steer even on isotropic ground)
+  const pre = mode === 'sidewind' ? { amp: 0.5, waves: 0.6, lift: 0.5 } : { amp: 0.7, waves: 1.2 };
+  for (const [k, v] of Object.entries(pre)) { const el = $('#s-' + k); el.value = v; el.oninput(); }
+  snake.reset(); snake.goalPt = null; snake.goal.visible = false; GM.res = null; $('#s-map-wrap').hidden = true;
+  toast(mode === 'sidewind' ? 'Sidewinding: the snake travels across its own body, leaving parallel tracks' : 'Slithering: waves run head to tail and push against the ground'); };
 $('#s-reset').onclick = () => snake && (snake.reset(), snake.goalPt = null, snake.goal.visible = false);
 $('#s-steer').onchange = e => { if (snake) snake.opts.steer = e.target.checked; };
 $('#s-arrows').onchange = e => { if (snake) snake.opts.arrows = e.target.checked; };

@@ -6,6 +6,9 @@
 // instant the net friction force and torque on the whole body must be zero. Joint rates are commanded, so that is three
 // linear equations for the three unknown body rates (ẋ, ż, θ̇) of link 0. Solving them each step is the whole simulation.
 // With c_n = c_t no wave can produce net motion: the slider lets you check.
+// Sidewinding adds a second, vertical wave a quarter period behind the horizontal one. Where it is up, the link is lifted
+// off the ground and carries (almost) no friction, so only the links on the ground push. The body moves roughly sideways,
+// leaving parallel tracks, and it works even on isotropic ground (c_n = c_t), where slithering cannot move at all.
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
@@ -14,7 +17,7 @@ const V = (x = 0, y = 0, z = 0) => new THREE.Vector3(x, y, z);
 export class Snake3D {
   constructor(host) {
     this.host = host;
-    this.opts = { n: 16, len: 0.075, amp: 0.7, waves: 1.2, freq: 0.8, ratio: 8, steer: true, arrows: true, manualTurn: 0 };
+    this.opts = { n: 16, len: 0.075, amp: 0.7, waves: 1.2, freq: 0.8, ratio: 8, steer: true, arrows: true, manualTurn: 0, mode: 'slither', lift: 0.45 };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -41,6 +44,9 @@ export class Snake3D {
       const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
       if (ray.ray.intersectPlane(plane, hit)) this.setGoal(hit.x, hit.z);
     });
+    // sidewinding tracks: a mark where each link touches down (ring buffer of instanced flat capsules)
+    this.trackN = 900; this.tracks = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0x0ea5e9, transparent: true, opacity: 0.28, depthWrite: false }), this.trackN);
+    this.tracks.count = 0; this.tracks.frustumCulled = false; this.trackK = 0; S.add(this.tracks); this._tm = new THREE.Object3D();
     this.build(); this.reset();
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(host); this.resize();
   }
@@ -61,11 +67,12 @@ export class Snake3D {
   }
   recolor() {
     const rainbow = document.documentElement.dataset.theme === 'rainbow', n = this.links.length, c = new THREE.Color();
+    if (this.tracks) this.tracks.material.color.set(rainbow ? 0x8b5cf6 : 0x0ea5e9);
     this.links.forEach((g, i) => { const f = i / Math.max(1, n - 1); if (rainbow) c.setHSL((0.55 + f * 0.75) % 1, 0.75, 0.6); else c.setRGB(0.92 - 0.25 * f, 0.97 - 0.18 * f, 1); g.userData.m.material.color.copy(c);
       g.userData.ring.material.emissive.set(rainbow ? new THREE.Color().setHSL((0.55 + f * 0.75) % 1, 0.9, 0.55) : (i % 2 ? 0x8b5cf6 : 0x38bdf8)); });
   }
   reset() {
-    const n = this.opts.n; this.q = [0, 0, 0]; this.t = 0; this.dist = 0; this.work = 0; this.cycles = 0; this.goalsReached = 0; this.trailK = 0; this.vel = 0;
+    const n = this.opts.n; this.q = [0, 0, 0]; this.t = 0; this.dist = 0; this.work = 0; this.cycles = 0; this.goalsReached = 0; this.trailK = 0; this.vel = 0; if (this.tracks) { this.tracks.count = 0; this.trackK = 0; } this.prevCw = null; this.travelDir = null; this.sideAngle = null; this.lastCyc = null; this.cycCom = null; this.gTarget = 0; this.gTurn = 0;
     this.speedHist = [];
     // start straight along +x with the head at the origin
     this.place(); const p = this.centers(this.q, this.phis(0)); this.lastHead = p[0].slice(); this.lastCom = this.com(p);
@@ -73,6 +80,47 @@ export class Snake3D {
   setGoal(x, z) { this.goalPt = [x, z]; this.goal.position.set(x, 0, z); this.goal.visible = true; this.goalT0 = this.t; }
   // joint angles at time t (gait + steering bias)
   phis(t) { const { n, amp, waves, freq } = this.opts, w = 2 * Math.PI * freq, beta = 2 * Math.PI * waves / (n - 1), out = new Float64Array(n); for (let i = 1; i < n; i++) out[i] = amp * Math.sin(w * t - i * beta) + (this.gamma || 0); return out; }
+  // Sidewinding steering. Its heading wobbles within every cycle and it curves on its own, so steering is done once per
+  // cycle: measure the travel direction over the last cycle, then pick the body bias γ whose turn per cycle (from a table
+  // simulated offline for this exact gait) points the next cycle at the goal.
+  turnTable() {
+    const o = this.opts, key = [o.amp, o.waves, o.ratio, o.lift].join();
+    if (this._tt && this._tt.key === key) return this._tt.rows;
+    const rows = [];
+    for (let g = -0.15; g <= 0.1501; g += 0.025) {
+      const sim = Object.create(Snake3D.prototype); sim.opts = { ...o }; sim.gamma = g;
+      const T = 1 / o.freq, dt = T / 100; let q = [0, 0, 0], t = 0; const cs = [];
+      for (let k = 0; k <= 100 * 5; k++) { if (k % 100 === 0) cs.push(sim.com(sim.centers(q, sim.phis(t)))); sim.cw = sim.contact(t); const ph = sim.phis(t), ph1 = sim.phis(t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4), qd = sim.bodyRate(q, ph, phd); q = q.map((v, i) => v + qd[i] * dt); t += dt; }
+      let turn = 0; for (let k = 3; k < cs.length; k++) { const d = Math.atan2(cs[k][1] - cs[k - 1][1], cs[k][0] - cs[k - 1][0]) - Math.atan2(cs[k - 1][1] - cs[k - 2][1], cs[k - 1][0] - cs[k - 2][0]); turn += Math.atan2(Math.sin(d), Math.cos(d)); }
+      rows.push([g, turn / (cs.length - 3)]);
+    }
+    this._tt = { key, rows }; return rows;
+  }
+  steerSide(c, want, dt) {
+    const cyc = Math.floor(this.t * this.opts.freq);
+    if (cyc !== this.lastCyc) {
+      this.lastCyc = cyc; const prev = this.cycCom; this.cycCom = c;
+      if (prev && Math.hypot(c[0] - prev[0], c[1] - prev[1]) > 0.005) {
+        const dir = Math.atan2(c[1] - prev[1], c[0] - prev[0]); this.travelDir = dir;
+        // the last cycle's average direction lags the current one by half a cycle's turn
+        let e = want - dir - (this.gTurn || 0) / 2; e = Math.atan2(Math.sin(e), Math.cos(e));
+        const rows = this.turnTable();
+        const need = 0.7 * e; let best = rows[0];
+        for (const r of rows) if (Math.abs(r[1] - need) < Math.abs(best[1] - need)) best = r;
+        this.gTarget = best[0]; this.gTurn = best[1];
+      }
+    }
+    this.gamma = (this.gamma || 0) + ((this.gTarget || 0) - (this.gamma || 0)) * Math.min(1, dt * 6);
+  }
+  // ground contact per link: 1 on the ground, ~0.02 when the vertical wave lifts it. lift = share of the body in the air.
+  // The vertical wave has the same wavelength as the horizontal one, a quarter period behind it.
+  contact(t) {
+    const { n, waves, freq, mode, lift } = this.opts, out = new Float64Array(n).fill(1), hgt = new Float64Array(n);
+    if (mode !== 'sidewind') { this.hgt = hgt; return out; }
+    const w = 2 * Math.PI * freq, beta = 2 * Math.PI * waves / (n - 1), thr = Math.cos(Math.PI * lift);   // sin > thr on a `lift` share of the cycle
+    for (let i = 0; i < n; i++) { const sv = Math.sin(w * t - i * beta - Math.PI / 2); out[i] = 0.02 + 0.98 / (1 + Math.exp(14 * (sv - thr))); hgt[i] = 0.045 * Math.max(0, (sv - thr) / (1 - thr)); }
+    this.hgt = hgt; return out;
+  }
   // link absolute angles and centres, link 0 = head; q = [x, z, θ] of the head link centre
   angles(q, ph) { const n = ph.length, a = new Float64Array(n); a[0] = q[2]; for (let i = 1; i < n; i++) a[i] = a[i - 1] - ph[i]; return a; }
   centers(q, ph) { const a = this.angles(q, ph), L = this.opts.len, P = [[q[0], q[1]]]; for (let i = 1; i < ph.length; i++) { const p = P[i - 1]; P.push([p[0] - L / 2 * Math.cos(a[i - 1]) - L / 2 * Math.cos(a[i]), p[1] - L / 2 * Math.sin(a[i - 1]) - L / 2 * Math.sin(a[i])]); } return P; }
@@ -84,7 +132,7 @@ export class Snake3D {
     let Fx = 0, Fz = 0, T = 0, Pw = 0; const F = [];
     for (let i = 0; i < P.length; i++) {
       const vx = (P2[i][0] - P[i][0]) / h, vz = (P2[i][1] - P[i][1]) / h, om = (a2[i] - a[i]) / h, tx = Math.cos(a[i]), tz = Math.sin(a[i]);
-      const vt = vx * tx + vz * tz, vn = -vx * tz + vz * tx, fx = -L * (ct * vt * tx - cn * vn * tz), fz = -L * (ct * vt * tz + cn * vn * tx), tq = -cn * om * L * L * L / 12;
+      const cw = this.cw ? this.cw[i] : 1, vt = vx * tx + vz * tz, vn = -vx * tz + vz * tx, fx = -cw * L * (ct * vt * tx - cn * vn * tz), fz = -cw * L * (ct * vt * tz + cn * vn * tx), tq = -cw * cn * om * L * L * L / 12;
       Fx += fx; Fz += fz; T += (P[i][0] - q[0]) * fz - (P[i][1] - q[1]) * fx + tq; Pw -= fx * vx + fz * vz + tq * om; F.push([fx, fz]);
     }
     return { Fx, Fz, T, Pw, F, P };
@@ -101,12 +149,14 @@ export class Snake3D {
     // steering: bend the body toward the goal (γ), from the heading of the body's mean direction
     const P0 = this.centers(this.q, this.phis(this.t));
     if (this.goalPt && this.opts.steer) {
-      const c = this.com(P0), hd = Math.atan2(P0[0][1] - P0[P0.length - 1][1], P0[0][0] - P0[P0.length - 1][0]), want = Math.atan2(this.goalPt[1] - c[1], this.goalPt[0] - c[0]);
+      const c = this.com(P0), axis = Math.atan2(P0[0][1] - P0[P0.length - 1][1], P0[0][0] - P0[P0.length - 1][0]), side = this.opts.mode === 'sidewind', hd = side ? (this.travelDir ?? axis) : axis, want = Math.atan2(this.goalPt[1] - c[1], this.goalPt[0] - c[0]);
       let e = want - hd; while (e > Math.PI) e -= 2 * Math.PI; while (e < -Math.PI) e += 2 * Math.PI;
+      if (side) { this.steerSide(c, want, dt); } else {
       const g = Math.max(-0.12, Math.min(0.12, 0.25 * e)); this.gamma = (this.gamma || 0) + (g - (this.gamma || 0)) * Math.min(1, dt * 2);
-      if (Math.hypot(this.goalPt[0] - P0[0][0], this.goalPt[1] - P0[0][1]) < 0.08) { this.goalsReached++; this.lastGoalTime = this.t - this.goalT0; this.goalPt = null; this.goal.visible = false; }
+      }
+      if (Math.min(Math.hypot(this.goalPt[0] - P0[0][0], this.goalPt[1] - P0[0][1]), Math.hypot(this.goalPt[0] - c[0], this.goalPt[1] - c[1])) < 0.08) { this.goalsReached++; this.lastGoalTime = this.t - this.goalT0; this.goalPt = null; this.goal.visible = false; }
     } else this.gamma = (this.gamma || 0) * (1 - Math.min(1, dt * 2)) + this.opts.manualTurn * Math.min(1, dt * 2);
-    const ph = this.phis(this.t), ph1 = this.phis(this.t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4);
+    const ph = this.phis(this.t), ph1 = this.phis(this.t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4); this.cw = this.contact(this.t);
     const qd = this.bodyRate(this.q, ph, phd); const W = this.wrench(this.q, ph, qd, phd);
     this.q = this.q.map((v, k) => v + qd[k] * dt); this.t += dt; this.work += W.Pw * dt; this.lastW = W;
     const P = this.centers(this.q, this.phis(this.t)), c = this.com(P);
@@ -116,7 +166,8 @@ export class Snake3D {
   }
   place() {
     const ph = this.phis(this.t), a = this.angles(this.q, ph), P = this.centers(this.q, ph);
-    this.links.forEach((g, i) => { g.position.set(P[i][0], 0.022, P[i][1]); g.rotation.y = -a[i]; });
+    this.contact(this.t); const H = this.hgt;
+    this.links.forEach((g, i) => { g.position.set(P[i][0], 0.022 + H[i], P[i][1]); g.rotation.y = -a[i]; g.userData.ring.material.emissiveIntensity = H[i] > 0.002 ? 0.25 : 0.9; });
     if (this.opts.arrows && this.lastW) { const F = this.lastW.F, s = 0.9; for (let i = 0; i < F.length; i++) this.arrowPos.set([P[i][0], 0.05, P[i][1], P[i][0] + F[i][0] * s, 0.05, P[i][1] + F[i][1] * s], i * 6); this.arrows.geometry.setDrawRange(0, F.length * 2); this.arrows.geometry.attributes.position.needsUpdate = true; }
     this.arrows.visible = this.opts.arrows;
     return P;
@@ -124,16 +175,27 @@ export class Snake3D {
   frame(dt) {
     const sub = 4; for (let k = 0; k < sub; k++) this.step(dt / sub);
     const P = this.place(), h = P[0];
+    if (this.opts.mode === 'sidewind' && this.cw) {
+      const a = this.angles(this.q, this.phis(this.t)), o = this._tm;
+      if (this.prevCw) for (let i = 0; i < P.length; i++) if (this.cw[i] > 0.5 && this.prevCw[i] <= 0.5) {
+        o.position.set(P[i][0], 0.002, P[i][1]); o.rotation.set(-Math.PI / 2, 0, a[i]); o.scale.set(this.opts.len * 0.9, 0.03, 1); o.updateMatrix();
+        this.tracks.setMatrixAt(this.trackK % this.trackN, o.matrix); this.trackK++; this.tracks.count = Math.min(this.trackN, this.trackK); this.tracks.instanceMatrix.needsUpdate = true;
+      }
+      this.prevCw = Float64Array.from(this.cw);
+    }
     if (this.trailK < this.trailN) { this.trailPos.set([h[0], 0.004, h[1]], this.trailK * 3); this.trailK++; } else { this.trailPos.copyWithin(0, 3); this.trailPos.set([h[0], 0.004, h[1]], (this.trailN - 1) * 3); }
     this.trail.geometry.setDrawRange(0, this.trailK); this.trail.geometry.attributes.position.needsUpdate = true;
     const c = this.com(P), tgt = this.orbit.target, d = V(c[0] - tgt.x, 0, c[1] - tgt.z).multiplyScalar(Math.min(1, dt * 1.5)); tgt.add(d); this.cam.position.add(d);
     this.sun.position.set(c[0] + 1.5, 4, c[1] + 1); this.sun.target.position.set(c[0], 0, c[1]);
+    // sidewinding travels at an angle to the body: learn that angle from the last cycle (travel direction − body axis)
+    const ax = Math.atan2(P[0][1] - P[P.length - 1][1], P[0][0] - P[P.length - 1][0]); let H0 = null; for (const h of this.speedHist) { if (h[0] >= this.t - 1 / this.opts.freq) break; H0 = h; }
+    if (H0 && this.t - H0[0] > 0.5 / this.opts.freq && Math.hypot(c[0] - H0[1], c[1] - H0[2]) > 0.01) { this.travelDir = Math.atan2(c[1] - H0[2], c[0] - H0[1]); let r = this.travelDir - ax; this.sideAngle = Math.atan2(Math.sin(r), Math.cos(r)); }
     this.speedHist.push([this.t, c[0], c[1]]); while (this.speedHist.length && this.speedHist[0][0] < this.t - 1 / this.opts.freq * 2) this.speedHist.shift();
     this.orbit.update(); this.renderer.render(this.scene, this.cam);
   }
   stats() {
     const H = this.speedHist, a = H[0], b = H[H.length - 1], dtS = b && a ? b[0] - a[0] : 0, sp = dtS > 0.2 ? Math.hypot(b[1] - a[1], b[2] - a[2]) / dtS : 0, Lb = this.opts.n * this.opts.len;
-    return { speed: sp, perCycle: sp / this.opts.freq / Lb, bodyLen: Lb, dist: this.dist, t: this.t, cot: this.dist > 0.01 ? this.work / this.dist : null, gamma: this.gamma || 0, residual: this.residual || 0, goals: this.goalsReached, lastGoalTime: this.lastGoalTime, goal: !!this.goalPt, dof: this.opts.n - 1 };
+    return { speed: sp, perCycle: sp / this.opts.freq / Lb, bodyLen: Lb, dist: this.dist, t: this.t, cot: this.dist > 0.01 ? this.work / this.dist : null, gamma: this.gamma || 0, residual: this.residual || 0, goals: this.goalsReached, lastGoalTime: this.lastGoalTime, goal: !!this.goalPt, dof: this.opts.n - 1, side: this.sideAngle, ground: this.cw ? this.cw.reduce((x, v) => x + (v > 0.5 ? 1 : 0), 0) / this.cw.length : 1 };
   }
   // Run one gait headlessly (same physics, no steering, no rendering). Speed is the centre-of-mass chord from the end of
   // the first wave cycle (start-up transient skipped) to the end, in body lengths per cycle; efficiency is metres per joule.
@@ -141,12 +203,13 @@ export class Snake3D {
     const sim = Object.create(Snake3D.prototype); sim.opts = { ...this.opts, amp, waves }; sim.gamma = 0;
     const T = 1 / sim.opts.freq, Lb = sim.opts.n * sim.opts.len; let q = [0, 0, 0], t = 0, work = 0, c1 = null;
     while (t < T * (cycles + 1)) {
-      const ph = sim.phis(t), ph1 = sim.phis(t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4), qd = sim.bodyRate(q, ph, phd);
+      sim.cw = sim.contact(t); const ph = sim.phis(t), ph1 = sim.phis(t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4), qd = sim.bodyRate(q, ph, phd);
       if (t >= T) { if (!c1) c1 = sim.com(sim.centers(q, ph)); work += sim.wrench(q, ph, qd, phd).Pw * dt; }
       q = q.map((v, k) => v + qd[k] * dt); t += dt;
     }
     const c2 = sim.com(sim.centers(q, sim.phis(t))), d = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]);
-    return { bl: d / cycles / Lb, eff: work > 1e-9 ? d / work : 0 };
+    const P2 = sim.centers(q, sim.phis(t)), ax = Math.atan2(P2[0][1] - P2[P2.length - 1][1], P2[0][0] - P2[P2.length - 1][0]); let rel = Math.atan2(c2[1] - c1[1], c2[0] - c1[0]) - ax; rel = Math.atan2(Math.sin(rel), Math.cos(rel));
+    return { bl: d / cycles / Lb, eff: work > 1e-9 ? d / work : 0, rel };
   }
   // amplitude × waves grid, filled a few cells per animation frame; onCell(i, j, r) after each, onDone() at the end
   sweep(AMP, WAV, onCell, onDone) {
