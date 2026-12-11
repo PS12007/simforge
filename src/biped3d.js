@@ -114,18 +114,56 @@ export class Biped3D {
       return { side, sh, el };
     });
   }
+  // ── Stairs ── up n treads, a landing, down n treads, all along +x; 1.2 m wide
+  setStairs(on, x0 = 0.55) {
+    if (this.stairMesh) { this.scene.remove(this.stairMesh); this.stairMesh.traverse(o => { o.geometry?.dispose(); }); this.stairMesh = null; }
+    this.stairs = on ? { x0, run: 0.26, rise: 0.05, n: 4, landing: 0.7, half: 0.6 } : null; if (!on) return;
+    const st = this.stairs, g = new THREE.Group(), mat = new THREE.MeshStandardMaterial({ color: 0xf8fbff, roughness: 0.35, metalness: 0.05 }), edge = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: this.accent, emissiveIntensity: 1.3, toneMapped: false });
+    for (const [a, b, h] of this.stairBlocks()) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(b - a, h, st.half * 2), mat); m.position.set((a + b) / 2, h / 2, 0); m.castShadow = m.receiveShadow = true; g.add(m);
+      const e = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.004, st.half * 2), edge); e.position.set(a + 0.004, h + 0.002, 0); g.add(e);
+    }
+    this.scene.add(g); this.stairMesh = g;
+  }
+  // [x from, x to, height] for every tread (and the landing)
+  stairBlocks() {
+    const st = this.stairs, out = []; if (!st) return out; let x = st.x0;
+    for (let i = 1; i <= st.n; i++) { out.push([x, x + st.run, i * st.rise]); x += st.run; }
+    out.push([x, x + st.landing, st.n * st.rise]); x += st.landing;
+    for (let i = st.n - 1; i >= 1; i--) { out.push([x, x + st.run, i * st.rise]); x += st.run; }
+    return out;
+  }
+  ground(x, y) { if (!this.stairs || Math.abs(y) > this.stairs.half) return 0; for (const [a, b, h] of this.stairBlocks()) if (x >= a && x < b) return h; return 0; }
+  // heights the foot rectangle (centre x, heading th) would rest on: max under it, and whether it spans an edge
+  footGround(f, margin = 0) {
+    const c = Math.cos(f.th), sn = Math.sin(f.th); let hi = -1, lo = 9;
+    for (const a of [-1, -0.5, 0, 0.5, 1]) for (const b of [-1, 1]) { const x = f.x + 0.02 * c + a * (FOOT_L / 2 + margin) * c - b * FOOT_W / 2 * sn, y = f.y + 0.02 * sn + a * FOOT_L / 2 * sn + b * FOOT_W / 2 * c, h = this.ground(x, y); hi = Math.max(hi, h); lo = Math.min(lo, h); }
+    return { h: hi, flat: hi - lo < 1e-6 };
+  }
+  // move a foothold along its heading until the whole sole rests on one tread (prefer the closer fix within reach)
+  fitFoot(f, sup) {
+    if (!this.stairs) { f.z = 0; return f; }
+    if (this.footGround(f, 0.03).flat) { f.z = this.footGround(f).h; return f; }
+    const c = Math.cos(f.th), sn = Math.sin(f.th); let best = null;
+    for (let d = 0.005; d <= 0.2; d += 0.005) for (const sg of [1, -1]) {
+      const g = { ...f, x: f.x + sg * d * c, y: f.y + sg * d * sn }, fg = this.footGround(g, 0.03), reach = (g.x - sup.x) * c + (g.y - sup.y) * sn;
+      if (fg.flat && reach > -0.05 && reach < 0.24) { best = { ...g, z: fg.h }; break; }
+      if (best) break;
+    }
+    return best || { ...f, z: this.footGround(f).h };
+  }
   reset() {
     const zc = this.opts.zc; if (!this.gains || this.gains.zc !== zc) this.gains = previewGains(zc);
-    this.t = 0; this.x = [[0, 0, 0], [0, 0, 0]]; this.es = [0, 0]; this.xn = [[0, 0, 0], [0, 0, 0]]; this.esn = [0, 0]; this.falls = 0; this.fell = false; this.recovered = null; this.dev = 0; this.satN = 0; this.demandOut = 0; this.recoveries = 0; this.lastShift = 0; this.keyBase = 0; this.heading = 0;
-    this.fh = [{ side: -1, x: 0, y: -HIPW, th: 0 }, { side: 1, x: 0, y: HIPW, th: 0 }];
-    this.steps = []; this.landed = { '-1': this.fh[0], '1': this.fh[1] }; this.keys = [[0, 0, 0]]; this.planT = 0; this.walking = false; this.goalPt = null; this.goal.visible = false;
+    this.t = 0; this.x = [[0, 0, 0], [0, 0, 0]]; this.es = [0, 0]; this.xn = [[0, 0, 0], [0, 0, 0]]; this.esn = [0, 0]; this.falls = 0; this.fell = false; this.recovered = null; this.dev = 0; this.satN = 0; this.demandOut = 0; this.recoveries = 0; this.lastShift = 0; this.keyBase = 0; this.clipN = 0; this.clipMax = 0; this.heading = 0;
+    this.fh = [{ side: -1, x: 0, y: -HIPW, th: 0, z: 0 }, { side: 1, x: 0, y: HIPW, th: 0, z: 0 }];
+    this.steps = []; this.landed = { '-1': this.fh[0], '1': this.fh[1] }; this.keys = [[0, 0, 0, 0]]; this.planT = 0; this.walking = false; this.goalPt = null; this.goal.visible = false;
     this.zmp = [0, 0]; this.margin = 0; this.inside = 0; this.samples = 0; this.minMargin = Infinity; this.tips = 0; this.tipNow = false; this.nSteps = 0; this.dist = 0; this.log = []; this.pushT = null;
     this.prints.count = 0; this.printK = 0; this.pathK = 0; this.acc = 0; this.ikErr = 0;
     this.place();
   }
-  setGoal(x, y) { this.goalPt = [x, y]; this.goal.position.set(x, 0, y); this.goal.visible = true; if (!this.walking) { this.walking = true; const s0 = Math.max(this.planT, this.t + 0.8); this.planT = s0; const m = this.mid(); this.keys.push([s0, m[0], m[1]]); } }
+  setGoal(x, y) { this.goalPt = [x, y]; this.goal.position.set(x, 0, y); this.goal.visible = true; if (!this.walking) { this.walking = true; const s0 = Math.max(this.planT, this.t + 0.8); this.planT = s0; const m = this.mid(); this.keys.push([s0, m[0], m[1], m[2]]); } }
   stop() { this.goalPt = null; this.goal.visible = false; }
-  mid() { const a = this.fh[this.fh.length - 1], b = this.fh[this.fh.length - 2]; return [(a.x + b.x) / 2, (a.y + b.y) / 2]; }
+  mid() { const a = this.fh[this.fh.length - 1], b = this.fh[this.fh.length - 2]; return [(a.x + b.x) / 2, (a.y + b.y) / 2, ((a.z || 0) + (b.z || 0)) / 2]; }
   push(dir = Math.random() * 2 * Math.PI, dv = 0.25) { for (let k = 0; k < 2; k++) this.x[k][1] += dv * (k ? Math.sin(dir) : Math.cos(dir)); this.pushT = this.t; this.recovered = null; this.pushFell = false; this.fallsAtPush = this.falls; }
   // plan footholds until the plan covers time tEnd
   ensurePlan(tEnd) {
@@ -141,17 +179,18 @@ export class Biped3D {
       // keep the turning foot from crossing the stance foot: turning toward the swing side opens the step, away from it closes
       const f = { side, x: sup.x + len * Math.cos(th) - 2 * side * HIPW * Math.sin(th), y: sup.y + len * Math.sin(th) + 2 * side * HIPW * Math.cos(th), th };
       if (stop) { f.th = sup.th; f.x = sup.x - 2 * side * HIPW * Math.sin(sup.th); f.y = sup.y + 2 * side * HIPW * Math.cos(sup.th); }
+      const fitted = this.fitFoot(f, sup); Object.assign(f, fitted);
       const s = this.planT, T = o.T, Tds = o.ds * o.T;
       this.fh.push(f); this.steps.push({ s, T, Tds, from: prev, sup, to: f, k0: this.keys.length + (this.keyBase || 0), fhLen: this.fh.length });
-      this.keys.push([s + Tds, sup.x, sup.y], [s + T, sup.x, sup.y]); this.planT = s + T;
-      if (stop) { this.walking = false; const m = [(sup.x + f.x) / 2, (sup.y + f.y) / 2]; this.keys.push([this.planT + Tds, m[0], m[1]]); this.planT += Tds; this.goalPt = null; this.goal.visible = false; this.hooks.arrived?.(); }
+      this.keys.push([s + Tds, sup.x, sup.y, sup.z || 0], [s + T, sup.x, sup.y, sup.z || 0]); this.planT = s + T;
+      if (stop) { this.walking = false; const m = [(sup.x + f.x) / 2, (sup.y + f.y) / 2, ((sup.z || 0) + (f.z || 0)) / 2]; this.keys.push([this.planT + Tds, m[0], m[1], m[2]]); this.planT += Tds; this.goalPt = null; this.goal.visible = false; this.hooks.arrived?.(); }
     }
   }
   zmpRef(t) {
-    const K = this.keys; if (t <= K[0][0]) return [K[0][1], K[0][2]];
-    let lo = 0, hi = K.length - 1; if (t >= K[hi][0]) return [K[hi][1], K[hi][2]];
+    const K = this.keys; if (t <= K[0][0]) return [K[0][1], K[0][2], K[0][3]];
+    let lo = 0, hi = K.length - 1; if (t >= K[hi][0]) return [K[hi][1], K[hi][2], K[hi][3]];
     while (hi - lo > 1) { const m = (lo + hi) >> 1; if (K[m][0] <= t) lo = m; else hi = m; }
-    const a = K[lo], b = K[hi], u = (t - a[0]) / Math.max(1e-9, b[0] - a[0]); return [a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u];
+    const a = K[lo], b = K[hi], u = (t - a[0]) / Math.max(1e-9, b[0] - a[0]); return [a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u, a[3] + (b[3] - a[3]) * u];
   }
   // one 10 ms control tick of the preview servo, per axis. The real body's ZMP cannot leave the feet (the centre of
   // pressure is under the soles), so a demand outside the support polygon is clamped to its edge: that is what a push
@@ -201,6 +240,7 @@ export class Biped3D {
     // keep the swing foot on its own side of the stance foot (no crossing): at least 12 cm apart sideways
     const lx = -Math.sin(st.sup.th), ly = Math.cos(st.sup.th), lat = (to.x - st.sup.x) * lx + (to.y - st.sup.y) * ly, need = to.side * Math.max(to.side * lat, 0.12);
     to.x += (need - lat) * lx; to.y += (need - lat) * ly;
+    Object.assign(to, this.fitFoot(to, st.sup));
     // truncate the plan after this step and let the planner continue from the new foothold
     this.fh.length = st.fhLen - 1; this.fh.push(to); st.to = to; st.adjusted = true; this.steps.length = k + 1;
     this.keys.length = st.k0 - (this.keyBase || 0) + 2; this.planT = st.s + st.T; this.recoveries = (this.recoveries || 0) + 1; this.lastShift = Math.hypot(...d);
@@ -212,16 +252,18 @@ export class Biped3D {
   }
   // where each foot is at time t (stance feet sit on their foothold; the swinging one follows a smooth arc)
   feetAt(t) {
-    const out = { '-1': { ...this.landed[-1], z: 0 }, '1': { ...this.landed[1], z: 0 } };
+    const out = { '-1': { ...this.landed[-1], z: this.landed[-1].z || 0 }, '1': { ...this.landed[1], z: this.landed[1].z || 0 } };
     for (const st of this.steps) if (!st.done && t >= st.s + st.Tds && t < st.s + st.T) {
-      const u = (t - st.s - st.Tds) / (st.T - st.Tds), e = u * u * (3 - 2 * u), a = st.from, b = st.to;
-      out[b.side] = { side: b.side, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, th: a.th + wrap(b.th - a.th) * e, z: 0.045 * Math.sin(Math.PI * u), swing: u };
+      const u = (t - st.s - st.Tds) / (st.T - st.Tds), a = st.from, b = st.to, uh = (b.z || 0) > (a.z || 0) + 1e-6 ? Math.max(0, (u - 0.25) / 0.75) : u, e = uh * uh * (3 - 2 * uh);   // climbing: lift first, then move
+      out[b.side] = { side: b.side, x: a.x + (b.x - a.x) * e, y: a.y + (b.y - a.y) * e, th: a.th + wrap(b.th - a.th) * e, z: 0, swing: u };
+      // height: rise to the higher tread early (60 % of the swing), plus a clearance bump
+      const za = a.z || 0, zb = b.z || 0, ez = zb > za ? Math.min(1, u / 0.6) : Math.max(0, (u - 0.55) / 0.45), ezs = ez * ez * (3 - 2 * ez); out[b.side].z = za + (zb - za) * ezs + (za !== zb ? 0.04 : 0.045) * Math.sin(Math.PI * u);   // up: rise early; down: stay high until the sole is past the edge
     }
     return out;
   }
   // support polygon: hull of the foot rectangles on the ground
   support(F) {
-    const pts = []; for (const side of [-1, 1]) { const f = F[side]; if (f.z > 1e-4) continue; const c = Math.cos(f.th), s = Math.sin(f.th), cx = f.x + 0.02 * c, cy = f.y + 0.02 * s;
+    const pts = []; for (const side of [-1, 1]) { const f = F[side]; if (f.swing != null) continue; const c = Math.cos(f.th), s = Math.sin(f.th), cx = f.x + 0.02 * c, cy = f.y + 0.02 * s;
       for (const [a, b] of [[1, 1], [1, -1], [-1, -1], [-1, 1]]) pts.push([cx + a * FOOT_L / 2 * c - b * FOOT_W / 2 * s, cy + a * FOOT_L / 2 * s + b * FOOT_W / 2 * c]); }
     pts.sort((p, q) => p[0] - q[0] || p[1] - q[1]); const cr = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]), lo = [], up = [];
     for (const p of pts) { while (lo.length >= 2 && cr(lo[lo.length - 2], lo[lo.length - 1], p) <= 0) lo.pop(); lo.push(p); }
@@ -245,35 +287,38 @@ export class Biped3D {
   place() {
     const F = this.feetAt(this.t), zc = this.opts.zc; this.F = F;
     this.pelvisYaw = F[-1].th + wrap(F[1].th - F[-1].th) / 2;
-    this.pelvis.position.set(this.x[0][0], zc - 0.02, this.x[1][0]); this.pelvis.rotation.set(0, -this.pelvisYaw, 0); this.pelvis.updateMatrixWorld(true);
+    let zs = 0; for (let j = -6; j <= 6; j++) zs += this.zmpRef(this.t + j * 0.05)[2]; this.dzLow = (this.dzLow || 0) + (Math.abs((F[-1].swing != null ? this.landed[-1].z || 0 : F[-1].z) - (F[1].swing != null ? this.landed[1].z || 0 : F[1].z)) - (this.dzLow || 0)) * 0.08; this.zGround = zs / 13 - 0.6 * this.dzLow;
+    // (dzLow: crouch a little when the feet are at different heights, so the lower leg can reach)
+    this.pelvis.position.set(this.x[0][0], zc - 0.02 + this.zGround, this.x[1][0]); this.pelvis.rotation.set(0, -this.pelvisYaw, 0); this.pelvis.updateMatrixWorld(true);
     const J = this.legs.map(L => this.legIK(L, F[L.side]));
     this.scene.updateMatrixWorld(true); let e = 0; for (const L of this.legs) { const w = new THREE.Vector3(); L.ar.getWorldPosition(w); const f = F[L.side]; e = Math.max(e, Math.hypot(w.x - f.x, w.y - (f.z + ANKLE), w.z - f.y)); } this.ikErr = e; this.joints = J;
     // arms swing against the opposite leg
     for (const A of this.arms) { const opp = J[A.side < 0 ? 1 : 0]; A.sh.rotation.z = -0.9 * (opp.pitch - 0.25); A.sh.rotation.x = A.side * 0.12; A.el.rotation.z = 0.45; }
-    for (const L of this.legs) L.sole.material.emissiveIntensity = F[L.side].z > 1e-4 ? 0.2 : 1.6;
+    for (const L of this.legs) L.sole.material.emissiveIntensity = F[L.side].swing != null ? 0.2 : 1.6;
     // overlays
-    const H = this.support(F), pa = this.poly.geometry.attributes.position; H.forEach((p, i) => pa.setXYZ(i, p[0], 0.003, p[1])); this.poly.geometry.setDrawRange(0, H.length); pa.needsUpdate = true;
+    const H = this.support(F), pa = this.poly.geometry.attributes.position; const zs0 = Math.min(F[-1].swing != null ? 9 : F[-1].z, F[1].swing != null ? 9 : F[1].z); H.forEach((p, i) => pa.setXYZ(i, p[0], this.ground(p[0], p[1]) + 0.003, p[1])); this.poly.geometry.setDrawRange(0, H.length); pa.needsUpdate = true;
     this.margin = this.demandMargin ?? (H.length >= 3 ? this.marginOf(this.zmp, H) : 0); this.tipNow = !!this.sat;
     this.poly.material.color.set(this.tipNow ? 0xec4899 : 0x0ea5e9);
-    this.zmpDot.position.set(this.zmp[0], 0.004, this.zmp[1]); this.comDot.position.set(this.x[0][0], 0.0045, this.x[1][0]);
-    const cl = this.comLine.geometry.attributes.position; cl.setXYZ(0, this.x[0][0], 0.005, this.x[1][0]); cl.setXYZ(1, this.x[0][0], zc, this.x[1][0]); cl.needsUpdate = true; this.comLine.computeLineDistances();
-    const ra = this.refLine.geometry.attributes.position; for (let j = 0; j < this.refN; j++) { const r = this.zmpRef(this.t + j * DT); ra.setXYZ(j, r[0], 0.002, r[1]); } ra.needsUpdate = true;
+    this.zmpDot.position.set(this.zmp[0], this.ground(this.zmp[0], this.zmp[1]) + 0.004, this.zmp[1]); this.comDot.position.set(this.x[0][0], this.ground(this.x[0][0], this.x[1][0]) + 0.0045, this.x[1][0]);
+    const cl = this.comLine.geometry.attributes.position; cl.setXYZ(0, this.x[0][0], this.ground(this.x[0][0], this.x[1][0]) + 0.005, this.x[1][0]); cl.setXYZ(1, this.x[0][0], zc + this.zGround, this.x[1][0]); cl.needsUpdate = true; this.comLine.computeLineDistances();
+    const ra = this.refLine.geometry.attributes.position; for (let j = 0; j < this.refN; j++) { const r = this.zmpRef(this.t + j * DT); ra.setXYZ(j, r[0], r[2] + 0.002, r[1]); } ra.needsUpdate = true;
   }
-  stampPrint(f) { const o = this._o; o.position.set(f.x + 0.02 * Math.cos(f.th), 0.0015, f.y + 0.02 * Math.sin(f.th)); o.rotation.set(-Math.PI / 2, 0, f.th); o.updateMatrix(); this.prints.setMatrixAt(this.printK % this.printN, o.matrix); this.printK++; this.prints.count = Math.min(this.printN, this.printK); this.prints.instanceMatrix.needsUpdate = true; }
+  stampPrint(f) { const o = this._o; o.position.set(f.x + 0.02 * Math.cos(f.th), (f.z || 0) + 0.0015, f.y + 0.02 * Math.sin(f.th)); o.rotation.set(-Math.PI / 2, 0, f.th); o.updateMatrix(); this.prints.setMatrixAt(this.printK % this.printN, o.matrix); this.printK++; this.prints.count = Math.min(this.printN, this.printK); this.prints.instanceMatrix.needsUpdate = true; }
   frame(dt) {
     this.acc += Math.min(0.05, dt); const c0 = [this.x[0][0], this.x[1][0]];
     while (this.acc >= DT) {
       this.acc -= DT; this.tick(); for (const st of this.steps) if (!st.done && this.t >= st.s + st.T) { st.done = true; this.landed[st.to.side] = st.to; this.nSteps++; this.stampPrint(st.to); }
       const m = this.demandMargin; this.samples++; if (m >= 0) this.inside++; else this.demandOut++; if (this.sat) this.satN++;
       this.minMargin = Math.min(this.minMargin, m); if (m < 0 && !this.wasOut) this.tips++; this.wasOut = m < 0;
+      if (this.stairs) { const F2 = this.feetAt(this.t); for (const sd of [-1, 1]) { const f = F2[sd], g = this.footGround(f).h; if (f.z < g - 0.002) { this.clipN = (this.clipN || 0) + 1; this.clipMax = Math.max(this.clipMax || 0, g - f.z); } } }
       this.log.push([this.t, this.zref[0], this.zref[1], this.zmp[0], this.zmp[1], this.x[0][0], this.x[1][0]]); if (this.log.length > 500) this.log.shift();
     }
     this.dist += Math.hypot(this.x[0][0] - c0[0], this.x[1][0] - c0[1]);
     this.place();
     // trails
     const k = this.pathK % this.pathN, za = this.zTrail.geometry.attributes.position, ca = this.cTrail.geometry.attributes.position;
-    if (this.pathK < this.pathN) { za.setXYZ(k, this.zmp[0], 0.0025, this.zmp[1]); ca.setXYZ(k, this.x[0][0], 0.003, this.x[1][0]); this.pathK++; }
-    else { za.array.copyWithin(0, 3); ca.array.copyWithin(0, 3); za.setXYZ(this.pathN - 1, this.zmp[0], 0.0025, this.zmp[1]); ca.setXYZ(this.pathN - 1, this.x[0][0], 0.003, this.x[1][0]); }
+    if (this.pathK < this.pathN) { za.setXYZ(k, this.zmp[0], this.ground(this.zmp[0], this.zmp[1]) + 0.0025, this.zmp[1]); ca.setXYZ(k, this.x[0][0], this.ground(this.x[0][0], this.x[1][0]) + 0.003, this.x[1][0]); this.pathK++; }
+    else { za.array.copyWithin(0, 3); ca.array.copyWithin(0, 3); za.setXYZ(this.pathN - 1, this.zmp[0], this.ground(this.zmp[0], this.zmp[1]) + 0.0025, this.zmp[1]); ca.setXYZ(this.pathN - 1, this.x[0][0], this.ground(this.x[0][0], this.x[1][0]) + 0.003, this.x[1][0]); }
     this.zTrail.geometry.setDrawRange(0, this.pathK); this.cTrail.geometry.setDrawRange(0, this.pathK); za.needsUpdate = ca.needsUpdate = true; this.zTrail.visible = this.cTrail.visible = this.opts.trails;
     // camera follows the body
     const tg = this.orbit.target, d = V(this.x[0][0] - tg.x, 0, this.x[1][0] - tg.z).multiplyScalar(Math.min(1, dt * 1.5)); tg.add(d); this.cam.position.add(d);
@@ -283,7 +328,7 @@ export class Biped3D {
   setZc(zc) { this.opts.zc = zc; this.gains = previewGains(zc); this.es = [0, 0]; this.esn = [0, 0]; }
   stats() {
     const L = this.log, w = L.length > 50 ? L.slice(-300) : L, terr = w.length ? Math.sqrt(w.reduce((s, r) => s + (r[1] - r[3]) ** 2 + (r[2] - r[4]) ** 2, 0) / w.length) : 0;
-    return { dof: 16, steps: this.nSteps, walking: this.walking || this.t < this.planT, speed: this.t > 0 ? this.dist / Math.max(1, this.t) : 0, margin: this.margin, minMargin: this.minMargin, inside: this.samples ? this.inside / this.samples : 1, tips: this.tips, track: terr, ikErr: this.ikErr, pushed: this.pushT != null, recovered: this.recovered, pushFell: this.pushT != null && this.falls > (this.fallsAtPush || 0), falls: this.falls, recoveries: this.recoveries, lastShift: this.lastShift, sat: this.samples ? this.satN / this.samples : 0, dev: this.dev, t: this.t, log: this.log, zc: this.opts.zc, preview: this.opts.preview };
+    return { dof: 16, steps: this.nSteps, walking: this.walking || this.t < this.planT, speed: this.t > 0 ? this.dist / Math.max(1, this.t) : 0, margin: this.margin, minMargin: this.minMargin, inside: this.samples ? this.inside / this.samples : 1, tips: this.tips, track: terr, ikErr: this.ikErr, pushed: this.pushT != null, recovered: this.recovered, pushFell: this.pushT != null && this.falls > (this.fallsAtPush || 0), falls: this.falls, clipN: this.clipN, clipMax: this.clipMax, height: this.zGround || 0, recoveries: this.recoveries, lastShift: this.lastShift, sat: this.samples ? this.satN / this.samples : 0, dev: this.dev, t: this.t, log: this.log, zc: this.opts.zc, preview: this.opts.preview };
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
 }

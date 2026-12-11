@@ -1428,7 +1428,13 @@ $('#b-pushv').oninput = () => { $('#b-pushv-v').textContent = (+$('#b-pushv').va
 $('#b-recover').onchange = e => { if (biped) biped.opts.recover = e.target.checked; };
 $('#b-push').onclick = () => { if (!biped) return; const k = Math.floor(Math.random() * 4), dv = +$('#b-pushv').value; biped.push(biped.pelvisYaw + k * Math.PI / 2, dv); toast(`Shoved ${['forward', 'to the left', 'backward', 'to the right'][k]} at ${dv.toFixed(2)} m/s`); };
 $('#b-stop').onclick = () => { if (biped) biped.stop(); };
-$('#b-reset').onclick = () => { if (biped) { biped.route = null; biped.reset(); } };
+$('#b-reset').onclick = () => { if (biped) { biped.route = null; biped.setStairs(false); biped.reset(); } };
+$('#b-stairs').onclick = () => {
+  if (!biped) return; biped.route = null; biped.reset(); biped.setStairs(true);
+  // a little lower than the default height, so the legs can reach one tread up and forward (at 62 cm they over-stretch by up to 16 mm)
+  $('#b-zc').value = 0.58; $('#b-zc').oninput(); biped.reset(); biped.setGoal(biped.stairBlocks().at(-1)[1] + 0.6, 0);
+  toast('Stairs: every foothold is fitted to a tread, at least 3 cm from each edge');
+};
 $('#b-tour').onclick = () => { if (!biped) return; const c = [biped.x[0][0], biped.x[1][0]]; biped.route = [[c[0] + 1.2, c[1]], [c[0] + 1.2, c[1] + 0.9], [c[0], c[1] + 0.9], [c[0], c[1]]]; biped.setGoal(...biped.route.shift()); };
 function drawBipedPlot(s) {
   const cv = $('#b-plot'), c = cv.getContext('2d'), W = cv.width, H = cv.height, L = s.log; c.clearRect(0, 0, W, H); if (L.length < 2) return;
@@ -1452,7 +1458,7 @@ function bipedTele() {
   if (!s.walking && biped.route && biped.route.length) biped.setGoal(...biped.route.shift());
   $('#b-tele').innerHTML = [cell('DOF', s.dof, ' · 12 legs + 4 arms'), cell('Steps', s.steps), cell('ZMP margin', (s.margin * 1000).toFixed(0), ' mm', s.margin < 0 ? 'bad' : s.margin > 0.015 ? 'good' : ''),
     cell('ZMP at the edge', (s.sat * 100).toFixed(1), '% of time', s.sat > 0.001 ? 'bad' : 'good'), cell('Falls', s.falls, '×', s.falls ? 'bad' : ''), cell('ZMP tracking', (s.track * 1000).toFixed(1), ' mm RMS'),
-    ...(s.recoveries ? [cell('Steps moved', s.recoveries, ' by capture point')] : []), cell('Leg IK error', s.ikErr < 1e-6 ? '<0.001' : (s.ikErr * 1000).toFixed(1), ' mm', s.ikErr > 0.002 ? 'bad' : ''), cell('Look-ahead', s.preview ? '1.6' : '0', ' s'), ...(s.pushed ? [cell('After push', s.pushFell ? 'fell' : s.recovered != null ? s.recovered.toFixed(2) : '…', s.pushFell || s.recovered == null ? '' : ' s to recover', s.pushFell ? 'bad' : s.recovered != null ? 'good' : '')] : [])].join('');
+    ...(s.recoveries ? [cell('Steps moved', s.recoveries, ' by capture point')] : []), ...(biped.stairs ? [cell('Height', (s.height * 100).toFixed(1), ' cm'), cell('Sole clipping', s.clipN, ' ticks', s.clipN ? 'bad' : 'good')] : []), cell('Leg IK error', s.ikErr < 1e-6 ? '<0.001' : (s.ikErr * 1000).toFixed(1), ' mm', s.ikErr > 0.002 ? 'bad' : ''), cell('Look-ahead', s.preview ? '1.6' : '0', ' s'), ...(s.pushed ? [cell('After push', s.pushFell ? 'fell' : s.recovered != null ? s.recovered.toFixed(2) : '…', s.pushFell || s.recovered == null ? '' : ' s to recover', s.pushFell ? 'bad' : s.recovered != null ? 'good' : '')] : [])].join('');
 }
 // ── Stewart platform ──
 const PSL = { x: ['x', 0, v => (v * 100).toFixed(1) + ' cm'], y: ['y', 1, v => (v * 100).toFixed(1) + ' cm'], z: ['z', 2, v => (v * 100).toFixed(1) + ' cm'], roll: ['roll', 3, v => (v * 57.3).toFixed(0) + '°'], pitch: ['pitch', 4, v => (v * 57.3).toFixed(0) + '°'], yaw: ['yaw', 5, v => (v * 57.3).toFixed(0) + '°'] };
