@@ -877,6 +877,7 @@ function setBrush(n) { S.brush = Math.max(1, Math.min(8, n)); $('#brushv').textC
 function setMode(m) {
   if (!document.querySelector(`.modes button[data-mode="${m}"]`)) return; // unknown mode: keep the current one
   S.mode = m; app.dataset.mode = m;
+  if (m === 'arm') history.replaceState(null, '', '#robot=' + (S.armView || '2d')); else if (location.hash.startsWith('#robot=') && S.ch && S.ch !== 'custom') history.replaceState(null, '', `#${S.ch}/${S.seed}`);
   requestAnimationFrame(() => { const b = document.querySelector('.modes button.on'), bar = b && b.parentElement; if (bar && bar.scrollWidth > bar.clientWidth) bar.scrollTo({ left: b.offsetLeft - (bar.clientWidth - b.offsetWidth) / 2, behavior: 'smooth' }); });
   $$('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
   $$('.panel section').forEach(s => s.hidden = s.dataset.for !== m);
@@ -942,7 +943,7 @@ $('#file').onchange = async e => {
   S.world.movers = []; S.ch = 'custom'; afterMapChange(false); toast(`Imported ${f.name}: dark pixels → walls`);
 };
 $('#share').onclick = async () => {
-  const w = S.world, url = location.origin + location.pathname + (S.ch !== 'custom' ? `#${S.ch}/${S.seed}` : '#map=' + btoa(JSON.stringify({ g: w.grid.toJSON().rle, s: w.start, t: w.goal })));
+  const w = S.world, url = location.origin + location.pathname + (S.mode === 'arm' ? '#robot=' + S.armView : S.ch !== 'custom' ? `#${S.ch}/${S.seed}` : '#map=' + btoa(JSON.stringify({ g: w.grid.toJSON().rle, s: w.start, t: w.goal })));
   try { await navigator.clipboard.writeText(url); toast('Link copied'); } catch { prompt('Copy this link', url); }
 };
 $$('[data-export]').forEach(b => b.onclick = () => {
@@ -1411,7 +1412,7 @@ $('#a3l-rand').onclick = () => { if (arm3l) { arm3l.seed++; arm3l.randomize(arm3
 $('#a3l-add').onclick = () => { if (arm3l && !arm3l.addDisc()) toast('Up to 8 discs'); };
 $('#a3l-swap').onclick = () => { if (arm3l) { const t = arm3l.start; arm3l.start = arm3l.goal; arm3l.goal = t; arm3l.plan(); } };
 async function setArmView(v) {
-  S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  S.armView = v; if (S.mode === 'arm') history.replaceState(null, '', '#robot=' + v); $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
   $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
@@ -1800,12 +1801,15 @@ function draw() {
 renderAlgoPicker(); renderBenchPickers(); renderSaved();
 try { S.bench = JSON.parse(localStorage.getItem('sf.bench') || 'null'); } catch { }
 code.value = localStorage.getItem('sf.code') || TEMPLATE; syncGutter();
+const ROBOT_VIEWS = ['2d', '3l', '3d', 'quad', 'drone', 'snake'];
 const hash = location.hash.slice(1);
 if (hash.startsWith('board=')) {
   try { S.shared = JSON.parse(decodeURIComponent(escape(atob(hash.slice(6).replace(/-/g, '+').replace(/_/g, '/'))))); } catch { toast('That leaderboard link is damaged'); }
   loadChallenge('warehouse', 7, true); if (S.shared) setTimeout(() => setMode('bench'), 0);
 } else if (hash.startsWith('map=')) {
   try { const o = JSON.parse(atob(hash.slice(4))); loadChallenge('field', 7, true); S.world.grid = Grid.fromJSON({ w: 96, h: 60, rle: o.g }); S.world.start = o.s; S.world.goal = o.t; S.world.movers = []; S.ch = 'custom'; afterMapChange(true); } catch { loadChallenge('warehouse', 7); }
+} else if (hash.startsWith('robot=')) {
+  const v = hash.slice(6); loadChallenge('warehouse', 7, true); setTimeout(() => { setMode('arm'); setArmView(ROBOT_VIEWS.includes(v) ? v : '2d'); }, 0);
 } else {
   const [id, sd] = hash.split('/'); loadChallenge(CHALLENGES.some(c => c.id === id) ? id : 'warehouse', +sd || 7, true);
 }
@@ -1823,6 +1827,11 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '⟁', label: 'Drone: quadcopter physics with cascaded PID, wind gusts and a ring race', keys: 'quadcopter drone uav fly pid flight 3d', run: () => { setMode('arm'); setArmView('drone'); } },
   { group: 'Actions', icon: '⟁', label: 'Walker: 12-DOF quadruped with walk, trot, pace and bound gaits', keys: 'quadruped legs dog gait walking robot 3d', run: () => { setMode('arm'); setArmView('quad'); } },
   { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
+  { group: 'Actions', icon: '⟁', label: 'Snake: 15-joint serpenoid robot on anisotropic friction', keys: 'snake serpent slither friction gait robot 3d', run: () => { setMode('arm'); setArmView('snake'); } },
+  { group: 'Actions', icon: '⟁', label: 'Snake gait map: 144 gaits as a speed / efficiency heatmap', keys: 'snake sweep heatmap gait map efficiency', run: async () => { setMode('arm'); await setArmView('snake'); $('#s-sweep').click(); } },
+  { group: 'Actions', icon: '⟁', label: '3-link arm: C-space as a 3D voxel cube, A* or RRT-Connect', keys: 'three link arm cspace cube voxel rrt astar', run: () => { setMode('arm'); setArmView('3l'); } },
+  { group: 'Actions', icon: '◎', label: 'Planar arm donut view: the C-space torus', keys: 'torus donut cspace configuration space wrap', run: () => { setMode('arm'); setArmView('2d'); if (!$('#arm-torus-on').checked) $('#arm-torus-on').click(); } },
+  { group: 'Actions', icon: '⟁', label: 'Hexapod: 18 joints, tripod / ripple / wave gaits', keys: 'hexapod six legs insect tripod walker', run: async () => { setMode('arm'); await setArmView('quad'); const b = document.querySelector('#q-type [data-t=hex]'); if (b) b.click(); } },
   { group: 'Actions', icon: '▦', label: 'Side by side: watch every planner search at once', keys: 'compare race replay grid', run: () => { setMode('plan'); openSBS(); } },
   { group: 'Actions', icon: '⟳', label: 'New random seed', hint: 'R', run: () => $('#reroll').click() },
   { group: 'Actions', icon: '⧉', label: 'Copy share link', run: () => $('#share').click() },
@@ -1838,7 +1847,8 @@ $('#cmdk-open').onclick = () => palette.open();
 const tour = () => startTour({ setMode, loadChallenge, runPlanners: a => { S.autoRun = true; runPlanners(a); } });
 $('#guide').addEventListener('close', () => { if ($('#guide').returnValue === 'tour') tour(); });
 window.simforge.tour = tour; window.simforge.finishRoute = finishRoute;
-if (!localStorage.getItem('sf.seen')) { localStorage.setItem('sf.seen', '1'); setTimeout(tour, 700); }
+// a robot deep link opens that robot: no auto tour (it would switch to Plan); the tour still runs on the next plain visit
+if (!localStorage.getItem('sf.seen') && !hash.startsWith('robot=')) { localStorage.setItem('sf.seen', '1'); setTimeout(tour, 700); }
 
 // phones: the mode strip scrolls sideways; fade whichever edge has more tabs behind it
 { const bar = document.querySelector('.modes'), edge = () => { bar.classList.toggle('more-r', bar.scrollLeft + bar.clientWidth < bar.scrollWidth - 4); bar.classList.toggle('more-l', bar.scrollLeft > 4); };
