@@ -1361,7 +1361,7 @@ function armTele(lab = armLab) {
   $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Clearance</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td class="${r.clr != null && r.clr === Math.max(...rows.map(([, q]) => q.clr ?? -1)) ? 'best' : ''}">${r.clr != null ? r.clr.toFixed(0) + '°' : '—'}</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
 // ── 3D arm (lazy-loaded three.js scene) ──
-S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null, snake = null, snakeLoading = null, plat = null, platLoading = null;
+S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null, snake = null, snakeLoading = null, plat = null, platLoading = null, biped = null, bipedLoading = null;
 function snakeTele() {
   if (!snake) return; const s = snake.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
   $('#s-tele').innerHTML = [cell('Joints', s.dof), cell('Speed', (s.speed * 100).toFixed(1), ' cm/s'), cell('Per wave cycle', s.perCycle.toFixed(2), ' body lengths'),
@@ -1419,6 +1419,39 @@ $$('#a3l-method button').forEach(b => b.onclick = () => { $$('#a3l-method button
 $('#a3l-rand').onclick = () => { if (arm3l) { arm3l.seed++; arm3l.randomize(arm3l.seed); } };
 $('#a3l-add').onclick = () => { if (arm3l && !arm3l.addDisc()) toast('Up to 8 discs'); };
 $('#a3l-swap').onclick = () => { if (arm3l) { const t = arm3l.start; arm3l.start = arm3l.goal; arm3l.goal = t; arm3l.plan(); } };
+// ── Biped ──
+const bsv = (id, f, apply) => { const el = $('#b-' + id); el.oninput = () => { $('#b-' + id + '-v').textContent = f(+el.value); if (biped) apply(+el.value); }; };
+bsv('len', v => (v * 100).toFixed(0) + ' cm', v => biped.opts.stepLen = v); bsv('T', v => v.toFixed(2) + ' s', v => biped.opts.T = v); bsv('zc', v => (v * 100).toFixed(0) + ' cm', v => biped.setZc(v));
+$('#b-preview').onchange = e => { if (biped) { biped.opts.preview = e.target.checked; toast(e.target.checked ? 'Preview on: the body starts leaning before each step' : 'Preview off: the body reacts only when the step arrives; watch the ZMP leave the feet'); } };
+$('#b-trails').onchange = e => { if (biped) biped.opts.trails = e.target.checked; };
+$('#b-push').onclick = () => { if (biped) { biped.push(biped.pelvisYaw + Math.PI / 2 * (Math.random() < 0.5 ? 1 : -1), 0.18); toast('Shoved sideways at 0.18 m/s'); } };
+$('#b-stop').onclick = () => { if (biped) biped.stop(); };
+$('#b-reset').onclick = () => { if (biped) { biped.route = null; biped.reset(); } };
+$('#b-tour').onclick = () => { if (!biped) return; const c = [biped.x[0][0], biped.x[1][0]]; biped.route = [[c[0] + 1.2, c[1]], [c[0] + 1.2, c[1] + 0.9], [c[0], c[1] + 0.9], [c[0], c[1]]]; biped.setGoal(...biped.route.shift()); };
+function drawBipedPlot(s) {
+  const cv = $('#b-plot'), c = cv.getContext('2d'), W = cv.width, H = cv.height, L = s.log; c.clearRect(0, 0, W, H); if (L.length < 2) return;
+  const th = biped.pelvisYaw, ct = Math.cos(th), st = Math.sin(th), last = L[L.length - 1], ox = last[5], oy = last[6];
+  // body-relative: forward = (cos, sin), sideways = (−sin, cos), both measured from the current CoM
+  const fw = (x, y) => (x - ox) * ct + (y - oy) * st, sw = (x, y) => -(x - ox) * st + (y - oy) * ct, t1 = last[0], t0 = t1 - 5;
+  const lanes = [{ y0: 10, h: H / 2 - 20, f: sw, lab: 'sideways' }, { y0: H / 2 + 10, h: H / 2 - 20, f: fw, lab: 'forward' }];
+  c.font = '500 17px "Martian Mono", monospace';
+  for (const ln of lanes) {
+    let lo = Infinity, hi = -Infinity; for (const r of L) for (const [x, y] of [[r[1], r[2]], [r[3], r[4]], [r[5], r[6]]]) { const v = ln.f(x, y); lo = Math.min(lo, v); hi = Math.max(hi, v); }
+    const pad = Math.max(0.02, (hi - lo) * 0.12); lo -= pad; hi += pad; const X = t => 8 + (t - t0) / 5 * (W - 16), Y = v => ln.y0 + ln.h - (v - lo) / (hi - lo) * ln.h;
+    c.strokeStyle = '#e2ecf6'; c.lineWidth = 1; c.strokeRect(8, ln.y0, W - 16, ln.h); c.fillStyle = '#94a3b8'; c.fillText(ln.lab, 16, ln.y0 + 20);
+    for (const [i, col, w, dash] of [[1, '#f9a8d4', 5, []], [3, '#be185d', 2, []], [5, '#0284c7', 2.5, [6, 4]]]) {
+      c.strokeStyle = col; c.lineWidth = w; c.setLineDash(dash); c.beginPath(); let first = true;
+      for (const r of L) { if (r[0] < t0) continue; const px = X(r[0]), py = Y(ln.f(r[i], r[i + 1])); if (first) c.moveTo(px, py); else c.lineTo(px, py); first = false; } c.stroke(); c.setLineDash([]);
+    }
+  }
+}
+function bipedTele() {
+  if (!biped) return; const s = biped.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>'; drawBipedPlot(s);
+  if (!s.walking && biped.route && biped.route.length) biped.setGoal(...biped.route.shift());
+  $('#b-tele').innerHTML = [cell('DOF', s.dof, ' · 12 legs + 4 arms'), cell('Steps', s.steps), cell('ZMP margin', (s.margin * 1000).toFixed(0), ' mm', s.margin < 0 ? 'bad' : s.margin > 0.015 ? 'good' : ''),
+    cell('ZMP at the edge', (s.sat * 100).toFixed(1), '% of time', s.sat > 0.001 ? 'bad' : 'good'), cell('Falls', s.falls, '×', s.falls ? 'bad' : ''), cell('ZMP tracking', (s.track * 1000).toFixed(1), ' mm RMS'),
+    cell('Leg IK error', s.ikErr < 1e-6 ? '<0.001' : (s.ikErr * 1000).toFixed(1), ' mm', s.ikErr > 0.002 ? 'bad' : ''), cell('Look-ahead', s.preview ? '1.6' : '0', ' s'), ...(s.pushed ? [cell('After push', s.pushFell ? 'fell' : s.recovered != null ? s.recovered.toFixed(2) : '…', s.pushFell || s.recovered == null ? '' : ' s to recover', s.pushFell ? 'bad' : s.recovered != null ? 'good' : '')] : [])].join('');
+}
 // ── Stewart platform ──
 const PSL = { x: ['x', 0, v => (v * 100).toFixed(1) + ' cm'], y: ['y', 1, v => (v * 100).toFixed(1) + ' cm'], z: ['z', 2, v => (v * 100).toFixed(1) + ' cm'], roll: ['roll', 3, v => (v * 57.3).toFixed(0) + '°'], pitch: ['pitch', 4, v => (v * 57.3).toFixed(0) + '°'], yaw: ['yaw', 5, v => (v * 57.3).toFixed(0) + '°'] };
 for (const [id, [, k, f]] of Object.entries(PSL)) { const el = $('#p-' + id); el.oninput = () => { $('#p-' + id + '-v').textContent = f(+el.value); if (plat) { plat.manual[k] = +el.value; if (plat.cloud.visible) plat.buildWorkspace(); } }; }
@@ -1459,11 +1492,16 @@ async function setArmView(v) {
   S.armView = v; if (S.mode === 'arm') history.replaceState(null, '', '#robot=' + v); $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#plat3d').hidden = v !== 'plat'; $('#plat-ui').hidden = v !== 'plat'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#plat3d').hidden = v !== 'plat'; $('#biped3d').hidden = v !== 'biped'; $('#biped-ui').hidden = v !== 'biped'; $('#plat-ui').hidden = v !== 'plat'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === '3l') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Arm · 3-link planar arm, A* in a 72³ configuration-space torus');
     if (!arm3l) { arm3lLoading = arm3lLoading || import('./arm3l.js').then(mod => { arm3l = new mod.Arm3L($('#arm3l'), { toast, change: () => arm3lTele() }); arm3lTele(); }); await arm3lLoading; }
     arm3l.resize(); return;
+  }
+  if (v === 'biped') {
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Biped <em>ZMP preview walking</em>'; status('Arm · 16-DOF biped, linear inverted pendulum, ZMP preview control (Kajita 2003)');
+    if (!biped) { bipedLoading = bipedLoading || import('./biped3d.js').then(mod => { biped = new mod.Biped3D($('#biped3d'), { fell: () => toast('It fell: the ZMP hit the edge of the feet and the body kept going. Standing it back up…') }); }); await bipedLoading; }
+    biped.resize(); return;
   }
   if (v === 'plat') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Platform <em>6-DOF parallel robot</em>'; status('Arm · Stewart platform, closed-form IK, Newton forward kinematics, ball on plate');
@@ -1717,6 +1755,7 @@ function frame(now) {
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
     if (S.mode === 'arm' && S.armView === '3l' && arm3l) arm3l.frame(1 / 60);
+    if (S.mode === 'arm' && S.armView === 'biped' && biped) { biped.frame(1 / 60); if (now - (S.bT || 0) > 150) { S.bT = now; bipedTele(); } }
     if (S.mode === 'arm' && S.armView === 'plat' && plat) { plat.frame(1 / 60); if (now - (S.pT || 0) > 150) { S.pT = now; platTele(); } }
     if (S.mode === 'arm' && S.armView === 'snake' && snake) { snake.frame(1 / 60); if (now - (S.sT || 0) > 150) { S.sT = now; snakeTele(); } }
     if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); if (torus && !$('#arm-torus').hidden) { torus.place(armLab.L.cs); torus.frame(); } } } else { draw(); draw3d(); }
@@ -1863,7 +1902,7 @@ function draw() {
 renderAlgoPicker(); renderBenchPickers(); renderSaved();
 try { S.bench = JSON.parse(localStorage.getItem('sf.bench') || 'null'); } catch { }
 code.value = localStorage.getItem('sf.code') || TEMPLATE; syncGutter();
-const ROBOT_VIEWS = ['2d', '3l', '3d', 'quad', 'drone', 'snake', 'plat'];
+const ROBOT_VIEWS = ['2d', '3l', '3d', 'quad', 'drone', 'snake', 'plat', 'biped'];
 const hash = location.hash.slice(1);
 if (hash.startsWith('board=')) {
   try { S.shared = JSON.parse(decodeURIComponent(escape(atob(hash.slice(6).replace(/-/g, '+').replace(/_/g, '/'))))); } catch { toast('That leaderboard link is damaged'); }
@@ -1877,7 +1916,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get plat() { return plat; }, get torus() { return torus; }, get snake() { return snake; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get plat() { return plat; }, get biped() { return biped; }, get torus() { return torus; }, get snake() { return snake; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
@@ -1889,6 +1928,7 @@ const palette = createPalette(() => [
   { group: 'Actions', icon: '⟁', label: 'Drone: quadcopter physics with cascaded PID, wind gusts and a ring race', keys: 'quadcopter drone uav fly pid flight 3d', run: () => { setMode('arm'); setArmView('drone'); } },
   { group: 'Actions', icon: '⟁', label: 'Walker: 12-DOF quadruped with walk, trot, pace and bound gaits', keys: 'quadruped legs dog gait walking robot 3d', run: () => { setMode('arm'); setArmView('quad'); } },
   { group: 'Actions', icon: '⟁', label: '3D arm: 6 to 20 joints with null-space obstacle avoidance', keys: 'robot arm 3d dof snake tentacle ik manipulator', run: () => { setMode('arm'); setArmView('3d'); } },
+  { group: 'Actions', icon: '⟁', label: 'Biped: 16-DOF humanoid walking by ZMP preview control', keys: 'biped humanoid walk zmp preview kajita inverted pendulum legs', run: () => { setMode('arm'); setArmView('biped'); } },
   { group: 'Actions', icon: '⟁', label: 'Stewart platform: 6-DOF parallel robot balancing a ball', keys: 'stewart platform hexapod parallel ball balance plate 6dof', run: () => { setMode('arm'); setArmView('plat'); } },
   { group: 'Actions', icon: '⟁', label: 'Snake: 15-joint serpenoid robot on anisotropic friction', keys: 'snake serpent slither friction gait robot 3d', run: () => { setMode('arm'); setArmView('snake'); } },
   { group: 'Actions', icon: '⟁', label: 'Snake gait map: 144 gaits as a speed / efficiency heatmap', keys: 'snake sweep heatmap gait map efficiency', run: async () => { setMode('arm'); await setArmView('snake'); $('#s-sweep').click(); } },
