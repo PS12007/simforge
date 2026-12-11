@@ -775,3 +775,5 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 #arm-view { display: grid; grid-template-columns: repeat(3, 1fr); width: 100%; }
 #arm-view button { white-space: nowrap; text-align: center; }
 #s-map { width: 100%; height: auto; display: block; cursor: pointer; }
+
+#a3-tau { width: 100%; height: auto; display: block; }

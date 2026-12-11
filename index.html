@@ -293,6 +293,8 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         </div>
         <div class="row gap wrap">
           <label class="field" title="Each joint motor turns at most this fast (acceleration up to 8× per second); 0 = unlimited"><span>Joint speed limit <b id="a3-vmax-v">2.0</b> rad/s</span><input type="range" id="a3-vmax" min="0" max="4" step="0.1" value="2"></label>
+          <label class="field" title="Kinematic: joints go exactly where IK says. The others simulate mass, gravity and torque-limited motors (Newton–Euler dynamics)"><span>Joint drive</span><select id="a3-dyn"><option value="off">Kinematic (ideal)</option><option value="pd">Motors: PD only</option><option value="pdg">Motors: PD + gravity compensation</option><option value="ct">Motors: computed torque</option></select></label>
+          <div class="scope-wrap" id="a3-tau-wrap" hidden><canvas id="a3-tau" width="600" height="150"></canvas><div class="scope-cap">motor torque per joint, scaled to the busiest · pink = at its limit</div></div>
           <label class="check"><input type="checkbox" id="a3-avoid" checked> Null-space obstacle avoidance</label>
           <label class="check" title="Adds an orientation task: the last link must point straight down. Uses up 2–3 more joints"><input type="checkbox" id="a3-down"> Hand points down</label>
           <label class="check"><input type="checkbox" id="a3-ell" checked> Manipulability ellipsoid</label>

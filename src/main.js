@@ -1543,13 +1543,24 @@ function quadTele() {
   ].join('');
   const cv = $("#q-joints"), c = cv.getContext("2d"), W = cv.width, Hh = cv.height, mid = (Hh - 14) / 2, bw = (W - 20) / s.q.length, rainbow = document.documentElement.dataset.theme === 'rainbow';
   c.clearRect(0, 0, W, Hh); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(10, mid); c.lineTo(W - 10, mid); c.stroke();
-  s.q.forEach((q, i) => { const leg = (i / 3) | 0, f = Math.max(-1, Math.min(1, q / 2.2)), x = 10 + i * bw + bw * 0.15, w = bw * 0.6, hh = f * (mid - 8);
+  s.q.forEach((q, i) => { const leg = (i / 3) | 0, f = Math.max(-1, Math.min(1, q / 2.2)), x = 10 + i * bw + bw * 0.15, w = bw * 0.6, hh = f * (mid - 36);
     c.fillStyle = rainbow ? `hsl(${(s.nLegs === 6 ? [190, 226, 262, 290, 318, 150] : [190, 262, 318, 150])[leg]} 80% ${50 + (i % 3) * 8}%)` : `hsl(${198 + leg * 6} 85% ${42 + (i % 3) * 10}%)`;
     c.beginPath(); c.roundRect(x, hh > 0 ? mid - hh : mid, w, Math.max(1.5, Math.abs(hh)), 3); c.fill(); });
   c.fillStyle = '#7b8aa0'; c.font = '500 11px "Martian Mono", monospace'; c.textAlign = 'center'; (s.nLegs === 6 ? ['FL', 'FR', 'ML', 'MR', 'HL', 'HR'] : ['FL', 'FR', 'HL', 'HR']).forEach((n, k) => c.fillText(n, 10 + (k * 3 + 1.5) * bw, Hh - 4));
 }
 const a3 = f => () => arm3d && f(arm3d);
 $('#a3-robot').onchange = a3(A => { A.setRobot($('#a3-robot').value); A.setTask($('#a3-task').value); });
+$('#a3-dyn').onchange = a3(A => { A.opts.dyn = $('#a3-dyn').value; A.qa = null; A.lagLog = []; $('#a3-tau-wrap').hidden = A.opts.dyn === 'off';
+  toast({ off: 'Kinematic: joints jump exactly to the IK answer', pd: 'PD only: watch the arm sag under its own weight', pdg: 'PD + gravity compensation: the sag disappears', ct: 'Computed torque: gravity, Coriolis and the desired acceleration all cancelled' }[A.opts.dyn]); });
+function drawTau(d) {
+  const cv = $('#a3-tau'), c = cv.getContext('2d'), W = cv.width, H = cv.height, n = d.tau.length, bw = (W - 24) / n, mid = (H + 30) / 2, rainbow = document.documentElement.dataset.theme === 'rainbow';
+  c.clearRect(0, 0, W, H); c.strokeStyle = '#dbe5f0'; c.beginPath(); c.moveTo(12, mid + 0.5); c.lineTo(W - 12, mid + 0.5); c.stroke();
+  // bars are scaled to the busiest joint (torques are usually a small share of the limits); the text gives that share
+  let top = 0; for (let i = 0; i < n; i++) top = Math.max(top, Math.abs(d.tau[i] / d.tmax[i])); const sc = Math.max(0.05, top);
+  c.fillStyle = '#64748b'; c.font = '500 20px "Martian Mono", monospace'; c.textAlign = 'left'; c.fillText(`busiest joint: ${(top * 100).toFixed(0)}% of its torque limit`, 14, 22);
+  for (let i = 0; i < n; i++) { const r0 = d.tau[i] / d.tmax[i], f = Math.max(-1, Math.min(1, r0 / sc)), at = Math.abs(r0) > 0.995, x = 12 + i * bw + bw * 0.15, hh = f * (mid - 8);
+    c.fillStyle = at ? '#ec4899' : rainbow ? `hsl(${190 + i / n * 140} 80% 58%)` : '#38bdf8'; c.beginPath(); c.roundRect(x, hh > 0 ? mid - hh : mid, bw * 0.7, Math.max(1, Math.abs(hh)), 3); c.fill(); }
+}
 $('#a3-vmax').oninput = a3(A => { const v = +$('#a3-vmax').value; A.opts.vmax = v; $('#a3-vmax-v').textContent = v ? v.toFixed(1) : 'off'; A.trackErr = []; });
 $('#a3-shape').onchange = a3(A => A.setShape($('#a3-shape').value));
 $('#a3-task').onchange = a3(A => { $('#a3-shape-f').hidden = $('#a3-task').value !== 'eight'; A.setTask($('#a3-task').value); a3cap(); if ($('#a3-task').value === 'plan') A.planMotion('random'); });
@@ -1572,7 +1583,7 @@ $('#arm3d').addEventListener('pointerup', () => setTimeout(a3sel, 0));
 addEventListener('keydown', e => { if ((e.key === 'Delete' || e.key === 'Backspace') && arm3d && S.mode === 'arm' && S.armView === '3d' && !/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName) && arm3d.removeObstacle()) { e.preventDefault(); a3sel(); } });
 $('#a3-reset').onclick = a3(A => { A.setRobot(A.robot); A.setTask($('#a3-task').value); });
 function arm3dTele() {
-  const s = arm3d.stats(), cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
+  const s = arm3d.stats(); if (s.dyn && s.dyn.tau) drawTau(s.dyn); const _u = 0, cell = (k, v, u = '', cls = '') => `<div class="${cls}"><small>${k}</small><b>${v}<i>${u}</i></b></div>`;
   $('#a3-tele').innerHTML = [
     cell('Joints', s.n, ' DOF'), cell('Redundant', Math.max(0, s.n - (s.ori != null ? 6 : 3)), ' spare'),
     cell('Hand error', s.err != null ? (s.err * 1000).toFixed(1) : '—', 'mm', s.err != null && s.err < 0.005 ? 'good' : ''),
@@ -1582,7 +1593,8 @@ function arm3dTele() {
     ...(s.ori != null ? [cell('Hand tilt', (s.ori * 180 / Math.PI).toFixed(1), '°', s.ori < 0.05 ? 'good' : 'bad')] : []),
     ...(s.ori != null ? [cell('Hand-down reach', s.out ? 'target outside' : 'inside', s.out ? '' : ` ${s.reach.arm.toFixed(2)} m`, s.out ? 'bad' : 'good')] : []),
     ...($('#a3-task').value === 'reach' ? [cell('Reached', s.reached)] : []),
-    ...($('#a3-task').value === 'eight' && s.track ? [cell('Tracking RMS', (s.track.rms * 1000).toFixed(1), ' mm', s.track.rms < 0.005 ? 'good' : s.track.rms > 0.02 ? 'bad' : ''), cell('Worst', (s.track.max * 1000).toFixed(1), ' mm'), cell('Joints at speed limit', s.vmax ? Math.round(s.sat * 100) : '—', s.vmax ? '%' : '')] : []),
+    ...(s.dyn ? [cell('Hand lag', (s.dyn.lag * 1000).toFixed(1), ' mm', s.dyn.lag < 0.01 ? 'good' : s.dyn.lag > 0.04 ? 'bad' : ''), ...(s.dyn.lagRms != null ? [cell('Lag RMS', (s.dyn.lagRms * 1000).toFixed(1), ' mm')] : []), cell('Peak torque', s.dyn.tauPeak.toFixed(0), ' N·m'), cell('Motors at limit', (s.dyn.sat * 100).toFixed(0), '%', s.dyn.sat > 0.05 ? 'bad' : '')] : []),
+    ...($('#a3-task').value === 'eight' && s.track && !s.dyn ? [cell('Tracking RMS', (s.track.rms * 1000).toFixed(1), ' mm', s.track.rms < 0.005 ? 'good' : s.track.rms > 0.02 ? 'bad' : ''), cell('Worst', (s.track.max * 1000).toFixed(1), ' mm'), cell('Joints at speed limit', s.vmax ? Math.round(s.sat * 100) : '—', s.vmax ? '%' : '')] : []),
     ...($('#a3-task').value === 'pick' && s.pick ? [cell('Stage', s.pick.stage), cell('Cubes placed', s.pick.placed, '', 'good'), cell('Cycle time', s.pick.cycle ? s.pick.cycle.toFixed(1) : '—', ' s'), cell('Planning', s.pick.planMs.toFixed(0), ' ms total'), cell('Collision frames', s.pick.coll, '', s.pick.coll ? 'bad' : 'good'), cell('Retries', s.pick.fails, '', s.pick.fails ? '' : 'good')] : []),
     ...($('#a3-task').value === 'plan' && s.plan ? (s.plan.msg && !s.plan.nodes ? [cell('Planner', s.plan.msg, '', 'bad')] : [cell('Tree nodes', s.plan.nodes.toLocaleString()), cell('Plan time', s.plan.ms.toFixed(0), 'ms'), cell('Joint path', s.plan.ok ? `${s.plan.raw.toFixed(1)} → ${s.plan.len.toFixed(1)}` : 'failed', s.plan.ok ? ' rad' : '', s.plan.ok ? 'good' : 'bad'), cell('Straight move', s.plan.straightBlocked ? 'collides' : 'clear', '', s.plan.straightBlocked ? 'bad' : '')]) : []),
   ].join('');

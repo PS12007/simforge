@@ -540,10 +540,91 @@ export class Arm3D {
       else if (E && this.tc.object !== this.startMarker) this.startMarker.position.set(...this.P[this.n]);
       this.sync(); return;
     }
+    if (this.opts.dyn && this.opts.dyn !== 'off') { this.tickDyn(dt); if (this.opts.task === 'eight' && this.t > 3) { (this.lagLog ||= []).push(this.lagErr); if (this.lagLog.length > 1800) this.lagLog.shift(); } this.sync(); return; }
+    this.qa = null;
     const q0 = Float64Array.from(this.q);
     for (let k = 0; k < 4; k++) this.ik();
     this.limitJoints(q0, dt);
     this.sync();
+  }
+  // ── Rigid-body dynamics ──────────────────────────────────────────
+  // Each link is a uniform rod from joint i to joint i+1 (mass 8 kg/m + 0.3 kg of motor, radius as drawn).
+  // kin(q): joint origins p, world joint axes a, world link rotations R (pure: doesn't touch this.P).
+  kin(q) {
+    const p = [[0, 0.08, 0]], a = [], Rs = []; let R = [1, 0, 0, 0, 1, 0, 0, 0, 1];
+    for (let i = 0; i < this.n; i++) { a.push(mv(R, this.def.axes[i])); R = mul(R, rot(this.def.axes[i], q[i])); Rs.push(R); const d = mv(R, [0, this.def.len[i], 0]), o = p[i]; p.push([o[0] + d[0], o[1] + d[1], o[2] + d[2]]); }
+    return { p, a, R: Rs };
+  }
+  linkProps() {
+    if (this._lp && this._lp.robot === this.robot) return this._lp;
+    const m = [], Il = [];
+    for (let i = 0; i < this.n; i++) { const L = this.def.len[i], r = this.def.r * (1 - 0.35 * i / this.n) * 0.85, mi = 8 * L + 0.3; m.push(mi); const perp = mi * (3 * r * r + L * L) / 12; Il.push([perp, mi * r * r / 2, perp]); }
+    // motor torque limit: 5× the worst gravity load the joint can ever hold (everything beyond it stretched out sideways)
+    const tmax = m.map((_, i) => { let s = 0, reach = 0; for (let k = i; k < this.n; k++) { s += m[k] * 9.81 * (reach + this.def.len[k] / 2); reach += this.def.len[k]; } return 5 * s + 2; });
+    return (this._lp = { robot: this.robot, m, Il, tmax });
+  }
+  // Recursive Newton–Euler in the world frame. Returns joint torques τ = M(q)·qdd + C(q, qd)·qd + g(q) (g only if grav).
+  rnea(K, qd, qdd, grav = true) {
+    const n = this.n, { m, Il } = this.linkProps(), { p, a, R } = K, add = (u, v) => [u[0] + v[0], u[1] + v[1], u[2] + v[2]], sc = (u, k) => [u[0] * k, u[1] * k, u[2] * k];
+    if (!K.Iw) K.Iw = R.map((Rm, i) => { const d = Il[i], o = new Array(9); for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) o[r * 3 + c] = Rm[r * 3] * d[0] * Rm[c * 3] + Rm[r * 3 + 1] * d[1] * Rm[c * 3 + 1] + Rm[r * 3 + 2] * d[2] * Rm[c * 3 + 2]; return o; });
+    let w = [0, 0, 0], wd = [0, 0, 0], ap = grav ? [0, 9.81, 0] : [0, 0, 0];      // base "accelerates up" at g = gravity on every link
+    const F = [], N = [], C = [];
+    for (let i = 0; i < n; i++) {
+      if (i) { const d = sub(p[i], p[i - 1]); ap = add(ap, add(cross(wd, d), cross(w, cross(w, d)))); }   // joint i origin rides on link i−1
+      const wNew = add(w, sc(a[i], qd[i])); wd = add(add(wd, sc(a[i], qdd[i])), cross(w, sc(a[i], qd[i]))); w = wNew;
+      const c = [(p[i][0] + p[i + 1][0]) / 2, (p[i][1] + p[i + 1][1]) / 2, (p[i][2] + p[i + 1][2]) / 2], r = sub(c, p[i]);
+      const ac = add(ap, add(cross(wd, r), cross(w, cross(w, r))));
+      // world inertia I = R·diag(Il)·Rᵀ, built once per pose and cached on K (the mass matrix calls this n times per pose)
+      const I = K.Iw[i];
+      F.push(sc(ac, m[i])); N.push(add(mv(I, wd), cross(w, mv(I, w)))); C.push(r);
+    }
+    const tau = new Float64Array(n); let f = [0, 0, 0], nn = [0, 0, 0];
+    for (let i = n - 1; i >= 0; i--) {
+      const fi = add(F[i], f), ni = add(add(add(N[i], nn), cross(C[i], F[i])), cross(sub(p[i + 1], p[i]), f));
+      tau[i] = dot(a[i], ni); f = fi; nn = ni;
+    }
+    return tau;
+  }
+  massMatrix(K) { const n = this.n, z = new Float64Array(n), M = []; for (let j = 0; j < n; j++) { const e = new Float64Array(n); e[j] = 1; M.push(Array.from(this.rnea(K, z, e, false))); } return M.map((_, i) => M.map(col => col[i])); }
+  energy(q, qd) { const K = this.kin(q), M = this.massMatrix(K), { m } = this.linkProps(); let ke = 0, pe = 0; for (let i = 0; i < this.n; i++) { for (let j = 0; j < this.n; j++) ke += 0.5 * qd[i] * M[i][j] * qd[j]; pe += m[i] * 9.81 * (K.p[i][1] + K.p[i + 1][1]) / 2; } return ke + pe; }
+  // Torque-controlled arm. IK moves the *desired* pose (qDes) toward the target as before; the real joints (qa, va)
+  // obey M·qdd + h = τ, integrated with 8 substeps per frame (semi-implicit Euler), with a little viscous joint friction.
+  //   pd  : τ = M(q)·(ωn²·e + 2ωn·ė)                 (inertia-shaped PD, no model terms)
+  //   pdg : τ = M(q)·(ωn²·e + 2ωn·ė) + g(q)          (+ gravity compensation)
+  //   ct  : τ = M(q)·(qdd_des + ωn²·e + 2ωn·ė) + h(q, qd)   (computed torque: cancels all the dynamics)
+  tickDyn(dt) {
+    const n = this.n, ctl = this.opts.dyn, wn = 14, bF = 0.4;   // bF: gearbox viscous friction, N·m·s/rad
+    if (!this.qa || this.qa.length !== n || this.dynRobot !== this.robot) { this.dynRobot = this.robot; this.qa = Float64Array.from(this.q); this.va = new Float64Array(n); this.qDes = Float64Array.from(this.q); this.vDes = new Float64Array(n); this.aDes = new Float64Array(n); this.tauLog = []; }
+    // desired motion: IK from the previous desired pose
+    this.q.set(this.qDes); this.fk(); for (let k = 0; k < 4; k++) this.ik();
+    // the desired pose follows the IK answer through a trapezoidal profile per joint: speed ≤ 1 rad/s, acceleration ≤ 4 rad/s²,
+    // braking in time (v ≤ √(2·a·distance)). A step in desired velocity on every joint at once would ask the base motor for
+    // more than its torque limit, and once the base saturates the light chain beyond it flails.
+    const vMaxD = 1, aMaxD = 4;
+    for (let i = 0; i < n; i++) {
+      const d = this.q[i] - this.qDes[i], vt = Math.sign(d) * Math.min(vMaxD, Math.sqrt(2 * aMaxD * Math.abs(d)), Math.abs(d) / dt);
+      const v = this.vDes[i] + Math.max(-aMaxD * dt, Math.min(aMaxD * dt, vt - this.vDes[i]));
+      this.aDes[i] = (v - this.vDes[i]) / dt; this.vDes[i] = v; this.q[i] = this.qDes[i] + v * dt;
+    }
+    this.fk();
+    this.qDes.set(this.q); const handDes = this.P[n].slice();
+    const sub8 = 16, h = dt / sub8; let tauPeak = 0, tauG = 0; const tau = new Float64Array(n);
+    for (let s8 = 0; s8 < sub8; s8++) {
+      // the mass matrix changes slowly: rebuild it every 4th substep; velocity and gravity terms every substep
+      const K = this.kin(this.qa), z = new Float64Array(n); if (s8 % 4 === 0) this._M = this.massMatrix(K); const M = this._M, bias = this.rnea(K, this.va, z, true), g = ctl === 'pdg' || s8 === 0 ? this.rnea(K, z, z, true) : null;
+      // all three share the same inertia-shaped feedback M·(ωn²·e + 2ωn·ė), so they differ only in the model terms they add:
+      // pd nothing, pdg gravity, ct gravity + Coriolis/centrifugal + the desired acceleration (feed-forward)
+      const u = Array.from({ length: n }, (_, i) => (ctl === 'ct' ? this.aDes[i] : 0) + wn * wn * (this.qDes[i] - this.qa[i]) + 2 * wn * (this.vDes[i] - this.va[i]));
+      for (let i = 0; i < n; i++) { let sm = ctl === 'ct' ? bias[i] : ctl === 'pdg' ? g[i] : 0; for (let j = 0; j < n; j++) sm += M[i][j] * u[j]; tau[i] = sm; }
+      const { tmax } = this.linkProps(); let satN = 0; for (let i = 0; i < n; i++) { if (Math.abs(tau[i]) > tmax[i]) { tau[i] = Math.sign(tau[i]) * tmax[i]; satN++; } } this.tauSat = (this.tauSat || 0) * 0.98 + (satN ? 0.02 : 0);
+      // joint friction is integrated implicitly, (M + h·B)·qdd = τ − h(q, qd) − B·qd: the light tip joints have so little
+      // inertia that explicit friction damping would be faster than the time step and blow up
+      const Mh = M.map((row, i) => row.map((v, j) => i === j ? v + h * bF : v)), rhs = Array.from({ length: n }, (_, i) => tau[i] - bias[i] - bF * this.va[i]), qdd = solve(Mh, rhs);
+      for (let i = 0; i < n; i++) { this.va[i] = Math.max(-30, Math.min(30, this.va[i] + qdd[i] * h)); this.qa[i] += this.va[i] * h; tauPeak = Math.max(tauPeak, Math.abs(tau[i])); }
+      if (g) tauG = Math.max(tauG, ...Array.from(g, Math.abs));
+    }
+    this.tauNow = Float64Array.from(tau); this.tauPeak = tauPeak; this.tauG = tauG;
+    this.q.set(this.qa); this.fk(); const t = this.target.position; this.err = norm(sub([t.x, t.y, t.z], this.P[n])); this.lagErr = norm(sub(handDes, this.P[n]));
   }
   // joint motors: IK gives where each joint should be; with a speed limit the joint gets there at most vmax rad/s,
   // with acceleration ≤ 8·vmax rad/s² and braking in time (v ≤ √(2·a·distance)), so fast or cornering targets lag
@@ -561,5 +642,5 @@ export class Arm3D {
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.fat?.material.resolution.set(w, h); this.guide?.material.resolution.set(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
   frame(dt) { this.tick(dt); this.orbit.update(); this.renderer.render(this.scene, this.cam); }
-  stats() { const te = this.trackErr || []; return { vmax: this.opts.vmax || 0, sat: this.satShare || 0, shape: this.opts.shape || 'eight', track: te.length ? { rms: Math.sqrt(te.reduce((a, e) => a + e * e, 0) / te.length), max: Math.max(...te) } : null, pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
+  stats() { const te = this.trackErr || [], lg = this.lagLog || []; this.dynStats = this.opts.dyn && this.opts.dyn !== 'off' ? { ctl: this.opts.dyn, lag: this.lagErr, lagRms: lg.length ? Math.sqrt(lg.reduce((a, e) => a + e * e, 0) / lg.length) : null, tauPeak: this.tauPeak, tauG: this.tauG, tau: this.tauNow, tmax: this.linkProps().tmax, sat: this.tauSat || 0 } : null; return { dyn: this.dynStats, vmax: this.opts.vmax || 0, sat: this.satShare || 0, shape: this.opts.shape || 'eight', track: te.length ? { rms: Math.sqrt(te.reduce((a, e) => a + e * e, 0) / te.length), max: Math.max(...te) } : null, pick: this.pk ? { stage: this.pk.stage, placed: this.pk.placed, fails: this.pk.fails, planMs: this.pk.planMs, coll: this.pk.coll, relErr: this.pk.relErr, cycle: this.pk.cycleT } : null, holdStart: !!this.holdStart, out: this.outOfReach, reach: this.reach, ori: this.oriErr, plan: this.planStats, n: this.n, name: this.def.name, err: this.err, manip: this.manip, clr: this.minClr, ms: this.ikMs, q: Array.from(this.q), reached: this.reached || 0 }; }
 }
