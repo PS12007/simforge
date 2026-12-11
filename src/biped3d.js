@@ -42,7 +42,7 @@ export function previewGains(zc, Qe = 1, R = 1e-6, N = NPREV) {
 export class Biped3D {
   constructor(host, hooks = {}) {
     this.host = host; this.hooks = hooks; this.rainbow = document.documentElement.dataset.theme === 'rainbow';
-    this.opts = { stepLen: 0.13, T: 0.7, ds: 0.2, zc: 0.62, preview: true, trails: true, clamp: true };
+    this.opts = { stepLen: 0.13, T: 0.7, ds: 0.2, zc: 0.62, preview: true, trails: true, clamp: true, recover: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -116,7 +116,7 @@ export class Biped3D {
   }
   reset() {
     const zc = this.opts.zc; if (!this.gains || this.gains.zc !== zc) this.gains = previewGains(zc);
-    this.t = 0; this.x = [[0, 0, 0], [0, 0, 0]]; this.es = [0, 0]; this.xn = [[0, 0, 0], [0, 0, 0]]; this.esn = [0, 0]; this.falls = 0; this.fell = false; this.recovered = null; this.dev = 0; this.satN = 0; this.demandOut = 0; this.heading = 0;
+    this.t = 0; this.x = [[0, 0, 0], [0, 0, 0]]; this.es = [0, 0]; this.xn = [[0, 0, 0], [0, 0, 0]]; this.esn = [0, 0]; this.falls = 0; this.fell = false; this.recovered = null; this.dev = 0; this.satN = 0; this.demandOut = 0; this.recoveries = 0; this.lastShift = 0; this.keyBase = 0; this.heading = 0;
     this.fh = [{ side: -1, x: 0, y: -HIPW, th: 0 }, { side: 1, x: 0, y: HIPW, th: 0 }];
     this.steps = []; this.landed = { '-1': this.fh[0], '1': this.fh[1] }; this.keys = [[0, 0, 0]]; this.planT = 0; this.walking = false; this.goalPt = null; this.goal.visible = false;
     this.zmp = [0, 0]; this.margin = 0; this.inside = 0; this.samples = 0; this.minMargin = Infinity; this.tips = 0; this.tipNow = false; this.nSteps = 0; this.dist = 0; this.log = []; this.pushT = null;
@@ -142,7 +142,7 @@ export class Biped3D {
       const f = { side, x: sup.x + len * Math.cos(th) - 2 * side * HIPW * Math.sin(th), y: sup.y + len * Math.sin(th) + 2 * side * HIPW * Math.cos(th), th };
       if (stop) { f.th = sup.th; f.x = sup.x - 2 * side * HIPW * Math.sin(sup.th); f.y = sup.y + 2 * side * HIPW * Math.cos(sup.th); }
       const s = this.planT, T = o.T, Tds = o.ds * o.T;
-      this.fh.push(f); this.steps.push({ s, T, Tds, from: prev, sup, to: f });
+      this.fh.push(f); this.steps.push({ s, T, Tds, from: prev, sup, to: f, k0: this.keys.length + (this.keyBase || 0), fhLen: this.fh.length });
       this.keys.push([s + Tds, sup.x, sup.y], [s + T, sup.x, sup.y]); this.planT = s + T;
       if (stop) { this.walking = false; const m = [(sup.x + f.x) / 2, (sup.y + f.y) / 2]; this.keys.push([this.planT + Tds, m[0], m[1]]); this.planT += Tds; this.goalPt = null; this.goal.visible = false; this.hooks.arrived?.(); }
     }
@@ -169,6 +169,7 @@ export class Biped3D {
   integrate(x, u) { return x.map((xx, k) => [xx[0] + DT * xx[1] + DT * DT / 2 * xx[2] + DT ** 3 / 6 * u[k], xx[1] + DT * xx[2] + DT * DT / 2 * u[k], xx[2] + DT * u[k]]); }
   tick() {
     const zc = this.opts.zc; this.ensurePlan(this.t + NPREV * DT + 1);
+    if (this.pushT != null && this.t - this.pushT < 1.5) this.recoverStep();
     const refs = []; for (let j = 1; j <= NPREV; j++) refs.push(this.zmpRef(this.t + j * DT)); const p0 = this.zmpRef(this.t);
     const u = this.servo(this.x, this.es, refs, p0), un = this.servo(this.xn, this.esn, refs, p0);
     // the ZMP this jerk would produce, and the support polygon it has to stay in
@@ -183,7 +184,26 @@ export class Biped3D {
     if (!this.fell && this.dev > 0.15) { this.fell = true; this.falls++; this.fellT = this.t; this.hooks.fell?.(); }
     if (this.fell && this.t - this.fellT > 1.2) { this.x = this.xn.map(r => r.slice()); this.es = this.esn.slice(); this.fell = false; }   // stand it back up on its nominal path
     while (this.steps.length > 6 && this.steps[0].done) this.steps.shift();
-    while (this.keys.length > 3 && this.keys[1][0] < this.t - 5) this.keys.shift();
+    while (this.keys.length > 3 && this.keys[1][0] < this.t - 5) { this.keys.shift(); this.keyBase = (this.keyBase || 0) + 1; }
+  }
+  // Capture-point stepping. The capture point ξ = c + ċ/ω is where the body would have to put its ZMP to come to rest;
+  // under a fixed ZMP p it runs away as ξ(t) = p + (ξ₀ − p)·e^{ω t}. After a push the real ξ differs from the unpushed
+  // shadow's, so the next step that has not left the ground yet (or only just has) is moved by the difference predicted
+  // at its landing time, and every later step is re-planned from there.
+  recoverStep() {
+    if (!this.opts.recover || !this.walking) return;
+    const w = Math.sqrt(G / this.opts.zc), xi = [0, 1].map(k => this.x[k][0] + this.x[k][1] / w), xin = [0, 1].map(k => this.xn[k][0] + this.xn[k][1] / w);
+    if (Math.hypot(xi[0] - xin[0], xi[1] - xin[1]) < 0.02) return;
+    const k = this.steps.findIndex(st => !st.done && !st.adjusted && this.t < st.s + st.Tds + 0.25 * (st.T - st.Tds)); if (k < 0) return;
+    const st = this.steps[k], gain = this.opts.capGain ?? 2, cap = 0.18;
+    let d = [0, 1].map(i => (xi[i] - xin[i]) * gain), m = Math.hypot(...d); if (m > cap) d = d.map(v => v / m * cap);
+    const to = { ...st.to, x: st.to.x + d[0], y: st.to.y + d[1] };
+    // keep the swing foot on its own side of the stance foot (no crossing): at least 12 cm apart sideways
+    const lx = -Math.sin(st.sup.th), ly = Math.cos(st.sup.th), lat = (to.x - st.sup.x) * lx + (to.y - st.sup.y) * ly, need = to.side * Math.max(to.side * lat, 0.12);
+    to.x += (need - lat) * lx; to.y += (need - lat) * ly;
+    // truncate the plan after this step and let the planner continue from the new foothold
+    this.fh.length = st.fhLen - 1; this.fh.push(to); st.to = to; st.adjusted = true; this.steps.length = k + 1;
+    this.keys.length = st.k0 - (this.keyBase || 0) + 2; this.planT = st.s + st.T; this.recoveries = (this.recoveries || 0) + 1; this.lastShift = Math.hypot(...d);
   }
   closestOn(p, H) {
     let best = null, bd = Infinity;
@@ -263,7 +283,7 @@ export class Biped3D {
   setZc(zc) { this.opts.zc = zc; this.gains = previewGains(zc); this.es = [0, 0]; this.esn = [0, 0]; }
   stats() {
     const L = this.log, w = L.length > 50 ? L.slice(-300) : L, terr = w.length ? Math.sqrt(w.reduce((s, r) => s + (r[1] - r[3]) ** 2 + (r[2] - r[4]) ** 2, 0) / w.length) : 0;
-    return { dof: 16, steps: this.nSteps, walking: this.walking || this.t < this.planT, speed: this.t > 0 ? this.dist / Math.max(1, this.t) : 0, margin: this.margin, minMargin: this.minMargin, inside: this.samples ? this.inside / this.samples : 1, tips: this.tips, track: terr, ikErr: this.ikErr, pushed: this.pushT != null, recovered: this.recovered, pushFell: this.pushT != null && this.falls > (this.fallsAtPush || 0), falls: this.falls, sat: this.samples ? this.satN / this.samples : 0, dev: this.dev, t: this.t, log: this.log, zc: this.opts.zc, preview: this.opts.preview };
+    return { dof: 16, steps: this.nSteps, walking: this.walking || this.t < this.planT, speed: this.t > 0 ? this.dist / Math.max(1, this.t) : 0, margin: this.margin, minMargin: this.minMargin, inside: this.samples ? this.inside / this.samples : 1, tips: this.tips, track: terr, ikErr: this.ikErr, pushed: this.pushT != null, recovered: this.recovered, pushFell: this.pushT != null && this.falls > (this.fallsAtPush || 0), falls: this.falls, recoveries: this.recoveries, lastShift: this.lastShift, sat: this.samples ? this.satN / this.samples : 0, dev: this.dev, t: this.t, log: this.log, zc: this.opts.zc, preview: this.opts.preview };
   }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
 }
