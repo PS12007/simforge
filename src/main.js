@@ -1368,7 +1368,34 @@ function snakeTele() {
     cell('Goals reached', s.goals, s.lastGoalTime ? ' · last ' + s.lastGoalTime.toFixed(1) + ' s' : ''), cell('Net force left', (s.residual * 100).toPrecision(1), '% of friction', s.residual < 1e-3 ? 'good' : 'bad')].join('');
 }
 const sv = (id, f) => { const el = $('#' + id); el.oninput = () => { $('#' + id + '-v').textContent = f(+el.value); if (snake) { snake.opts[id.slice(2)] = +el.value; } }; };
-sv('s-amp', v => (v * 57.3).toFixed(0) + '°'); sv('s-waves', v => v.toFixed(1)); sv('s-freq', v => v.toFixed(1) + ' Hz'); sv('s-ratio', v => String(v));
+sv('s-amp', v => (v * 57.3).toFixed(0) + '°'); sv('s-waves', v => v.toFixed(1)); for (const id of ['s-amp', 's-waves']) $('#' + id).addEventListener('input', () => GM.res && drawGaitMap()); sv('s-freq', v => v.toFixed(1) + ' Hz'); sv('s-ratio', v => String(v));
+// gait map: amplitude (x) × waves on the body (y), coloured by speed or efficiency; sequential light → deep ramp
+const GM = { AMP: Array.from({ length: 12 }, (_, i) => 0.1 + i * 0.1), WAV: Array.from({ length: 12 }, (_, i) => 0.4 + i * 0.22), res: null, metric: 'bl' };
+function drawGaitMap() {
+  const cv = $('#s-map'), c = cv.getContext('2d'), W = cv.width, H = cv.height, L = 70, B = 46, T = 34, R = 96, nx = GM.AMP.length, ny = GM.WAV.length, cw = (W - L - R) / nx, ch = (H - T - B) / ny;
+  const rainbow = document.documentElement.dataset.theme === 'rainbow'; c.clearRect(0, 0, W, H);
+  const vals = GM.res ? GM.res.flat().filter(Boolean).map(r => r[GM.metric]) : [], hi = vals.length ? Math.max(...vals) : 1;
+  const col = f => rainbow ? `hsl(${260 - f * 200} 80% ${92 - f * 45}%)` : `hsl(${205 + f * 20} ${55 + f * 35}% ${96 - f * 58}%)`;
+  let best = null;
+  for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { const r = GM.res && GM.res[i][j], x = L + i * cw, y = H - B - (j + 1) * ch;
+    c.fillStyle = r ? col(Math.max(0, r[GM.metric]) / hi) : '#f1f5f9'; c.fillRect(x + 1, y + 1, cw - 2, ch - 2); if (r && (!best || r[GM.metric] > best.v)) best = { i, j, v: r[GM.metric] }; }
+  if (best) { const x = L + best.i * cw, y = H - B - (best.j + 1) * ch; c.strokeStyle = '#0b1220'; c.lineWidth = 2; c.strokeRect(x + 2, y + 2, cw - 4, ch - 4); }
+  if (snake) { const fx = (snake.opts.amp - GM.AMP[0]) / (GM.AMP[nx - 1] - GM.AMP[0]), fy = (snake.opts.waves - GM.WAV[0]) / (GM.WAV[ny - 1] - GM.WAV[0]);
+    if (fx >= -0.05 && fx <= 1.05 && fy >= -0.05 && fy <= 1.05) { c.strokeStyle = '#ec4899'; c.lineWidth = 2.5; c.beginPath(); c.arc(L + (fx * (nx - 1) + 0.5) * cw, H - B - (fy * (ny - 1) + 0.5) * ch, Math.min(cw, ch) * 0.32, 0, 7); c.stroke(); } }
+  c.fillStyle = '#64748b'; c.font = '500 22px "Martian Mono", monospace'; c.textAlign = 'center';
+  for (let i = 0; i < nx; i += 2) c.fillText((GM.AMP[i] * 57.3).toFixed(0) + '°', L + (i + 0.5) * cw, H - B + 28);
+  c.textAlign = 'right'; for (let j = 0; j < ny; j += 2) c.fillText(GM.WAV[j].toFixed(1), L - 8, H - B - (j + 0.5) * ch + 6);
+  // legend bar
+  const lx = W - R + 26; for (let k = 0; k < 100; k++) { c.fillStyle = col(k / 99); c.fillRect(lx, H - B - (k + 1) * (H - T - B) / 100, 18, (H - T - B) / 100 + 1); }
+  c.textAlign = 'left'; c.fillStyle = '#64748b'; c.fillText(hi.toFixed(2), lx - 12, T - 10); c.fillText('0', lx + 2, H - B + 28);
+  $('#s-map-cap').textContent = (GM.metric === 'bl' ? 'speed, body lengths per cycle' : 'efficiency, metres per joule') + ' · amplitude → · waves ↑ · click a cell · ◯ = current' + (best ? ' · best ' + (GM.AMP[best.i] * 57.3).toFixed(0) + '°, ' + GM.WAV[best.j].toFixed(1) + ' waves' : '');
+}
+$('#s-sweep').onclick = () => { if (!snake) return; if (snake.sweepJob) snake.sweepJob.cancel = true; GM.res = GM.AMP.map(() => GM.WAV.map(() => null)); $('#s-map-wrap').hidden = false; $('#s-sweep').disabled = true; const t0 = performance.now();
+  snake.sweep(GM.AMP, GM.WAV, (i, j, r) => { GM.res[i][j] = r; drawGaitMap(); }, () => { $('#s-sweep').disabled = false; GM.ms = performance.now() - t0; toast('Mapped 144 gaits in ' + (GM.ms / 1000).toFixed(1) + ' s'); }); };
+$$('#s-metric button').forEach(b => b.onclick = () => { $$('#s-metric button').forEach(x => x.classList.toggle('on', x === b)); GM.metric = b.dataset.m; if (GM.res) drawGaitMap(); });
+$('#s-map').onclick = e => { if (!snake || !GM.res) return; const cv = $('#s-map'), r = cv.getBoundingClientRect(), x = (e.clientX - r.left) * cv.width / r.width, y = (e.clientY - r.top) * cv.height / r.height, L = 70, B = 46, T = 34, R = 96;
+  const i = Math.floor((x - L) / ((cv.width - L - R) / GM.AMP.length)), j = Math.floor((cv.height - B - y) / ((cv.height - T - B) / GM.WAV.length)); if (i < 0 || j < 0 || i >= GM.AMP.length || j >= GM.WAV.length) return;
+  for (const [id, v] of [['s-amp', GM.AMP[i]], ['s-waves', GM.WAV[j]]]) { $('#' + id).value = v; $('#' + id).oninput(); } drawGaitMap(); };
 $('#s-reset').onclick = () => snake && (snake.reset(), snake.goalPt = null, snake.goal.visible = false);
 $('#s-steer').onchange = e => { if (snake) snake.opts.steer = e.target.checked; };
 $('#s-arrows').onchange = e => { if (snake) snake.opts.arrows = e.target.checked; };

@@ -135,5 +135,24 @@ export class Snake3D {
     const H = this.speedHist, a = H[0], b = H[H.length - 1], dtS = b && a ? b[0] - a[0] : 0, sp = dtS > 0.2 ? Math.hypot(b[1] - a[1], b[2] - a[2]) / dtS : 0, Lb = this.opts.n * this.opts.len;
     return { speed: sp, perCycle: sp / this.opts.freq / Lb, bodyLen: Lb, dist: this.dist, t: this.t, cot: this.dist > 0.01 ? this.work / this.dist : null, gamma: this.gamma || 0, residual: this.residual || 0, goals: this.goalsReached, lastGoalTime: this.lastGoalTime, goal: !!this.goalPt, dof: this.opts.n - 1 };
   }
+  // Run one gait headlessly (same physics, no steering, no rendering). Speed is the centre-of-mass chord from the end of
+  // the first wave cycle (start-up transient skipped) to the end, in body lengths per cycle; efficiency is metres per joule.
+  evalGait(amp, waves, cycles = 4, dt = 1 / 120) {
+    const sim = Object.create(Snake3D.prototype); sim.opts = { ...this.opts, amp, waves }; sim.gamma = 0;
+    const T = 1 / sim.opts.freq, Lb = sim.opts.n * sim.opts.len; let q = [0, 0, 0], t = 0, work = 0, c1 = null;
+    while (t < T * (cycles + 1)) {
+      const ph = sim.phis(t), ph1 = sim.phis(t + 1e-4), phd = ph.map((v, i) => (ph1[i] - v) / 1e-4), qd = sim.bodyRate(q, ph, phd);
+      if (t >= T) { if (!c1) c1 = sim.com(sim.centers(q, ph)); work += sim.wrench(q, ph, qd, phd).Pw * dt; }
+      q = q.map((v, k) => v + qd[k] * dt); t += dt;
+    }
+    const c2 = sim.com(sim.centers(q, sim.phis(t))), d = Math.hypot(c2[0] - c1[0], c2[1] - c1[1]);
+    return { bl: d / cycles / Lb, eff: work > 1e-9 ? d / work : 0 };
+  }
+  // amplitude × waves grid, filled a few cells per animation frame; onCell(i, j, r) after each, onDone() at the end
+  sweep(AMP, WAV, onCell, onDone) {
+    const job = this.sweepJob = { cancel: false }; let k = 0; const total = AMP.length * WAV.length;
+    const run = () => { if (job.cancel) return; const t0 = performance.now(); while (k < total && performance.now() - t0 < 30) { const i = k % AMP.length, j = (k / AMP.length) | 0; onCell(i, j, this.evalGait(AMP[i], WAV[j])); k++; } if (k < total) requestAnimationFrame(run); else onDone(); };
+    requestAnimationFrame(run);
+  }
   resize() { const w = this.host.clientWidth, h = this.host.clientHeight; if (!w || !h) return; this.renderer.setSize(w, h); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); }
 }

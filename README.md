@@ -140,6 +140,11 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
     - **Friction ratio:** at ratio 1 the snake goes nowhere, as theory says; speed then rises and saturates.
     - **Amplitude:** best around 29°.
     - **Waves:** more waves trade speed for much less friction work.
+  - **Gait map** ("Map the gaits"): 144 gaits (amplitude 6–63° × 0.4–2.8 waves on the body) simulated headlessly with the same physics, 4 wave cycles each after skipping the first. Shown as a heatmap of speed or efficiency (metres per joule of friction work); click a cell to use that gait.
+    - **Cost:** about 7 s in the browser, run in slices so the page stays responsive.
+    - **Fastest (friction ratio 8, 0.8 Hz):** small amplitude with few waves: 17° and 0.4 waves gives 0.62 body lengths per cycle, head-first and turning 0.0° per cycle.
+    - **Most efficient:** the smallest amplitude with the most waves (6°, 2.8 waves): it barely moves but wastes almost nothing.
+    - **Sanity check:** the map agrees with the 10 s runs above to 3 decimals (40°, 1.2 waves: 0.333).
   - **Steering:** goals 1.5 m away in 5 directions were all reached, in 5–20 s (20 s for the goal behind the start heading). The first version had the steering sign flipped and wandered 20 m away.
 
  **Corridor reasoning in CBS** (Fleet, after Li et al. 2020). When two robots meet head-on in a one-cell-wide corridor, plain CBS bans one cell at one step per branch, and may need thousands of branches to push one robot all the way back. Instead, CBS now branches once on who goes first.

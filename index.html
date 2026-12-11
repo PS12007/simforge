@@ -255,6 +255,8 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
         <label class="field"><span>Frequency <b id="s-freq-v">0.8 Hz</b></span><input type="range" id="s-freq" min="0.2" max="2" step="0.1" value="0.8"></label>
         <label class="field"><span>Friction ratio sideways : along <b id="s-ratio-v">8</b></span><input type="range" id="s-ratio" min="1" max="30" step="0.5" value="8"></label>
         <div class="telemetry" id="s-tele"></div>
+        <div class="row gap wrap"><button class="btn" id="s-sweep" title="Simulate 144 gaits (amplitude × waves) with the current frequency and friction">Map the gaits</button><div class="seg" id="s-metric"><button data-m="bl" class="on">Speed</button><button data-m="eff" title="Metres travelled per joule of friction work">Efficiency</button></div></div>
+        <div class="scope-wrap" id="s-map-wrap" hidden><canvas id="s-map" width="600" height="380"></canvas><div class="scope-cap" id="s-map-cap">amplitude → · waves on the body ↑ · click a cell to use that gait · ◯ = current</div></div>
       </div>
       <div id="arm3l-ui" hidden>
         <p class="lede">Add a third link and a pose needs <b>three angles</b>, so configuration space becomes a <b>cube</b> (θ1, θ2, θ3) whose opposite faces are glued together. Each disc becomes a coloured 3D blob in it; beyond the faint planes (|θ2| or |θ3| over 150°) the links would fold through each other, so those poses are blocked too. A* threads a path through the 72 × 72 × 72 grid (26 neighbours, wrapping). <b>RRT-Connect</b> instead grows two random trees (blue from the start, pink from the goal) until they touch, then shortcuts the result: far fewer nodes, but no promise of the shortest motion. The cube spins until you grab it.</p>
