@@ -82,7 +82,7 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
       <div class="toast" id="toast"></div>
     </div>
     <div class="report" id="report" hidden></div>
-    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="drone3d" hidden><div class="a3-cap">drag to orbit · scroll to zoom · in Hover, drag the pink target</div></div><div id="quad3d" hidden><div class="a3-cap" id="quad-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
+    <div class="armwrap" id="armwrap" hidden><canvas id="armcv"></canvas><div id="arm3l" hidden></div><div id="drone3d" hidden><div class="a3-cap">drag to orbit · scroll to zoom · in Hover, drag the pink target</div></div><div id="quad3d" hidden><div class="a3-cap" id="quad-cap">click the ground to send it there · shift-click adds waypoints · drag to orbit</div></div><div id="arm3d" hidden><div class="a3-cap" id="a3-cap">click a sphere to move it · click the target to grab it back · orbit · scroll to zoom</div></div></div>
     <div class="titleblock" id="titleblock">
       <div class="tb-cell tb-title"><small>Drawing</small><b id="tb-name">Warehouse</b></div>
       <div class="tb-cell"><small>No.</small><b id="tb-code">W-03</b></div>
@@ -246,7 +246,12 @@ window.SF_PAL = { paper: "#ffffff", wall: "#e3ebf4", hi: "#ffffff", rule: "#dbe5
 
     <section data-for="arm" hidden>
       <h2>Arm <em>configuration space</em></h2>
-      <div class="seg arm-view" id="arm-view"><button data-v="2d" class="on" title="2-link arm in configuration space">Planar</button><button data-v="3d" title="6–20 DOF serial arm">3D arm</button><button data-v="quad" title="12-DOF quadruped">Walker</button><button data-v="drone" title="Quadcopter with cascaded flight control">Drone</button></div>
+      <div class="seg arm-view" id="arm-view"><button data-v="2d" class="on" title="2-link arm in configuration space">Planar</button><button data-v="3l" title="3-link planar arm: its C-space is a 3D cube">3-link</button><button data-v="3d" title="6–20 DOF serial arm">3D arm</button><button data-v="quad" title="12-DOF quadruped">Walker</button><button data-v="drone" title="Quadcopter with cascaded flight control">Drone</button></div>
+      <div id="arm3l-ui" hidden>
+        <p class="lede">Add a third link and a pose needs <b>three angles</b>, so configuration space becomes a <b>cube</b> (θ1, θ2, θ3) whose opposite faces are glued together. Each disc becomes a coloured 3D blob in it; beyond the faint planes (|θ2| or |θ3| over 150°) the links would fold through each other, so those poses are blocked too. A* threads a path through the 72 × 72 × 72 grid (26 neighbours, wrapping). The cube spins until you grab it.</p>
+        <div class="row gap wrap"><button class="btn primary" id="a3l-plan">Plan &amp; move</button><button class="btn" id="a3l-rand">New obstacles</button><button class="btn" id="a3l-add">+ Disc</button><button class="btn" id="a3l-swap">Swap ⇄</button></div>
+        <div class="telemetry" id="a3l-tele"></div>
+      </div>
       <div id="arm2d-ui">
       <p class="lede">A two-joint arm (1.0 m + 0.8 m). Its pose is just two angles, so <b>every pose is one point</b> in the square on the right. The coloured blobs there are all the poses where the arm would hit the matching disc. Planning the arm's motion becomes plain path-finding through that picture.</p>
       <div class="row gap wrap">

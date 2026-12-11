@@ -755,3 +755,10 @@ dialog::backdrop { background: rgba(225,235,246,.7); backdrop-filter: blur(2px);
 #a3-joints, #q-joints, #d-motors, #d-K { width: 100%; height: 110px; display: block; }
 
 .field.dim, .check.dim { opacity: .45; }
+
+#arm3l { position: absolute; inset: 0; display: flex; gap: 16px; align-items: center; padding: 0 8px; background: radial-gradient(120% 90% at 70% 0%, #ffffff 0%, #eef6fd 55%, #dfeaf6 100%); }
+#arm3l canvas { position: static; inset: auto; }
+#arm3l .a3l-ws { flex: none; touch-action: none; background: #fff; border: 1px solid var(--rule, #dbe5f0); border-radius: 10px; }
+#arm3l .a3l-cs { position: relative; flex: 1; height: 100%; min-width: 0; }
+#arm3l .a3l-cs canvas { display: block; }
+[data-theme="rainbow"] #arm3l { background: radial-gradient(70% 60% at 15% 0%, rgba(125, 211, 252, .35), transparent 70%), radial-gradient(60% 60% at 90% 5%, rgba(240, 171, 252, .35), transparent 70%), #fbfdff; }
