@@ -1399,7 +1399,9 @@ async function setDrone() {
   if (!drone) { droneLoading = droneLoading || import('./drone3d.js').then(mod => { drone = new mod.Drone3D($('#drone3d')); }); await droneLoading; }
   drone.resize();
 }
-$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); for (const id of ['#d-swarm-ui', '#d-swarm-ui2', '#d-swarm-ui3', '#d-swarm-ui4']) $(id).hidden = b.dataset.t !== 'swarm'; if (drone) { drone.setTask(b.dataset.t); if (b.dataset.t !== 'swarm' && drone.placeMode) $('#d-place').click(); } });
+$$('#d-task button').forEach(b => b.onclick = () => { $$('#d-task button').forEach(x => x.classList.toggle('on', x === b)); for (const id of ['#d-swarm-ui', '#d-swarm-ui2', '#d-swarm-ui3', '#d-swarm-ui4']) $(id).hidden = b.dataset.t !== 'swarm'; $('#d-race-ui').hidden = $('#d-race-hint').hidden = b.dataset.t !== 'race'; if (drone) { drone.setTask(b.dataset.t); if (b.dataset.t !== 'swarm' && drone.placeMode) $('#d-place').click(); } });
+$$('#d-pace button').forEach(b => b.onclick = () => { $$('#d-pace button').forEach(x => x.classList.toggle('on', x === b)); if (drone) { drone.opts.pace = b.dataset.p; drone.reset(); } });
+$('#d-course-reset').onclick = () => drone && drone.resetCourse();
 $$('#d-form button').forEach(b => b.onclick = () => { $$('#d-form button').forEach(x => x.classList.toggle('on', x === b)); if (drone && drone.swarm) { drone.setFormation(b.dataset.f); drone.formT = 0; drone.formIdx = Math.max(0, ['ring', 'helix', 'sphere', 'wave', 'wall'].indexOf(b.dataset.f)); } });
 $$('#d-n button').forEach(b => b.onclick = () => { $$('#d-n button').forEach(x => x.classList.toggle('on', x === b)); if (drone) { drone.opts.swarmN = +b.dataset.n; if (drone.opts.task === 'swarm') { drone.initSwarm(); drone.setFormation('ring'); } } });
 const spell = () => { if (!drone || !drone.swarm) return; const t = $('#d-text').value.trim().toUpperCase().slice(0, 6); if (!t) return; $('#d-cycle').checked = false; drone.opts.cycle = false; if (!drone.setText(t)) toast('Nothing to draw'); };
@@ -1438,7 +1440,8 @@ function droneTele() {
     cell('Tilt', (s.tilt * 180 / Math.PI).toFixed(1), '°'), cell('Thrust / weight', s.tw.toFixed(2)), cell('Motors at limit', (s.sat * 100).toFixed(1), '%', s.sat > 0.05 ? 'bad' : ''),
     cell('Speed', s.speed.toFixed(2), ' m/s'), cell('Wind', s.wind.toFixed(1), ' m/s'),
     ...(s.lqr ? [cell('Gain solve', s.lqr.ms.toFixed(0), ' ms'), cell('Closed-loop ρ', s.lqr.rho.toFixed(4), '', s.lqr.rho < 1 ? 'good' : 'bad')] : []),
-    ...(s.task === 'race' ? [cell('Rings', s.hits, ` hit · ${s.misses} missed`, s.misses ? 'bad' : 'good')] : []),
+    ...(s.task === 'race' ? [cell('Rings', s.hits, ` hit · ${s.misses} missed`, s.misses ? 'bad' : 'good'), cell('Lap time', (s.pace === 'planned' && s.prof ? s.prof.lap : drone.rings.length / (drone.opts.speed * 0.55)).toFixed(2), ' s'), cell('Laps', s.laps),
+      ...(s.pace === 'planned' && s.prof ? [cell('Planned speed', s.prof.vmin.toFixed(1) + '–' + s.prof.vmax.toFixed(1), ' m/s'), cell('Course', s.prof.len.toFixed(1), ' m')] : [])] : []),
   ].join('');
   if (s.lqr && !$('#d-K-wrap').hidden && drone._kDrawn !== s.lqr.K) { drawK(s.lqr.K); drone._kDrawn = s.lqr.K; }
   const cv = $('#d-motors'), c = cv.getContext('2d'), W = cv.width, Hh = cv.height - 16, rainbow = document.documentElement.dataset.theme === 'rainbow';

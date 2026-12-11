@@ -60,7 +60,7 @@ function catmull(P, u) { // closed Catmull-Rom through P, u in [0, P.length)
 
 export class Drone3D {
   constructor(host) {
-    this.host = host; this.opts = { ctrl: 'pid', payload: false, swarmN: 12, cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
+    this.host = host; this.rings = RINGS.map(r => r.slice()); this.opts = { pace: 'planned', ctrl: 'pid', payload: false, swarmN: 12, cycle: true, assign: 'smart', bw: 4.5, task: 'eight', speed: 0.7, wind: false, integral: true, ff: true, trail: true, vectors: true };
     const R = this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
     R.setPixelRatio(Math.min(2, devicePixelRatio)); R.shadowMap.enabled = true; R.shadowMap.type = THREE.PCFSoftShadowMap; R.toneMapping = THREE.ACESFilmicToneMapping;
     host.appendChild(R.domElement);
@@ -100,6 +100,12 @@ export class Drone3D {
       const ray = new THREE.Raycaster(), ptr = new THREE.Vector2(), plane = new THREE.Plane(V(0, 1, 0), 0), hit = V(); let down = null;
       R.domElement.addEventListener('pointerdown', e => { down = [e.clientX, e.clientY]; });
       R.domElement.addEventListener('pointerup', e => {
+        if (this.opts.task === 'race' && down && Math.hypot(e.clientX - down[0], e.clientY - down[1]) <= 4 && !this.tc.dragging) {
+          const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
+          // the ring tube is only 1.4 cm thick: count a click anywhere within 26 cm of a gate's centre, nearest to the camera first
+          let best = null, bt = Infinity; this.rings.forEach((c, k) => { const q = V(...c); if (ray.ray.distanceToPoint(q) < 0.26) { const t = q.sub(ray.ray.origin).dot(ray.ray.direction); if (t > 0 && t < bt) { bt = t; best = k; } } });
+          this.selectGate(best); return;
+        }
         if (!this.placeMode || this.opts.task !== 'swarm' || !down || Math.hypot(e.clientX - down[0], e.clientY - down[1]) > 4) return;
         const r = R.domElement.getBoundingClientRect(); ptr.set((e.clientX - r.left) / r.width * 2 - 1, -(e.clientY - r.top) / r.height * 2 + 1); ray.setFromCamera(ptr, this.cam);
         // a pole is hit if the ray passes within its radius anywhere along its height; otherwise use the floor point
@@ -110,7 +116,9 @@ export class Drone3D {
       });
     }
     this.tc = new TransformControls(this.cam, R.domElement); this.tc.setSize(0.7); this.tc.attach(this.target);
-    this.tc.addEventListener('dragging-changed', e => { this.orbit.enabled = !e.value; }); S.add(this.tc.getHelper ? this.tc.getHelper() : this.tc);
+    this.tc.addEventListener('dragging-changed', e => { this.orbit.enabled = !e.value; if (!e.value && this.gateSel != null) { this.prof = null; this.reset(); this.selectGate(this.gateSel); } });
+    this.gateHandle = new THREE.Object3D(); S.add(this.gateHandle); this.gateSel = null;
+    this.tc.addEventListener('objectChange', () => { if (this.gateSel == null || this.tc.object !== this.gateHandle) return; const q = this.gateHandle.position; q.x = Math.max(-2.6, Math.min(2.6, q.x)); q.y = Math.max(0.5, Math.min(2.3, q.y)); q.z = Math.max(-2.6, Math.min(2.6, q.z)); this.rings[this.gateSel] = [q.x, q.y, q.z]; this.buildScene(); }); S.add(this.tc.getHelper ? this.tc.getHelper() : this.tc);
     this.trailN = 600; this.trailPos = new Float32Array(this.trailN * 3); this.trailCol = new Float32Array(this.trailN * 3); this.trailK = 0;
     const tg = new THREE.BufferGeometry(); tg.setAttribute('position', new THREE.BufferAttribute(this.trailPos, 3)); tg.setAttribute('color', new THREE.BufferAttribute(this.trailCol, 3)); tg.setDrawRange(0, 0);
     this.trail = new THREE.Line(tg, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.9 })); this.trail.frustumCulled = false; S.add(this.trail);
@@ -128,23 +136,30 @@ export class Drone3D {
     this.seed = seed; this.t = 0; this.tt = 0; this.u = 0;
     if (this.opts.task === 'hover') this.target.position.set(0, 1.2, 0);
     const r = this.ref(0); this.p = r.p.clone(); this.v = r.v.clone(); this.q = new THREE.Quaternion(); this.w = V(); this.f = [1, 1, 1, 1].map(() => M * G / 4);
-    this.ei = V(); this.wind = V(); this.errs = []; this.sat = []; this.laps = 0; this.hits = 0; this.misses = 0; this.ringFlash = RINGS.map(() => null); this.lastIdx = 0; this.maxErr = 0;
+    this.ei = V(); this.wind = V(); this.errs = []; this.sat = []; this.laps = 0; this.hits = 0; this.misses = 0; this.ringFlash = this.rings.map(() => null); this.lastIdx = 0; this.maxErr = 0;
     this.trailK = 0; this.trail.geometry.setDrawRange(0, 0); this.Fd = V(0, M * G, 0);
     this.buildScene();
   }
-  setTask(t) { this.opts.task = t; this.reset(); if (t === 'swarm') { this.initSwarm(); this.setFormation('ring'); this.cam.position.set(2.6, 2.3, 3.1); this.orbit.target.set(0, 1.25, 0); } else this.cam.position.copy(this.orbit.target).add(V(2.1, 0.6, 2.5)); }
+  selectGate(k) {
+    this.gateSel = k; const h = this.tc.getHelper ? this.tc.getHelper() : this.tc;
+    if (k == null) { this.tc.attach(this.target); h.visible = this.opts.task === 'hover'; this.tc.enabled = this.opts.task === 'hover'; return; }
+    this.gateHandle.position.set(...this.rings[k]); this.tc.attach(this.gateHandle); this.tc.enabled = true; h.visible = true;
+  }
+  resetCourse() { this.rings = RINGS.map(r => r.slice()); this.prof = null; this.reset(); this.selectGate(null); }
+  setTask(t) { this.gateSel = null; this.tc.attach(this.target); this.opts.task = t; this.reset(); if (t === 'swarm') { this.initSwarm(); this.setFormation('ring'); this.cam.position.set(2.6, 2.3, 3.1); this.orbit.target.set(0, 1.25, 0); } else this.cam.position.copy(this.orbit.target).add(V(2.1, 0.6, 2.5)); }
   buildScene() {
-    const t = this.opts.task, h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'hover'; if (this.swarmGroup) this.swarmGroup.visible = t === 'swarm'; this.tc.enabled = t === 'hover'; this.target.visible = true;
-    this.ringGroup.clear();
+    const t = this.opts.task, h = this.tc.getHelper ? this.tc.getHelper() : this.tc; h.visible = t === 'hover' || (t === 'race' && this.gateSel != null); if (this.swarmGroup) this.swarmGroup.visible = t === 'swarm'; this.tc.enabled = h.visible; this.target.visible = true;
+    this.ringGroup.traverse(o => { if (o.geometry) o.geometry.dispose(); }); this.ringGroup.clear();
     const pts = [];
     if (t === 'race') {
-      RINGS.forEach((c, i) => {
-        const a = catmull(RINGS, i - 0.01), b = catmull(RINGS, i + 0.01), dir = V(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
+      const RG = this.rings;
+      RG.forEach((c, i) => {
+        const a = catmull(RG, i - 0.01), b = catmull(RG, i + 0.01), dir = V(b[0] - a[0], b[1] - a[1], b[2] - a[2]).normalize();
         const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.014, 12, 56), new THREE.MeshStandardMaterial({ color: 0x38bdf8, emissive: 0x38bdf8, emissiveIntensity: 1.5, toneMapped: false }));
-        ring.position.set(...c); ring.quaternion.setFromUnitVectors(V(0, 0, 1), dir); this.ringGroup.add(ring);
+        ring.position.set(...c); ring.quaternion.setFromUnitVectors(V(0, 0, 1), dir); ring.userData.gate = i; this.ringGroup.add(ring);
         const post = new THREE.Mesh(new THREE.CylinderGeometry(0.008, 0.008, c[1] - 0.22, 8), new THREE.MeshStandardMaterial({ color: 0xcbd5e1 })); post.position.set(c[0], (c[1] - 0.22) / 2, c[2]); this.ringGroup.add(post);
       });
-      for (let k = 0; k <= 240; k++) pts.push(...catmull(RINGS, k / 240 * RINGS.length));
+      for (let k = 0; k <= 240; k++) pts.push(...catmull(RG, k / 240 * RG.length));
     } else if (t === 'eight') for (let k = 0; k <= 240; k++) { const r = this.ref(k / 240 * 2 * Math.PI / this.omega()); pts.push(r.p.x, r.p.y, r.p.z); }
     this.refLine.visible = pts.length > 0;
     if (pts.length) { this.refLine.geometry.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3)); this.refLine.computeLineDistances(); this.refLine.geometry.computeBoundingSphere(); }
@@ -159,9 +174,41 @@ export class Drone3D {
       return { p: V(1.6 * s, 1.2 + 0.25 * s2, 0.8 * s2), v: V(1.6 * w * c, 0.5 * w * c2, 1.6 * w * c2), a: V(-1.6 * w * w * s, -w * w * s2, -3.2 * w * w * s2) };
     }
     // race: constant parameter rate along the closed spline; derivatives by central differences
-    const rate = this.opts.speed * 0.55, u = t * rate, h = 0.01, P = x => V(...catmull(RINGS, ((x % RINGS.length) + RINGS.length) % RINGS.length));
+    const RG = this.rings, n = RG.length, h = 0.01, P = x => V(...catmull(RG, ((x % n) + n) % n));
+    if (this.opts.pace === 'planned') { // speed-planned: time → spline parameter through the precomputed profile
+      const U = x => this.uAt(x), u = U(t), p0 = P(u), pm = P(U(t - h)), pp = P(U(t + h));
+      return { p: p0, v: pp.clone().sub(pm).multiplyScalar(1 / (2 * h)), a: pp.clone().add(pm).sub(p0.clone().multiplyScalar(2)).multiplyScalar(1 / (h * h)), u };
+    }
+    const rate = this.opts.speed * 0.55, u = t * rate;
     const p0 = P(u), pm = P(u - h * rate), pp = P(u + h * rate);
     return { p: p0, v: pp.clone().sub(pm).multiplyScalar(1 / (2 * h)), a: pp.clone().add(pm).sub(p0.clone().multiplyScalar(2)).multiplyScalar(1 / (h * h)), u };
+  }
+  // Speed profile along the closed course: v ≤ vcap, v²·κ ≤ alat (sideways), and v² changes by at most 2·along·ds per step
+  // (forward pass = speeding up, backward pass = braking; repeated around the loop so the seam is consistent).
+  // Then t(s) = ∫ ds / v gives a table that maps race time to the spline parameter.
+  buildProfile() {
+    const RG = this.rings, n = RG.length, K = 160 * n, sp = this.opts.speed, vcap = 1, alat = 1.2, along = 0.6; // limits only set the shape; the profile is rescaled below
+    const P = Array.from({ length: K }, (_, i) => catmull(RG, i / K * n)), d = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+    const ds = P.map((q, i) => d(q, P[(i + 1) % K])), kap = P.map((q, i) => { const a = P[(i - 1 + K) % K], c = P[(i + 1) % K], A = d(a, q), B = d(q, c), C = d(a, c), s2 = (A + B + C) / 2, area = Math.sqrt(Math.max(0, s2 * (s2 - A) * (s2 - B) * (s2 - C))); return 4 * area / Math.max(1e-9, A * B * C); });
+    const v = kap.map(k => Math.min(vcap, Math.sqrt(alat / Math.max(k, 1e-6))));
+    for (let rep = 0; rep < 3; rep++) {
+      for (let i = 0; i < K; i++) { const j = (i + 1) % K; v[j] = Math.min(v[j], Math.sqrt(v[i] * v[i] + 2 * along * ds[i])); }
+      for (let i = K - 1; i >= 0; i--) { const j = (i + 1) % K; v[i] = Math.min(v[i], Math.sqrt(v[j] * v[j] + 2 * along * ds[i])); }
+    }
+    // same lap time as constant pace (n gates / rate): scaling v by c scales the sideways and along-track accelerations by c²,
+    // so the shape still respects the limits' ratios; only the speed distribution along the course differs
+    let T0 = 0; for (let i = 0; i < K; i++) T0 += ds[i] / ((v[i] + v[(i + 1) % K]) / 2);
+    const c = T0 / (n / (sp * 0.55)); for (let i = 0; i < K; i++) v[i] *= c;
+    const T = new Float64Array(K + 1); for (let i = 0; i < K; i++) T[i + 1] = T[i] + ds[i] / ((v[i] + v[(i + 1) % K]) / 2);
+    let L = 0; for (const x of ds) L += x;
+    this.prof = { K, n, T, v, kap, lap: T[K], len: L, vmax: Math.max(...v), vmin: Math.min(...v), sp };
+  }
+  uAt(t) {
+    const P = this.prof && this.prof.sp === this.opts.speed && this.prof.n === this.rings.length ? this.prof : (this.buildProfile(), this.prof);
+    const lap = Math.floor(t / P.lap), tl = t - lap * P.lap, T = P.T; let lo = 0, hi = P.K;
+    while (hi - lo > 1) { const m = (lo + hi) >> 1; if (T[m] <= tl) lo = m; else hi = m; }
+    const f = (tl - T[lo]) / Math.max(1e-9, T[lo + 1] - T[lo]);
+    return lap * P.n + (lo + f) / P.K * P.n;
   }
   step(r = this.ref(this.t), main = true) {
     const dt = DT;
@@ -223,8 +270,8 @@ export class Drone3D {
     this.t += dt;
     // ring gates: score each ring as the reference passes through it
     if (this.opts.task === 'race') {
-      const idx = Math.floor(r.u) % RINGS.length;
-      if (idx !== this.lastIdx) { const k = idx, c = V(...RINGS[k]), d = this.p.distanceTo(c); if (d < 0.22) { this.hits++; this.ringFlash[k] = this.tt; } else { this.misses++; this.ringFlash[k] = -this.tt; } if (k === 0) this.laps++; this.lastIdx = idx; }
+      const idx = Math.floor(r.u) % this.rings.length;
+      if (idx !== this.lastIdx) { const k = idx, c = V(...this.rings[k]), d = this.p.distanceTo(c); if (d < 0.22) { this.hits++; this.ringFlash[k] = this.tt; } else { this.misses++; this.ringFlash[k] = -this.tt; } if (k === 0) this.laps++; this.lastIdx = idx; }
     }
     return r;
   }
@@ -454,7 +501,7 @@ export class Drone3D {
     // rings: flash green-ice on a hit, pink on a miss, fading back
     this.ringGroup.children.filter(o => o.geometry.type === 'TorusGeometry').forEach((ring, k) => {
       const f = this.ringFlash[k], age = f == null ? 99 : this.tt - Math.abs(f), hot = age >= 0 && age < 0.8;
-      const base = rainbow ? new THREE.Color().setHSL((k / RINGS.length + this.tt * 0.05) % 1, 0.85, 0.6) : new THREE.Color(0x38bdf8);
+      const base = rainbow ? new THREE.Color().setHSL((k / this.rings.length + this.tt * 0.05) % 1, 0.85, 0.6) : new THREE.Color(0x38bdf8);
       const col = hot ? (f >= 0 ? new THREE.Color(0x34d399) : new THREE.Color(0xec4899)) : base; ring.material.color.copy(col); ring.material.emissive.copy(col);
       const s = hot ? 1 + 0.25 * (1 - age / 0.8) : 1; ring.scale.set(s, s, s);
     });
@@ -478,6 +525,6 @@ export class Drone3D {
     const E = this.errs.slice(-600), rms = E.length ? Math.sqrt(E.reduce((a, x) => a + x * x, 0) / E.length) : 0, up = V(0, 1, 0).applyQuaternion(this.q);
     return { lqr: this.opts.ctrl === 'lqr' && this.lqr ? { iters: this.lqr.iters, ms: this.lqr.ms, rho: this.lqr.rho, K: this.lqr.K } : null, err: this.err || 0, rms, maxErr: this.maxErr, tilt: Math.acos(Math.max(-1, Math.min(1, up.y))), tw: this.f.reduce((a, b) => a + b, 0) / (M * G), f: this.f.slice(), fmax: FMAX,
       swarm: this.opts.task === 'swarm' && this.swarm ? { gap: this.slotGap, text: this.text, n: this.swarm.length, formation: this.formation, minSep: this.minSep, minSepNow: this.minSepNow, poles: this.poles ? this.poles.length : 0, poleHits: this.poleHits, poleClr: this.poleClr, planLen: this.planLen, naiveLen: this.naiveLen, transitions: this.transitions } : null,
-      sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, task: this.opts.task };
+      sat: this.sat.length ? this.sat.reduce((a, b) => a + b, 0) / this.sat.length : 0, wind: this.wind.length(), speed: this.v.length(), hits: this.hits, misses: this.misses, laps: this.laps, pace: this.opts.pace, prof: this.opts.task === 'race' && this.prof ? { lap: this.prof.lap, len: this.prof.len, vmax: this.prof.vmax, vmin: this.prof.vmin } : null, gateSel: this.gateSel, task: this.opts.task };
   }
 }
