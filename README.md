@@ -162,6 +162,11 @@ Three starters are included: A\*, bidirectional BFS, and a naive potential field
   - **Planning:** A* searches with 26 neighbours and wraps on all axes.
   - **Clicks:** click the workspace to set a goal, shift-click to set a start. Drag discs to move them; double-click one to delete it.
   - **Free regions:** a flood fill labels the separate free regions, so a goal in a different region is reported at once. Seed 11 split into two large regions (129k and 43k cells). Before the labelling, its randomly picked start and goal sat in different regions and A* searched the whole of the start's region before giving up.
+  - **RRT-Connect** (planner switch): two trees grow in continuous joint angles, one from the start (blue) and one from the goal (pink). Edges are checked against the same voxel grid at the points the path steps through. After the trees connect, 300 shortcut passes straighten the path.
+    - **Same 12 layouts, 5 RRT runs each:** 60/60 connected, median 2 ms (worst 63 ms), against A*'s median 137 ms (worst 542 ms).
+    - **Joint travel:** median 1.02× A*'s, worst 2.16×.
+    - **Shorter than A* in 4 layouts** (e.g. 249° vs 267°). A* is optimal only among its 26 grid directions and can't take a straight diagonal; when start and goal see each other directly, RRT connects in one edge.
+    - **Fine re-check of every path:** 0 colliding poses in 107,709.
   - **Measured on 12 random layouts:** 12/12 planned, in 19–516 ms (1.5k–46k cells expanded). The direct move, each joint turning the short way at once, would hit a disc in 10 of the 12. Each path was re-checked at 0.25° steps between cells (10,794 poses, exact disc-to-link distance): 0 collisions, and the closest any link came to a disc was 4.5 cm.
 
  **Hexapod** (Quadruped · 12 / Hexapod · 18 switch): six legs, 18 joints, and the same leg IK, terrain, footholds, pillars and waypoints as the dog. Gaits:

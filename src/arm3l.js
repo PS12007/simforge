@@ -98,7 +98,59 @@ export class Arm3L {
     m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; this.scene.add(m); this.stats.voxels = n;
   }
   // A* on the 3-torus: 26 neighbours, step cost = Euclidean length in cells, heuristic = wrapped Euclidean distance
-  plan() {
+  plan() { this.treeObj && (this.scene.remove(this.treeObj), this.treeObj.geometry.dispose(), this.treeObj = null); return this.method === 'rrt' ? this.planRRT() : this.planAstar(); }
+  // ── RRT-Connect (Kuffner & LaValle 2000) in continuous joint angles, measured in cells; every axis wraps.
+  // Both trees grow toward a random pose; then the other tree greedily extends toward the new node until blocked
+  // or connected. Edges are checked against the same 72³ voxel grid as A*, at the points the path will step
+  // through, so the animated path only ever visits checked cells.
+  planRRT() {
+    const t0 = performance.now(), cs = this.cs, H = N / 2, STEPC = 3, MAXN = 20000;
+    let seed = (this.rrtSeed = (this.rrtSeed || 0) + 1) * 7919 + 13; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const d = (a, b) => { let s2 = 0; for (let k = 0; k < 3; k++) { let x = Math.abs(a[k] - b[k]); x = Math.min(x, N - x); s2 += x * x; } return Math.sqrt(s2); };
+    const delta = (a, b) => [0, 1, 2].map(k => { let x = b[k] - a[k]; if (x > H) x -= N; if (x < -H) x += N; return x; });
+    const cellOf = q => idx(wrap(Math.round(q[0])), wrap(Math.round(q[1])), wrap(Math.round(q[2])));
+    const nSteps = (a, b) => Math.max(1, Math.ceil(Math.max(...delta(a, b).map(Math.abs)) * 2));
+    const edgeFree = (a, b) => { const dl = delta(a, b), n = nSteps(a, b); for (let t = 1; t <= n; t++) if (cs[cellOf([a[0] + dl[0] * t / n, a[1] + dl[1] * t / n, a[2] + dl[2] * t / n])]) return false; return true; };
+    const steer = (a, b) => { const dist = d(a, b); if (dist <= STEPC) return b.slice(); const dl = delta(a, b); return [0, 1, 2].map(k => ((a[k] + dl[k] * STEPC / dist) % N + N) % N); };
+    const T = [{ q: this.start.slice(), par: [-1], nodes: [this.start.slice()] }, { q: this.goal.slice(), nodes: [this.goal.slice()], par: [-1] }];
+    const nearest = (tr, q) => { let bi = 0, bd = Infinity; for (let i = 0; i < tr.nodes.length; i++) { const dd = d(tr.nodes[i], q); if (dd < bd) { bd = dd; bi = i; } } return bi; };
+    const extend = (tr, q) => { const i = nearest(tr, q), qn = steer(tr.nodes[i], q); if (!edgeFree(tr.nodes[i], qn)) return -1; tr.nodes.push(qn); tr.par.push(i); return tr.nodes.length - 1; };
+    let found = null, iters = 0;
+    const sameRegion = this.lab[idx(...this.start)] === this.lab[idx(...this.goal)];
+    if (!cs[idx(...this.start)] && !cs[idx(...this.goal)] && sameRegion) {
+      if (edgeFree(this.start, this.goal)) found = [[0], [0]];
+      for (let a = 0, b = 1; !found && T[0].nodes.length + T[1].nodes.length < MAXN; [a, b] = [b, a]) {
+        iters++; const qr = [rnd() * N, rnd() * N, rnd() * N], ia = extend(T[a], qr); if (ia < 0) continue;
+        const qa = T[a].nodes[ia]; let ib = -1;
+        for (let guard = 0; guard < 200; guard++) { const j = nearest(T[b], qa); if (d(T[b].nodes[j], qa) <= STEPC && edgeFree(T[b].nodes[j], qa)) { ib = j; break; } const k = extend(T[b], qa); if (k < 0) break; if (d(T[b].nodes[k], qa) < 1e-9) { ib = k; break; } }
+        if (ib >= 0) found = a === 0 ? [[ia], [ib]] : [[ib], [ia]];
+      }
+    }
+    let path = null, rawLen = null;
+    if (found) {
+      const chain = (tr, i) => { const out = []; for (; i >= 0; i = tr.par[i]) out.push(tr.nodes[i]); return out; };
+      let P = chain(T[0], found[0][0]).reverse().concat(chain(T[1], found[1][0]));
+      P = P.filter((q, i) => i === 0 || d(q, P[i - 1]) > 1e-9);
+      const L = Q => { let s2 = 0; for (let i = 1; i < Q.length; i++) s2 += d(Q[i - 1], Q[i]); return s2; }; rawLen = L(P);
+      for (let it = 0; it < 300 && P.length > 2; it++) { const i = Math.floor(rnd() * (P.length - 2)), j = i + 2 + Math.floor(rnd() * (P.length - i - 2)); if (j < P.length && edgeFree(P[i], P[j])) P.splice(i + 1, j - i - 1); }
+      this.smoothLen = L(P);
+      path = [this.start.slice()];
+      for (let i = 1; i < P.length; i++) { const a = P[i - 1], dl = delta(a, P[i]), n = nSteps(a, P[i]); for (let t = 1; t <= n; t++) { const c = [0, 1, 2].map(k => wrap(Math.round(a[k] + dl[k] * t / n))), l = path[path.length - 1]; if (c.some((v, k) => v !== l[k])) path.push(c); } }
+      path[path.length - 1] = this.goal.slice();
+    }
+    // tree drawing: one LineSegments for both trees, skipping edges that wrap through a face of the cube
+    const pos = [], col = [], cA = new THREE.Color(0x0ea5e9), cB = new THREE.Color(0xec4899), v = q => this.c2v(q[0], q[1], q[2]);
+    T.forEach((tr, ti) => { const c = ti ? cB : cA; for (let i = 1; i < tr.nodes.length; i++) { const a = tr.nodes[tr.par[i]], b = tr.nodes[i]; if ([0, 1, 2].some(k => Math.abs(a[k] - b[k]) > H)) continue; pos.push(...v(a).toArray(), ...v(b).toArray()); col.push(c.r, c.g, c.b, c.r, c.g, c.b); } });
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    this.treeObj = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.75, depthWrite: false, depthTest: false })); this.treeObj.renderOrder = 2; this.scene.add(this.treeObj);
+    this.path = path;
+    Object.assign(this.stats, { ok: !!path, exp: T[0].nodes.length + T[1].nodes.length, ms: performance.now() - t0, len: path ? this.smoothLen * STEP * 180 / Math.PI : null, raw: rawLen != null ? rawLen * STEP * 180 / Math.PI : null, straight: this.straightClear(), method: 'rrt',
+      why: cs[idx(...this.start)] ? 'start pose collides' : cs[idx(...this.goal)] ? 'goal pose collides' : !sameRegion ? 'goal in another free region' : path ? '' : 'no connection in 20k nodes' });
+    this.cur = this.start.slice(); this.anim = path ? { k: 0, f: 0 } : null; this.trail = [];
+    this.drawPath(); this.draw(); this.hooks.change && this.hooks.change(this);
+  }
+  straightClear() { const cs = this.cs, n = Math.ceil(this.cdist(this.start, this.goal) * 2); for (let t = 1; t < n; t++) { const c = [0, 1, 2].map(q => { let d = this.goal[q] - this.start[q]; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return wrap(Math.round(this.start[q] + d * t / n)); }); if (cs[idx(...c)]) return false; } return true; }
+  planAstar() {
     const t0 = performance.now(), cs = this.cs, s = idx(...this.start), g = idx(...this.goal), G = new Float32Array(N * N * N).fill(Infinity), par = new Int32Array(N * N * N).fill(-1), closed = new Uint8Array(N * N * N), heap = [];
     const [gi, gj, gk] = this.goal, h = (i, j, k) => { const a = Math.abs(i - gi), b = Math.abs(j - gj), c = Math.abs(k - gk); return Math.hypot(Math.min(a, N - a), Math.min(b, N - b), Math.min(c, N - c)); };
     const push = (f, c) => { heap.push([f, c]); let x = heap.length - 1; while (x > 0) { const p = (x - 1) >> 1; if (heap[p][0] <= heap[x][0]) break; [heap[p], heap[x]] = [heap[x], heap[p]]; x = p; } };
@@ -116,7 +168,7 @@ export class Arm3L {
     if (found) { const p = []; for (let c = g; c !== -1; c = par[c]) p.push(un(c)); this.path = p.reverse(); }
     // does the straight move (each joint the short way round) collide?
     let straight = true; { const n = Math.ceil(this.cdist(this.start, this.goal) * 2); for (let t = 1; t < n; t++) { const c = [0, 1, 2].map(q => { let d = this.goal[q] - this.start[q]; if (d > N / 2) d -= N; if (d < -N / 2) d += N; return wrap(Math.round(this.start[q] + d * t / n)); }); if (cs[idx(...c)]) { straight = false; break; } } }
-    Object.assign(this.stats, { ok: found, exp, ms: performance.now() - t0, len: found ? G[g] * STEP * 180 / Math.PI : null, straight, why: cs[s] ? 'start pose collides' : cs[g] ? 'goal pose collides' : this.lab[s] !== this.lab[g] ? 'goal in another free region' : found ? '' : 'no collision-free motion' });
+    Object.assign(this.stats, { method: 'astar', raw: null, ok: found, exp, ms: performance.now() - t0, len: found ? G[g] * STEP * 180 / Math.PI : null, straight, why: cs[s] ? 'start pose collides' : cs[g] ? 'goal pose collides' : this.lab[s] !== this.lab[g] ? 'goal in another free region' : found ? '' : 'no collision-free motion' });
     this.cur = this.start.slice(); this.anim = found ? { k: 0, f: 0 } : null; this.trail = [];
     this.drawPath(); this.draw(); this.hooks.change && this.hooks.change(this);
   }

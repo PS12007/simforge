@@ -1364,10 +1364,11 @@ S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoad
 function arm3lTele() {
   if (!arm3l) return; const s = arm3l.stats, cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
   $('#a3l-tele').innerHTML = [cell('Free poses', (s.free * 100).toFixed(1), '%'), cell('C-space', s.csMs.toFixed(0), ' ms'), cell('Free regions', s.regions),
-    cell('Status', s.ok ? 'path found' : s.why, '', s.ok ? 'good' : 'bad'), cell('A* expanded', s.exp.toLocaleString()), cell('Plan', s.ms.toFixed(0), ' ms'),
-    cell('Joint travel', s.len != null ? s.len.toFixed(0) : '—', '°'), cell('Straight line', s.straight ? 'clear' : 'collides', '', s.straight ? '' : 'bad')].join('');
+    cell('Status', s.ok ? 'path found' : s.why, '', s.ok ? 'good' : 'bad'), cell(s.method === 'rrt' ? 'Tree nodes' : 'A* expanded', s.exp.toLocaleString()), cell('Plan', s.ms.toFixed(0), ' ms'),
+    cell('Joint travel', s.len != null ? (s.raw != null ? s.raw.toFixed(0) + ' → ' : '') + s.len.toFixed(0) : '—', '°'), cell('Straight line', s.straight ? 'clear' : 'collides', '', s.straight ? '' : 'bad')].join('');
 }
 $('#a3l-plan').onclick = () => arm3l && arm3l.plan();
+$$('#a3l-method button').forEach(b => b.onclick = () => { $$('#a3l-method button').forEach(x => x.classList.toggle('on', x === b)); if (arm3l) { arm3l.method = b.dataset.m; arm3l.plan(); } });
 $('#a3l-rand').onclick = () => { if (arm3l) { arm3l.seed++; arm3l.randomize(arm3l.seed); } };
 $('#a3l-add').onclick = () => { if (arm3l && !arm3l.addDisc()) toast('Up to 8 discs'); };
 $('#a3l-swap').onclick = () => { if (arm3l) { const t = arm3l.start; arm3l.start = arm3l.goal; arm3l.goal = t; arm3l.plan(); } };
