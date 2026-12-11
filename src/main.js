@@ -1360,7 +1360,18 @@ function armTele(lab = armLab) {
   $('#arm-cmp').innerHTML = rows.length > 1 ? `<thead><tr><th>Planner</th><th>Joint travel</th><th>Clearance</th><th>Nodes</th><th>Time</th></tr></thead><tbody>${rows.map(([k, r]) => `<tr><td class="nm">${names[k.replace('+s', '')]}${k.endsWith('+s') ? ' <small>smoothed</small>' : ''}</td><td class="${r.len === best ? 'best' : ''}">${(r.len * 180 / Math.PI).toFixed(0)}°</td><td class="${r.clr != null && r.clr === Math.max(...rows.map(([, q]) => q.clr ?? -1)) ? 'best' : ''}">${r.clr != null ? r.clr.toFixed(0) + '°' : '—'}</td><td>${r.n.toLocaleString()}</td><td>${r.ms.toFixed(1)} ms</td></tr>`).join('')}</tbody>` : '';
 }
 // ── 3D arm (lazy-loaded three.js scene) ──
-S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null;
+S.armView = '2d'; let arm3d = null, arm3dLoading = null, arm3l = null, arm3lLoading = null, snake = null, snakeLoading = null;
+function snakeTele() {
+  if (!snake) return; const s = snake.stats(), cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
+  $('#s-tele').innerHTML = [cell('Joints', s.dof), cell('Speed', (s.speed * 100).toFixed(1), ' cm/s'), cell('Per wave cycle', s.perCycle.toFixed(2), ' body lengths'),
+    cell('Distance', s.dist.toFixed(2), ' m'), cell('Friction work', s.cot != null ? s.cot.toFixed(2) : '—', ' J/m'), cell('Turn bias γ', (s.gamma * 57.3).toFixed(1), '°'),
+    cell('Goals reached', s.goals, s.lastGoalTime ? ' · last ' + s.lastGoalTime.toFixed(1) + ' s' : ''), cell('Net force left', (s.residual * 100).toPrecision(1), '% of friction', s.residual < 1e-3 ? 'good' : 'bad')].join('');
+}
+const sv = (id, f) => { const el = $('#' + id); el.oninput = () => { $('#' + id + '-v').textContent = f(+el.value); if (snake) { snake.opts[id.slice(2)] = +el.value; } }; };
+sv('s-amp', v => (v * 57.3).toFixed(0) + '°'); sv('s-waves', v => v.toFixed(1)); sv('s-freq', v => v.toFixed(1) + ' Hz'); sv('s-ratio', v => String(v));
+$('#s-reset').onclick = () => snake && (snake.reset(), snake.goalPt = null, snake.goal.visible = false);
+$('#s-steer').onchange = e => { if (snake) snake.opts.steer = e.target.checked; };
+$('#s-arrows').onchange = e => { if (snake) snake.opts.arrows = e.target.checked; };
 function arm3lTele() {
   if (!arm3l) return; const s = arm3l.stats, cell = (k, v, u = '', cls = '') => '<div class="' + cls + '"><small>' + k + '</small><b>' + v + '<i>' + u + '</i></b></div>';
   $('#a3l-tele').innerHTML = [cell('Free poses', (s.free * 100).toFixed(1), '%'), cell('C-space', s.csMs.toFixed(0), ' ms'), cell('Free regions', s.regions),
@@ -1376,11 +1387,16 @@ async function setArmView(v) {
   S.armView = v; $$('#arm-view button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
   document.querySelector('section[data-for="arm"] h2').innerHTML = v === '3d' ? 'Arm <em>in 3D</em>' : 'Arm <em>configuration space</em>';
   status(v === '3d' ? 'Arm · 3D serial arm, damped least-squares IK with null-space avoidance' : 'Arm · 2-link manipulator in configuration space');
-  $('#armcv').hidden = v !== '2d'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
+  $('#armcv').hidden = v !== '2d'; $('#snake3d').hidden = v !== 'snake'; $('#snake-ui').hidden = v !== 'snake'; $('#arm-torus').hidden = v !== '2d' || !$('#arm-torus-on').checked; $('#arm3l').hidden = v !== '3l'; $('#arm3l-ui').hidden = v !== '3l'; $('#arm3d').hidden = v !== '3d'; $('#quad3d').hidden = v !== 'quad'; $('#drone3d').hidden = v !== 'drone'; $('#drone-ui').hidden = v !== 'drone'; $('#arm2d-ui').hidden = v !== '2d'; $('#arm3d-ui').hidden = v !== '3d'; $('#quad-ui').hidden = v !== 'quad';
   if (v === '3l') {
     document.querySelector('section[data-for="arm"] h2').innerHTML = 'Arm <em>3 links, C-space cube</em>'; status('Arm · 3-link planar arm, A* in a 72³ configuration-space torus');
     if (!arm3l) { arm3lLoading = arm3lLoading || import('./arm3l.js').then(mod => { arm3l = new mod.Arm3L($('#arm3l'), { toast, change: () => arm3lTele() }); arm3lTele(); }); await arm3lLoading; }
     arm3l.resize(); return;
+  }
+  if (v === 'snake') {
+    document.querySelector('section[data-for="arm"] h2').innerHTML = 'Snake <em>serpenoid locomotion</em>'; status('Arm · 16-link snake, resistive-force friction, force balance solved each step');
+    if (!snake) { snakeLoading = snakeLoading || import('./snake3d.js').then(mod => { snake = new mod.Snake3D($('#snake3d')); }); await snakeLoading; }
+    snake.resize(); return;
   }
   if (v === 'quad') return setQuad();
   if (v === 'drone') return setDrone();
@@ -1612,6 +1628,7 @@ function frame(now) {
     if ((S.mode === 'plan' || S.mode === 'code') && S.anim) stepAnim();
     stepSBS();
     if (S.mode === 'arm' && S.armView === '3l' && arm3l) arm3l.frame(1 / 60);
+    if (S.mode === 'arm' && S.armView === 'snake' && snake) { snake.frame(1 / 60); if (now - (S.sT || 0) > 150) { S.sT = now; snakeTele(); } }
     if (S.mode === 'arm') { if (S.armView === 'drone') { if (drone) { drone.frame(1 / 60); if (now - (S.dT || 0) > 150) { S.dT = now; droneTele(); } } } else if (S.armView === 'quad') { if (quad) { quad.frame(Math.min(0.05, 1 / 60)); if (now - (S.qT || 0) > 150) { S.qT = now; quadTele(); } } } else if (S.armView === '3d') { if (arm3d) { arm3d.frame(1 / 60); if (now - (S.a3T || 0) > 150) { S.a3T = now; arm3dTele(); } } } else { armLab.tick(1 / 60); armLab.draw(); if (torus && !$('#arm-torus').hidden) { torus.place(armLab.L.cs); torus.frame(); } } } else { draw(); draw3d(); }
     if (S.mode === 'drive' && now - (S.camT || 0) > 40) { S.camT = now; drawCamera(); }
     if (now - teleT > 120) { teleT = now; if (S.mode === 'drive') { updateDriveTele(); drawScope(); renderRaceboard(); syncScrub(); } if (S.mode === 'slam') { updateSlamTele(); drawScope(); } if (S.mode === 'loc') { updateLocTele(); drawLocChart(); } if (S.mode === 'cover') { updateCoverTele(); drawCoverChart(); } }
@@ -1767,7 +1784,7 @@ if (hash.startsWith('board=')) {
 }
 S.autoRun = true; runPlanners(true);
 requestAnimationFrame(frame);
-window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get torus() { return torus; } };
+window.simforge = { S, sheet, setMode, runPlanners, loadChallenge, arm: armLab, get arm3d() { return arm3d; }, get quad() { return quad; }, get drone() { return drone; }, get arm3l() { return arm3l; }, get torus() { return torus; }, get snake() { return snake; } };
 // ── command palette ──
 const MODE_INFO = [['plan', 'Plan', 'race path planners'], ['drive', 'Drive', 'robot with live LiDAR'], ['slam', 'SLAM', 'explore and map'], ['bench', 'Bench', 'leaderboard'], ['code', 'Code', 'write your own planner'], ['loc', 'Localize', 'particle filter'], ['cover', 'Cover', 'robot vacuum coverage'], ['arm', 'Arm', 'configuration space'], ['fleet', 'Fleet', 'multi-robot paths']];
 const SPACE_LABEL = { plan: 'Run planners', drive: 'Start / pause the mission', slam: 'Start exploring', bench: 'Run benchmark', code: 'Run my planner', loc: 'Start localization', cover: 'Start cleaning', arm: 'Plan the arm motion', fleet: 'Play / pause the fleet' };
